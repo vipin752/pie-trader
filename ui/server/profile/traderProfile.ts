@@ -1,8 +1,11 @@
 /** The trader's own choices. Every save adds a version, so a later decision can
  * name the exact rules it was made under. */
+import { MAX_APPROVED_INR, MIN_APPROVED_INR } from '../../src/engine/approvedCapital';
 import type { IndexSymbol, RiskLimits, RiskProfile } from '../../src/types/pie';
 
 export interface TraderProfileInput {
+  /** The most PIE Trader may use, whatever the broker account holds. */
+  approvedCapitalInr: number;
   experience: 'beginner' | 'intermediate' | 'advanced';
   instruments: IndexSymbol[];
   timeframe: '5m' | '15m' | '1h' | '1d';
@@ -20,8 +23,9 @@ export interface TraderProfile extends TraderProfileInput {
 
 const INSTRUMENTS: IndexSymbol[] = ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 
-/** Returns the cleaned input, or the first problem in plain words. */
-export function parseProfile(body: unknown): { ok: true; value: TraderProfileInput } | { ok: false; error: string } {
+/** Returns the cleaned input, or the first problem in plain words. A new or
+ * changed amount needs the client's explicit approval. */
+export function parseProfile(body: unknown, approvedBefore?: number): { ok: true; value: TraderProfileInput } | { ok: false; error: string } {
   const raw = (body ?? {}) as Record<string, unknown>;
   const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | null =>
     allowed.includes(value as T) ? (value as T) : null;
@@ -32,6 +36,13 @@ export function parseProfile(body: unknown): { ok: true; value: TraderProfileInp
   const chosen = Array.isArray(raw.instruments) ? raw.instruments : [];
   const instruments = INSTRUMENTS.filter((symbol) => chosen.includes(symbol));
   const maxTradesPerDay = raw.maxTradesPerDay;
+  const approvedCapitalInr = raw.approvedCapitalInr;
+  if (typeof approvedCapitalInr !== 'number' || !Number.isInteger(approvedCapitalInr) || approvedCapitalInr < MIN_APPROVED_INR || approvedCapitalInr > MAX_APPROVED_INR) {
+    return { ok: false, error: 'Enter the amount PIE Trader may use, in whole rupees, from ₹1,000 to ₹10 crore.' };
+  }
+  if (approvedCapitalInr !== approvedBefore && raw.approveAmount !== true) {
+    return { ok: false, error: 'Tick the box to approve this amount.' };
+  }
   if (!experience) return { ok: false, error: 'Choose your experience.' };
   if (!instruments.length) return { ok: false, error: 'Choose at least one index.' };
   if (!timeframe) return { ok: false, error: 'Choose a timeframe.' };
@@ -43,6 +54,7 @@ export function parseProfile(body: unknown): { ok: true; value: TraderProfileInp
   return {
     ok: true,
     value: {
+      approvedCapitalInr,
       experience,
       instruments,
       timeframe,

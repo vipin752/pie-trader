@@ -59,6 +59,7 @@ import {
   livePricesFor,
 } from './server/broker/connections';
 import { IdentityServiceError, isRegistrationConfigured, registerUser } from './server/identity/keycloakAdmin';
+import { dailyLossLimitInr } from './src/engine/approvedCapital';
 import { applyToLimits, parseProfile } from './server/profile/traderProfile';
 import { PLANS } from './server/subscription/plans';
 import { paymentsEnabled, publicKeyId, webhookSignatureMatches } from './server/subscription/razorpay';
@@ -316,7 +317,8 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     session: check.session,
     hasWorkspace: canUseWorkspace(check.session, check.access),
     isOwner: isOwner(check.access.permissions),
-    hasProfile: onboarding.profiles.length > 0,
+    // Profiles saved before the approved amount existed have to add it.
+    hasProfile: Boolean(onboarding.profiles.at(-1)?.approvedCapitalInr),
     brokerStepDone: onboarding.brokerStepDone,
   });
 });
@@ -416,22 +418,33 @@ app.get('/api/profile', (req: Request, res: Response) => {
 
 app.post('/api/profile', (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const parsed = parseProfile(req.body);
+  const approvedBefore = authoritativeDb.getOnboarding(userId).profiles.at(-1)?.approvedCapitalInr;
+  const parsed = parseProfile(req.body, approvedBefore);
   if (parsed.ok === false) {
     res.status(400).json({ error: parsed.error });
     return;
   }
+  const { ledger } = authoritativeDb.getOrCreateUserDesk(userId);
+  if (parsed.value.approvedCapitalInr < ledger.deployedCapitalInr + ledger.reservedCapitalInr) {
+    res.status(409).json({ error: 'Open trades already use more than this amount. Close them first, then lower it.' });
+    return;
+  }
   const profile = authoritativeDb.addProfileVersion(userId, parsed.value);
+  const dailyLoss = dailyLossLimitInr(profile.approvedCapitalInr);
   authoritativeDb.updateUserDesk(userId, (cur) => ({
     ...cur,
-    limits: applyToLimits(cur.limits, RISK_PROFILE_PRESETS[profile.riskPreference], profile),
+    limits: { ...applyToLimits(cur.limits, RISK_PROFILE_PRESETS[profile.riskPreference], profile), dailyLossLimitInr: dailyLoss },
+    deploymentConfig:
+      approvedBefore === profile.approvedCapitalInr
+        ? cur.deploymentConfig
+        : { ...cur.deploymentConfig, authorizedAllocationInr: profile.approvedCapitalInr, dailyLossLimitInr: dailyLoss },
     auditLogs: [
       {
         id: `aud-${Date.now()}`,
         timestamp: nowIst(),
         actor: 'USER',
         action: 'PROFILE_SAVED',
-        detail: `Trader profile version ${profile.version} is in force.`,
+        detail: `Trader profile version ${profile.version} is in force. Approved amount: ₹${profile.approvedCapitalInr.toLocaleString('en-IN')}.`,
         outcome: 'INFO',
       },
       ...cur.auditLogs,
@@ -600,6 +613,14 @@ app.post('/api/desk/capital/allocation', (req: Request, res: Response) => {
   const amount = Number(nextAmountInr);
   if (!Number.isFinite(amount)) {
     res.status(400).json({ error: 'Invalid authorized allocation amount.' });
+    return;
+  }
+  const approved = authoritativeDb.getOnboarding(userId).profiles.at(-1)?.approvedCapitalInr;
+  if (approved && amount > approved) {
+    res.status(409).json({
+      error: `You approved ₹${approved.toLocaleString('en-IN')}. To use more, approve a higher amount in Settings, Preferences.`,
+      desk: authoritativeDb.getOrCreateUserDesk(userId),
+    });
     return;
   }
 
@@ -1040,6 +1061,7 @@ app.post('/api/desk/orders/paper', (req: Request, res: Response) => {
     ledger: cur.ledger,
     limits: cur.limits,
     activePositions: cur.activePositions,
+    authorizedInr: cur.deploymentConfig.authorizedAllocationInr,
   });
 
   if (!check.approved) {
@@ -1141,6 +1163,7 @@ app.post('/api/desk/basket/execute', (req: Request, res: Response) => {
     ledger: cur.ledger,
     limits: cur.limits,
     activePositions: cur.activePositions,
+    authorizedInr: cur.deploymentConfig.authorizedAllocationInr,
   });
 
   if (!check.approved) {
@@ -1270,7 +1293,8 @@ app.post('/api/desk/positions/:id/scale', (req: Request, res: Response) => {
   }
 
   const addCost = pos.currentLtp * addLots * pos.lotSize;
-  if (addCost > cur.ledger.availableCapitalInr) {
+  const approvedLeft = cur.deploymentConfig.authorizedAllocationInr - cur.ledger.reservedCapitalInr - cur.ledger.deployedCapitalInr;
+  if (addCost > Math.min(cur.ledger.availableCapitalInr, approvedLeft)) {
     res.status(409).json({ error: 'Insufficient available capital for scale-in.', desk: cur });
     return;
   }

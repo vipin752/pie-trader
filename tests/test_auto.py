@@ -378,3 +378,41 @@ def test_structure_bounds_memory_over_a_long_session():
         t += dt.timedelta(minutes=5)
     assert len(s.highs) <= 50 and len(s.lows) <= 50 and len(s.events) <= 50
     assert len(s.candles) == 5000  # candles themselves are a documented, separate scope boundary
+
+
+def test_no_trade_below_one_to_three(tmp_path):
+    """The same breakout is taken or refused only because of its room to target."""
+    cs, t = [], dt.datetime(2026, 11, 10, 9, 15)
+    for k in range(75):
+        cs.append(Candle(t, 100, min(102, 100.5 + (k % 3)), 99, 100))
+        t += dt.timedelta(minutes=5)
+    t = dt.datetime(2026, 11, 11, 9, 15)
+    for bar in [(100, 101, 99.8, 100.5), (100.5, 101.5, 100.4, 101), (101, 103.2, 100.9, 103.1)]:
+        cs.append(Candle(t, *bar))
+        t += dt.timedelta(minutes=5)
+    cs += [Candle(t + dt.timedelta(minutes=5 * k), 103.1, 103.4, 102.9, 103.2) for k in range(10)]
+
+    def run(room):  # target sits `room` times the stop distance away; None = no target
+        from pie_trader.auto.structure import Structure
+        cfg = AutoConfig(underlying="NIFTY", setups=["pdhl_break"], windows=[["09:15", "15:15"]],
+                         atr_noise_floor=0, min_stop_pct=0, max_stop_pct=1, risk_per_trade=1e9,
+                         max_capital_frac=1e9, min_premium=0, max_premium_spread_pct=1.0)
+        original = Structure.next_target
+        stop = 100.9 * 1 - 103.1 * cfg.stop_buffer_pct
+        Structure.next_target = lambda self, d, price: None if room is None else price + room * (price - stop)
+        try:
+            return run_backtest(cs, cfg, RuleSet(capital=1e12, max_loss_per_trade=1e12, max_lots=1)).engine
+        finally:
+            Structure.next_target = original
+
+    assert run(3.5).closed or run(3.5).pos
+    for room, reason in [(2.5, "risk to reward below 1:3"), (None, "no target in sight, so risk to reward is unknown")]:
+        e = run(room)
+        assert not e.closed and not e.pos, room
+        assert reason in e.skips, e.skips
+
+    low = tmp_path / "low.toml"
+    low.write_text("[auto]\nmin_rr_to_target = 2.0\n")
+    with pytest.raises(ValueError, match="never trades below 1:3"):
+        AutoConfig.load(low)
+    assert AutoConfig.load("rules.toml").min_rr_to_target == 3.0

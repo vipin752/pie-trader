@@ -237,7 +237,6 @@ export interface RiskLimits {
   maxRiskPerTradePct: number;
   maxRiskPerBasketPct: number;
   dailyLossLimitInr: number;
-  weeklyLossLimitInr: number;
   maxDrawdownPct: number;
   maxTradesPerDay: number;
   consecutiveLossLimit: number;

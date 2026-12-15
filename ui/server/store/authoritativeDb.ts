@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { keepWithinApproval } from '../../src/engine/approvedCapital';
 import type { TraderProfile, TraderProfileInput } from '../profile/traderProfile';
 import {
   AgentDomain,
@@ -316,8 +317,10 @@ class AuthoritativeDb {
     const userId = rawUserId.trim().toLowerCase() || 'desk@pietrader.in';
     const store = this.load();
     const current = store.users[userId] ?? createInitialUserState(userId);
+    const changed = updater(current);
+    const approved = store.onboarding[userId]?.profiles.at(-1)?.approvedCapitalInr;
     const updated = {
-      ...updater(current),
+      ...(approved ? keepWithinApproval(changed, approved) : changed),
       userId,
       updatedAt: new Date().toISOString(),
     };

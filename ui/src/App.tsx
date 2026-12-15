@@ -650,6 +650,7 @@ export default function App() {
     ledger,
     limits,
     activePositions,
+    authorizedInr: deploymentConfig.authorizedAllocationInr,
   });
 
   const currentInsideTab = insideTabsState[activeTab];
@@ -825,6 +826,7 @@ export default function App() {
 
         {activeTab === 'basket' && (
           <BasketExecutionView
+            authorizedInr={deploymentConfig.authorizedAllocationInr}
             insideTab={insideTabsState.basket}
             onChangeInsideTab={(t) => setInsideTabsState((p) => ({ ...p, basket: t }))}
             activeIndex={activeIndex}

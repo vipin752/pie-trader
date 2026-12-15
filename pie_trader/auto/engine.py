@@ -23,6 +23,9 @@ def _t(s: str) -> dt.time:
     return dt.time(h, m)
 
 
+MIN_RISK_REWARD = 3.0  # PIE Trader's basic criterion: below 1:3 there is no trade
+
+
 @dataclass
 class AutoConfig:
     underlying: str = "NIFTY"
@@ -46,7 +49,7 @@ class AutoConfig:
     stop_buffer_pct: float = 0.0002         # beyond the sweep/swing extreme
     min_stop_pct: float = 0.0005
     max_stop_pct: float = 0.006
-    min_rr_to_target: float = 2.0           # take only trades with ≥1:2 room to the next liquidity
+    min_rr_to_target: float = MIN_RISK_REWARD  # take only trades with ≥1:3 room to the next liquidity
     min_premium: float = 5.0                # Chart B gate: reject near-worthless contracts
     max_premium_spread_pct: float = 0.08    # Chart B gate: modelled spread ceiling
     min_notional: float = 0.0               # Chart B gate: premium × qty floor (0 = off)
@@ -76,7 +79,10 @@ class AutoConfig:
         bad = set(data) - known
         if bad:
             raise ValueError(f"Unknown [auto] keys: {sorted(bad)}")
-        return cls(**data)
+        cfg = cls(**data)
+        if cfg.min_rr_to_target < MIN_RISK_REWARD:
+            raise ValueError(f"min_rr_to_target is {cfg.min_rr_to_target:g}; PIE Trader never trades below 1:{MIN_RISK_REWARD:g}")
+        return cfg
 
 
 @dataclass
@@ -358,8 +364,11 @@ class Engine:
                 continue
             # aim at higher-timeframe liquidity (HTF swings, previous-day high/low)
             target = self.htf.next_target(d, spot)
-            if target and abs(target - spot) / dist < cfg.min_rr_to_target:
-                self._skip("next liquidity too close")
+            if cfg.min_rr_to_target > 0 and target is None:
+                self._skip("no target in sight, so risk to reward is unknown")
+                continue
+            if target is not None and abs(target - spot) / dist < cfg.min_rr_to_target:
+                self._skip(f"risk to reward below 1:{cfg.min_rr_to_target:g}")
                 continue
             self._open(d, spot, stop, target, setup, i, win_key=key)
             return

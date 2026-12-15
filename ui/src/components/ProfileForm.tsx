@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { pieApi, type TraderProfileInput } from '../services/pieApiClient';
 import { RISK_PROFILE_PRESETS } from '../engine/pieEngine';
+import { dailyLossLimitInr, MAX_APPROVED_INR, MIN_APPROVED_INR } from '../engine/approvedCapital';
 import type { IndexSymbol, RiskProfile } from '../types/pie';
 
 const INSTRUMENTS: IndexSymbol[] = ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 const START: TraderProfileInput = {
+  approvedCapitalInr: Number.NaN, // The client decides; nothing is suggested.
   experience: 'beginner',
   instruments: ['NIFTY 50'],
   timeframe: '15m',
@@ -53,6 +55,7 @@ function Choice<T extends string>(props: {
 export const ProfileForm: React.FC<{ submitLabel: string; onSaved: () => Promise<void> | void }> = ({ submitLabel, onSaved }) => {
   const [form, setForm] = useState<TraderProfileInput | null>(null);
   const [version, setVersion] = useState(0);
+  const [approved, setApproved] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -62,7 +65,8 @@ export const ProfileForm: React.FC<{ submitLabel: string; onSaved: () => Promise
       .getProfile()
       .then(({ profile }) => {
         if (!active) return;
-        setForm(profile ?? START);
+        setForm({ ...START, ...profile });
+        setApproved(profile?.approvedCapitalInr ?? 0);
         setVersion(profile?.version ?? 0);
       })
       .catch((err) => active && setError(err instanceof Error ? err.message : 'Your profile could not be loaded.'));
@@ -75,12 +79,17 @@ export const ProfileForm: React.FC<{ submitLabel: string; onSaved: () => Promise
 
   const set = (patch: Partial<TraderProfileInput>) => setForm({ ...form, ...patch });
   const limit = RISK_PROFILE_PRESETS[form.riskPreference];
+  const amount = form.approvedCapitalInr;
+  const amountOk = amount >= MIN_APPROVED_INR && amount <= MAX_APPROVED_INR;
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      setVersion((await pieApi.saveProfile(form)).profile.version);
+      const { profile } = await pieApi.saveProfile(form);
+      setVersion(profile.version);
+      setApproved(profile.approvedCapitalInr);
+      setForm({ ...START, ...profile });
       await onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Your profile could not be saved.');
@@ -94,6 +103,38 @@ export const ProfileForm: React.FC<{ submitLabel: string; onSaved: () => Promise
       onSubmit={save}
       className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 p-6 space-y-6"
     >
+      <fieldset className="space-y-3">
+        <legend className="text-sm font-semibold">Amount PIE Trader may use</legend>
+        <label className="flex flex-wrap items-center gap-3 text-sm">
+          <span>Approved amount (₹)</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={MIN_APPROVED_INR}
+            max={MAX_APPROVED_INR}
+            step={1}
+            required
+            value={Number.isNaN(amount) ? '' : amount}
+            onChange={(e) => set({ approvedCapitalInr: e.target.valueAsNumber, approveAmount: false })}
+            className="w-44 min-h-[44px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]"
+          />
+        </label>
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          The rest of your broker balance is never used.
+          {amountOk && (
+            <>
+              {' '}
+              Trading stops for the day at a loss of <strong>₹{dailyLossLimitInr(amount).toLocaleString('en-IN')}</strong>.
+            </>
+          )}
+        </p>
+        {amountOk && amount !== approved && (
+          <label className="flex items-center gap-2 text-sm min-h-[44px]">
+            <input type="checkbox" required checked={form.approveAmount === true} onChange={(e) => set({ approveAmount: e.target.checked })} />
+            I approve PIE Trader to use up to ₹{amount.toLocaleString('en-IN')}, and no more
+          </label>
+        )}
+      </fieldset>
       <Choice
         legend="Your experience with options"
         name="experience"
@@ -146,8 +187,7 @@ export const ProfileForm: React.FC<{ submitLabel: string; onSaved: () => Promise
           onChange={(riskPreference) => set({ riskPreference })}
         />
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Platform limits: {limit.maxRiskPerTradePct}% of capital per trade, {limit.maxTradesPerDay} trades a day, ₹
-          {limit.dailyLossLimitInr?.toLocaleString('en-IN')} loss a day. Your own rules can only make these stricter.
+          Platform limits: {limit.maxRiskPerTradePct}% of capital per trade, {limit.maxTradesPerDay} trades a day. Your own rules can only make these stricter.
         </p>
       </div>
       <fieldset className="space-y-3">

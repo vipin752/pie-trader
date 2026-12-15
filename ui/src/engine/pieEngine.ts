@@ -16,7 +16,6 @@ export const RISK_PROFILE_PRESETS: Record<RiskProfile, Partial<RiskLimits>> = {
     maxRiskPerTradePct: 0.5,
     maxRiskPerBasketPct: 1.25,
     dailyLossLimitInr: 12000,
-    weeklyLossLimitInr: 30000,
     maxDrawdownPct: 5,
     maxTradesPerDay: 4,
     consecutiveLossLimit: 2,
@@ -29,7 +28,6 @@ export const RISK_PROFILE_PRESETS: Record<RiskProfile, Partial<RiskLimits>> = {
     maxRiskPerTradePct: 1.0,
     maxRiskPerBasketPct: 2.25,
     dailyLossLimitInr: 22000,
-    weeklyLossLimitInr: 55000,
     maxDrawdownPct: 8,
     maxTradesPerDay: 6,
     consecutiveLossLimit: 3,
@@ -42,7 +40,6 @@ export const RISK_PROFILE_PRESETS: Record<RiskProfile, Partial<RiskLimits>> = {
     maxRiskPerTradePct: 1.75,
     maxRiskPerBasketPct: 3.5,
     dailyLossLimitInr: 35000,
-    weeklyLossLimitInr: 90000,
     maxDrawdownPct: 12,
     maxTradesPerDay: 8,
     consecutiveLossLimit: 3,
@@ -366,11 +363,15 @@ export function validateBasketWithRiskManager(params: {
   ledger: CapitalLedger;
   limits: RiskLimits;
   activePositions: ActivePosition[];
+  /** Only this much may ever be used, whatever the account holds. */
+  authorizedInr: number;
 }): RiskValidationResult {
-  const { legs, ledger, limits, activePositions } = params;
+  const { legs, ledger, limits, activePositions, authorizedInr } = params;
   const reasons: string[] = [];
 
-  const netEquity = ledger.availableCapitalInr + ledger.reservedCapitalInr + ledger.deployedCapitalInr;
+  const usedInr = ledger.reservedCapitalInr + ledger.deployedCapitalInr;
+  const availableInr = Math.max(0, Math.min(ledger.availableCapitalInr, authorizedInr - usedInr));
+  const netEquity = Math.min(ledger.availableCapitalInr + usedInr, authorizedInr);
   const riskBudgetInr = Number(((netEquity * limits.maxRiskPerBasketPct) / 100).toFixed(2));
 
   const openPositionsRiskInr = activePositions.reduce((acc, pos) => {
@@ -413,12 +414,9 @@ export function validateBasketWithRiskManager(params: {
   if (ledger.consecutiveLosses >= limits.consecutiveLossLimit) {
     reasons.push(`Consecutive loss circuit breaker triggered (${ledger.consecutiveLosses}/${limits.consecutiveLossLimit}).`);
   }
-  if (Math.min(0, ledger.weeklyPnlInr) <= -limits.weeklyLossLimitInr) {
-    reasons.push('Weekly drawdown limit breached.');
-  }
-  if (totalCapitalRequiredInr > ledger.availableCapitalInr) {
+  if (totalCapitalRequiredInr > availableInr) {
     reasons.push(
-      `Insufficient available capital: requires ₹${totalCapitalRequiredInr.toLocaleString('en-IN')} vs ₹${ledger.availableCapitalInr.toLocaleString('en-IN')} available.`
+      `Insufficient available capital: requires ₹${totalCapitalRequiredInr.toLocaleString('en-IN')} vs ₹${availableInr.toLocaleString('en-IN')} available.`
     );
   }
   if (worstCaseLossInr > remainingRiskBudgetInr) {

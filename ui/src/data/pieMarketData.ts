@@ -280,7 +280,6 @@ export const INITIAL_RISK_LIMITS: RiskLimits = {
   maxRiskPerTradePct: 1,
   maxRiskPerBasketPct: 2,
   dailyLossLimitInr: 10000,
-  weeklyLossLimitInr: 25000,
   maxDrawdownPct: 10,
   maxTradesPerDay: 3,
   consecutiveLossLimit: 2,

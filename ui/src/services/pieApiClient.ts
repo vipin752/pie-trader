@@ -73,6 +73,9 @@ export interface SessionInfo {
 }
 
 export interface TraderProfileInput {
+  approvedCapitalInr: number;
+  /** Must be true when the amount is new or changed. */
+  approveAmount?: boolean;
   experience: 'beginner' | 'intermediate' | 'advanced';
   instruments: IndexSymbol[];
   timeframe: '5m' | '15m' | '1h' | '1d';

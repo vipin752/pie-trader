@@ -434,6 +434,7 @@ test('SESSION-1: each device has its own login; signing out one keeps the other'
 });
 
 const profile = {
+  approvedCapitalInr: 200000, approveAmount: true,
   experience: 'beginner', instruments: ['NIFTY 50', 'made-up'], timeframe: '15m', riskPreference: 'Conservative',
   maxTradesPerDay: 2, avoidExpiryDay: true, avoidOvernight: true, aiStyle: 'brief',
 };
@@ -454,6 +455,40 @@ test('PROFILE-1: every save is a new version and can only tighten the limits', a
   }
   const info = (await (await call('/api/auth/session', token)).json()) as Record<string, unknown>;
   assert.equal(info.hasProfile, true);
+});
+
+test('APPROVAL-1: nothing can go past the amount the client approved', async () => {
+  resetIdp();
+  const token = await login();
+  const post = (path: string, body: object) => call(path, token, 'POST', body);
+  const desk = async () => ((await (await call('/api/desk/state', token)).json()) as { desk: { limits: Record<string, number>; deploymentConfig: Record<string, number>; strategies: { allocatedInr: number }[] } }).desk;
+
+  for (const bad of [0, -5, 999, 1500.5, '30000', null, 1e12]) {
+    assert.equal((await post('/api/profile', { ...profile, approvedCapitalInr: bad })).status, 400, String(bad));
+  }
+  assert.equal((await post('/api/profile', { ...profile, approvedCapitalInr: 30000, approveAmount: false })).status, 400, 'needs approval');
+
+  for (const [amount, loss] of [[30000, 3000], [99999, 9999], [100000, 2000], [200000, 4000], [30000, 3000]] as const) {
+    assert.equal((await post('/api/profile', { ...profile, approvedCapitalInr: amount })).status, 200);
+    const now = await desk();
+    assert.equal(now.deploymentConfig.authorizedAllocationInr, amount);
+    assert.equal(now.limits.dailyLossLimitInr, loss);
+    assert.equal(now.deploymentConfig.dailyLossLimitInr, loss);
+  }
+  // Saving again without changing the amount needs no new approval.
+  assert.equal((await post('/api/profile', { ...profile, approvedCapitalInr: 30000, approveAmount: undefined })).status, 200);
+
+  assert.equal((await post('/api/desk/capital/allocation', { nextAmountInr: 55000 })).status, 409);
+  await post('/api/desk/capital/config', { patch: { authorizedAllocationInr: 1e6, dailyLossLimitInr: 1e6, maxCapitalPerTradeInr: 1e6, maxRiskPerTradeInr: null } });
+  await post('/api/desk/limits', { patch: { dailyLossLimitInr: 1e6 } });
+  await post('/api/desk/limits', { profile: 'Aggressive' });
+  const after = await desk();
+  assert.equal(after.deploymentConfig.authorizedAllocationInr, 30000);
+  assert.equal(after.deploymentConfig.maxCapitalPerTradeInr, 30000);
+  assert.equal(after.deploymentConfig.maxRiskPerTradeInr, 3000);
+  assert.equal(after.deploymentConfig.dailyLossLimitInr, 3000);
+  assert.equal(after.limits.dailyLossLimitInr, 3000);
+  assert.ok(after.strategies.reduce((sum, s) => sum + s.allocatedInr, 0) <= 30000);
 });
 
 async function connectAngel(session: string, query = 'auth_token=angel-token&feed_token=f') {

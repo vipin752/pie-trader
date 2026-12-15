@@ -40,6 +40,7 @@ interface BasketExecutionViewProps {
   onEmergencySquareOffAll: () => void;
   ledger: CapitalLedger;
   limits: RiskLimits;
+  authorizedInr: number;
 }
 
 export const BasketExecutionView: React.FC<BasketExecutionViewProps> = ({
@@ -61,6 +62,7 @@ export const BasketExecutionView: React.FC<BasketExecutionViewProps> = ({
   onEmergencySquareOffAll,
   ledger,
   limits,
+  authorizedInr,
 }) => {
   const [savedTemplates, setSavedTemplates] = useState<string[]>([
     'NIFTY 3-Stage Staged Breakout (1+1+1)',
@@ -73,6 +75,7 @@ export const BasketExecutionView: React.FC<BasketExecutionViewProps> = ({
     ledger,
     limits,
     activePositions,
+    authorizedInr,
   });
 
   const handleSaveTemplate = () => {
