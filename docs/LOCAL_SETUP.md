@@ -316,6 +316,8 @@ never sees the PIN. Set it up once:
 2. Put its API key in `ui/.env` as `ANGEL_PUBLISHER_API_KEY`, with
    `ANGEL_PUBLIC_IP`, and restart the UI.
 3. In PIE Trader: **Brokers → Sign in at Angel One**.
+   Angel One's page asks for your client ID, PIN and TOTP. It ends the
+   connection daily, so sign in again each trading day.
 
 Tokens are stored encrypted with `PIE_VAULT_KEY`. Prices come from each trader's
 own account and are shown only to them. There is no order call in this code.
@@ -454,19 +456,11 @@ In short:
 
 ## Known gaps in this setup (reported honestly, not hidden)
 
-- **The PowerShell blocks and the `pie-genai-service` steps have not been run
-  on a real machine yet.** Token renewal is covered by unit tests with a
-  mocked Keycloak.
+- The PowerShell blocks have not been run on a real machine. The setup script,
+  registration, sign-in and token renewal were tested on a real Keycloak 26.0.8;
+  Angel One and the Java gateway were not.
 - The gateway has no `Dockerfile`, so `docker compose --profile app` cannot
   build it. Run it with Maven as in Step 3.
-- **No live Keycloak verification was possible from the sandbox this
-  guide's companion PRs were built in** — no outbound network access to
-  any real Keycloak host. The steps above are accurate against
-  Keycloak's own documented API and were exercised against a mock
-  Keycloak standing in for the real thing (see
-  `qa/keycloak-jwt-integration-report.md` and the PR for
-  `fix/jwt-review-followups`) — but you should be the first to actually
-  run Step 2 against a real Keycloak and confirm it end to end.
 - `infrastructure/docker-compose.yml`'s `python-analytics` service had
   no `Dockerfile` until this change (added one) — if you were already
   running it a different way, nothing changes for you.

@@ -9,12 +9,21 @@ const PENDING_MS = 10 * 60 * 1000;
 const PRICE_CACHE_MS = 3_000;
 const MAX_PENDING = 5_000;
 
+/** `signIn` tells the trader what to have ready. Every Indian broker API needs a
+ * second factor, normally a TOTP code, and ends the session within a day. It is
+ * typed on the broker's page, never here, and PIE Trader never stores it. */
 export const PROVIDERS = [
-  { id: 'angel', name: 'Angel One', can: ['Live index prices', 'Read your client ID and exchanges'] },
-  { id: 'kite', name: 'Zerodha Kite', can: [] },
-  { id: 'upstox', name: 'Upstox', can: [] },
-  { id: 'dhan', name: 'Dhan', can: [] },
-  { id: 'fyers', name: 'FYERS', can: [] },
+  {
+    id: 'angel',
+    name: 'Angel One',
+    can: ['Live index prices', 'Read your client ID and exchanges'],
+    signIn:
+      "Keep your client ID, PIN and authenticator app (TOTP) ready. You enter them on Angel One's page, not here. Angel One ends the connection daily, so you sign in again each trading day.",
+  },
+  { id: 'kite', name: 'Zerodha Kite', can: [], signIn: '' },
+  { id: 'upstox', name: 'Upstox', can: [], signIn: '' },
+  { id: 'dhan', name: 'Dhan', can: [], signIn: '' },
+  { id: 'fyers', name: 'FYERS', can: [], signIn: '' },
 ] as const;
 
 export function listProviders() {

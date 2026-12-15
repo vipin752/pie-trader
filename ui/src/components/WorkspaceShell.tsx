@@ -235,7 +235,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Desktop Top Bar (Single row, crisp metrics) */}
         <header className="hidden lg:flex items-center justify-between gap-6 px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md sticky top-0 z-30">
-          <div className="flex items-center gap-6 min-w-0 text-xs">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 min-w-0 text-xs">
             <div className="flex items-center gap-2 whitespace-nowrap">
               <span className="font-display font-semibold text-sm text-slate-900 dark:text-white">
                 {currentSpec.symbol}
@@ -255,9 +255,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               </span>
             </div>
 
-            <span className="text-slate-300 dark:text-slate-700">|</span>
-
-            <div className="flex items-center gap-5 text-slate-600 dark:text-slate-400 whitespace-nowrap">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-slate-600 dark:text-slate-400 whitespace-nowrap">
               <span>
                 Regime <strong className="text-slate-900 dark:text-slate-100 font-medium">{currentSpec.regime}</strong>
               </span>

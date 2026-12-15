@@ -346,6 +346,11 @@ export default function App() {
     }
   }, [refreshDeskFromBackend]);
 
+  // Each step is a new page to the user, so start it at the top.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [access?.hasWorkspace, access?.hasProfile, access?.brokerStepDone]);
+
   useEffect(() => {
     void loadAccess().finally(() => setRestoringSession(false));
   }, [loadAccess]);
@@ -623,6 +628,7 @@ export default function App() {
           onClick={async () => {
             try {
               await pieApi.finishBrokerStep();
+              setActiveTab('dashboard');
               await loadAccess();
             } catch (err) {
               pushNotice('warn', err instanceof Error ? err.message : 'Please try again.');

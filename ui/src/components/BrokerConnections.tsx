@@ -5,7 +5,7 @@ const REFRESH_MS = 5_000;
 const STATUS = { connected: 'Connected', expired: 'Ended, connect again', 'feed-problem': 'Price problem' } as const;
 const RETURN_MESSAGES: Record<string, { ok: boolean; text: string }> = {
   connected: { ok: true, text: 'Your broker account is connected.' },
-  failed: { ok: false, text: 'The broker account was not connected. Please try again.' },
+  failed: { ok: false, text: 'The broker account was not connected. Try again with a fresh TOTP code, and finish within 10 minutes.' },
   unavailable: { ok: false, text: 'Angel One connections are not set up on this server yet.' },
 };
 
@@ -101,6 +101,7 @@ export const BrokerConnections: React.FC = () => {
                   ))}
                   <li>PIE Trader does not place orders</li>
                 </ul>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{provider.signIn}</p>
                 {provider.status === 'ready' ? (
                   <a
                     href={`/api/brokers/${provider.id}/connect`}
