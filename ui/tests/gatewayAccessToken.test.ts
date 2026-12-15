@@ -8,6 +8,12 @@ import {
   getGatewayAccessToken,
 } from '../server/auth/authService';
 
+/** Shaped like a Keycloak access token; `id` keeps each one distinct. */
+function accessToken(id: string, permissions: string[] = ['trader.read']): string {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${part({ alg: 'RS256' })}.${part({ id, permissions })}.signature`;
+}
+
 const ENV_KEYS = [
   'CUSTOM_OIDC_CLIENT_ID',
   'CUSTOM_OIDC_CLIENT_SECRET',
@@ -84,7 +90,7 @@ test('S28-1: a real Keycloak(-shaped) access token is retained and returned by g
       assert.equal(body.get('grant_type'), 'authorization_code');
       return {
         status: 200,
-        json: { access_token: 'real-keycloak-access-token', refresh_token: 'real-refresh-token', expires_in: 300 },
+        json: { access_token: accessToken('real-keycloak-access-token'), refresh_token: 'real-refresh-token', expires_in: 300 },
       };
     },
     async (port) => {
@@ -105,7 +111,7 @@ test('S28-1: a real Keycloak(-shaped) access token is retained and returned by g
         assert.equal(exchanged.email, 'trader@pietrader.in');
 
         const gatewayToken = await getGatewayAccessToken(exchanged.email);
-        assert.equal(gatewayToken, 'real-keycloak-access-token');
+        assert.equal(gatewayToken, accessToken('real-keycloak-access-token'));
       });
     }
   );
@@ -119,11 +125,11 @@ test('S28-2: a near-expired access token is refreshed transparently via the prov
       if (body.get('grant_type') === 'authorization_code') {
         // Issued already-near-expiry, forcing the next getGatewayAccessToken
         // call to go through the refresh path for real.
-        return { status: 200, json: { access_token: 'first-token', refresh_token: 'refresh-abc', expires_in: 1 } };
+        return { status: 200, json: { access_token: accessToken('first-token'), refresh_token: 'refresh-abc', expires_in: 1 } };
       }
       assert.equal(body.get('grant_type'), 'refresh_token');
       assert.equal(body.get('refresh_token'), 'refresh-abc');
-      return { status: 200, json: { access_token: 'refreshed-token', refresh_token: 'refresh-abc', expires_in: 300 } };
+      return { status: 200, json: { access_token: accessToken('refreshed-token'), refresh_token: 'refresh-abc', expires_in: 300 } };
     },
     async (port) => {
       await withKeycloakEnv(port, async () => {
@@ -142,7 +148,7 @@ test('S28-2: a near-expired access token is refreshed transparently via the prov
         if (!exchanged.ok) return;
 
         const refreshed = await getGatewayAccessToken(exchanged.email);
-        assert.equal(refreshed, 'refreshed-token');
+        assert.equal(refreshed, accessToken('refreshed-token'));
         assert.equal(tokenCalls, 2, 'one authorization_code call, one refresh_token call');
       });
     }
@@ -154,7 +160,7 @@ test('S28-3: an expired token with no refresh_token returns null rather than a s
     (body) => {
       assert.equal(body.get('grant_type'), 'authorization_code');
       // No refresh_token in the response at all.
-      return { status: 200, json: { access_token: 'short-lived-token', expires_in: 1 } };
+      return { status: 200, json: { access_token: accessToken('short-lived-token'), expires_in: 1 } };
     },
     async (port) => {
       await withKeycloakEnv(port, async () => {

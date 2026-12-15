@@ -598,6 +598,9 @@ export default function App() {
   return (
     <>
       <GlobalTooltip />
+      <div role="status" className="bg-amber-500 text-slate-950 text-xs sm:text-sm font-semibold text-center px-4 py-2">
+        Live market data is not connected. Prices and setups shown here are samples, and new orders are off.
+      </div>
       <WorkspaceShell
         session={session}
         onLogout={handleLogout}

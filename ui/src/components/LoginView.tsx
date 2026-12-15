@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Lock,
   ShieldCheck,
@@ -12,7 +12,6 @@ import {
   LogIn,
 } from 'lucide-react';
 import { AuthProviderId, AuthProviderInfo, RiskProfile, UserDeskState, UserSession } from '../types/pie';
-import { INDICES_MASTER } from '../data/pieMarketData';
 import { pieApi, setStoredSessionToken } from '../services/pieApiClient';
 
 interface LoginViewProps {
@@ -41,7 +40,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<AuthProviderId | null>(null);
-  const [providers, setProviders] = useState<AuthProviderInfo[]>([]);
+  const [providers, setProviders] = useState<AuthProviderInfo[] | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -60,10 +59,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const origin = event.origin || '';
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost') && !origin.includes('127.0.0.1')) {
-        return;
-      }
+      // The login popup's last page is served by this same site.
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'PIE_OAUTH_SUCCESS' && event.data?.token && event.data?.session) {
         setOauthBusy(null);
         setStoredSessionToken(String(event.data.token));
@@ -77,8 +74,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
     return () => window.removeEventListener('message', onMessage);
   }, [onLogin]);
 
-  const configuredOAuthProviders = providers.filter((p) => p.id !== 'email' && p.configured);
-  const unconfiguredOAuthProviders = providers.filter((p) => p.id !== 'email' && !p.configured);
+  const configuredOAuthProviders = (providers ?? []).filter((p) => p.id !== 'email' && p.configured);
+  const emailAccountsEnabled = (providers ?? []).some((p) => p.id === 'email' && p.configured);
+
+  // Re-enable the button if the user closes the popup without signing in.
+  const popupRef = useRef<Window | null>(null);
+  useEffect(() => {
+    if (!oauthBusy) return undefined;
+    const timer = window.setInterval(() => {
+      if (popupRef.current?.closed) setOauthBusy(null);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [oauthBusy]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,11 +93,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
       setError('Enter a valid desk email address.');
       return;
     }
-    const minLen = authMode === 'register' ? 6 : 1;
+    const minLen = authMode === 'register' ? 12 : 1;
     if (password.length < minLen) {
       setError(
         authMode === 'register'
-          ? 'Passphrase must be at least 6 characters.'
+          ? 'Passphrase must be at least 12 characters.'
           : 'Enter your desk passphrase.'
       );
       return;
@@ -140,6 +147,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
     try {
       const { url } = await pieApi.getOAuthUrl(providerId, riskProfile, sessionMode);
       const popup = window.open(url, 'pie_oauth_popup', 'width=560,height=680');
+      popupRef.current = popup;
       if (!popup) {
         setOauthBusy(null);
         setError('Popup was blocked by browser. Allow popups for this site to continue with OAuth.');
@@ -149,13 +157,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
       setError(err instanceof Error ? err.message : `Failed to start ${providerId} OAuth sign-in.`);
     }
   };
-
-  const quickIndexPreview = [
-    INDICES_MASTER['NIFTY 50'],
-    INDICES_MASTER.BANKNIFTY,
-    INDICES_MASTER.FINNIFTY,
-    INDICES_MASTER.SENSEX,
-  ];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors">
@@ -200,36 +201,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
             </p>
           </div>
 
-          {/* Live Index Snapshot Grid (Blue = upside/profit, Red = downside/loss) */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>Supported Indian Indices · Session 09:15–15:30 IST</span>
-              <span className="font-mono tabular-nums">VIX 13.42</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
-              {quickIndexPreview.map((idx) => (
-                <div key={idx.symbol} className="p-4 space-y-1">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    {idx.symbol}
-                  </div>
-                  <div className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {idx.spot.toLocaleString('en-IN')}
-                  </div>
-                  <div
-                    className={`font-mono text-xs tabular-nums ${
-                      idx.dayChange >= 0
-                        ? 'text-sky-600 dark:text-sky-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {idx.dayChange >= 0 ? '+' : ''}
-                    {idx.dayChangePct.toFixed(2)}% · {idx.regime.split(' ')[0]}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
           {/* Key Architectural Guarantees */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-slate-600 dark:text-slate-400">
             <div className="flex items-start gap-2.5">
@@ -259,6 +230,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                 <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
                   {authMode === 'signin' ? 'Sign in to Trading Desk' : 'Create Desk Account'}
                 </h2>
+                {emailAccountsEnabled && (
                 <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-xs">
                   <button
                     type="button"
@@ -291,6 +263,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                     <span>Register</span>
                   </button>
                 </div>
+                )}
               </div>
             </div>
 
@@ -320,6 +293,24 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
               </div>
             ) : (
               <>
+                {providers !== null && !emailAccountsEnabled && (
+                  <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {configuredOAuthProviders.length > 0 ? (
+                      <p>
+                        Sign in or create your account below. A new account opens the workspace only after its
+                        email is verified and an administrator approves it.
+                      </p>
+                    ) : (
+                      <p className="text-rose-600 dark:text-rose-400">
+                        Login is not set up, or the server is not reachable. Check the CUSTOM_OIDC_* values in
+                        ui/.env and restart the server.
+                      </p>
+                    )}
+                    {error && <p className="text-rose-600 dark:text-rose-400 font-medium">{error}</p>}
+                  </div>
+                )}
+
+                {emailAccountsEnabled && (
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
@@ -359,7 +350,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={authMode === 'register' ? 'Min 6 characters' : 'Enter passphrase'}
+                        placeholder={authMode === 'register' ? 'Min 12 characters' : 'Enter passphrase'}
                         autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
                         className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                       />
@@ -497,13 +488,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                     )}
                   </button>
                 </form>
+                )}
 
                 {/* Configured Client OAuth Providers (Only shown when actually configured & functional on backend) */}
                 {configuredOAuthProviders.length > 0 && (
                   <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center">
-                      Or authenticate via configured Client OAuth 2.0
-                    </div>
                     <div className="grid grid-cols-1 gap-2">
                       {configuredOAuthProviders.map((prov) => {
                         const providerId = prov.id as Exclude<AuthProviderId, 'email'>;
@@ -530,12 +519,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                   </div>
                 )}
 
-                {unconfiguredOAuthProviders.length > 0 && (
-                  <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/70 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Client OAuth ready when configured in backend env:{' '}
-                    {unconfiguredOAuthProviders.map((p) => p.label).join(' · ')}.
-                  </div>
-                )}
               </>
             )}
 

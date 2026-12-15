@@ -391,6 +391,7 @@ export interface UserSession {
   sessionMode: 'PAPER_DESK' | 'READ_ONLY_LIVE';
   authProvider?: AuthProviderId;
   expiresAt?: number;
+  sid?: string;
 }
 
 export interface DailyPnlSessionPoint {

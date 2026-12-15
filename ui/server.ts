@@ -7,7 +7,6 @@ import {
   AuthProviderId,
   BackendConnectionConfig,
   BasketLeg,
-  BrokerConnection,
   IndexSymbol,
   ProductFeedbackCategory,
   ProductFeedbackStatus,
@@ -33,17 +32,25 @@ import {
   validateAuthorizedAllocationChange,
 } from './src/engine/capitalAllocationEngine';
 import { authoritativeDb } from './server/store/authoritativeDb';
+import { renderOAuthResultPage } from './server/auth/oauthResultPage';
+import { RateLimiter } from './server/auth/rateLimiter';
 import {
+  buildStateCookie,
   createOAuthAuthorizationUrl,
+  directLoginsEnabled,
+  endSession,
   exchangeOAuthCallback,
   extractBearerOrSessionToken,
   generateTotpCode,
   generateTotpSecret,
   getAuthProvidersStatus,
+  getGatewayAccess,
   getGatewayAccessToken,
   hashPassword,
+  isProviderAllowed,
   resolveAppBaseUrl,
   signSessionToken,
+  stateMatchesCookie,
   verifyPassword,
   verifySessionToken,
   verifyTotpCode,
@@ -77,26 +84,41 @@ function nowIst(): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')} IST`;
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+type SessionCheck = { ok: true; session: UserSession } | { ok: false; status: number; error: string };
+
+/** A signed PIE session is not enough: Keycloak must still approve the user,
+ * so removing a role or disabling an account takes effect here too. */
+async function checkSession(req: Request): Promise<SessionCheck> {
+  const session = verifySessionToken(extractBearerOrSessionToken(req));
+  if (!session?.email || !isProviderAllowed(session.authProvider)) {
+    return { ok: false, status: 401, error: 'Please sign in.' };
+  }
+  if (session.authProvider !== 'oidc') return { ok: true, session };
+  const access = await getGatewayAccess(session.email.trim().toLowerCase());
+  switch (access.status) {
+    case 'ok':
+      return { ok: true, session };
+    case 'unavailable':
+      return { ok: false, status: 503, error: 'The sign-in service is not reachable. Try again shortly.' };
+    case 'denied':
+      return { ok: false, status: 401, error: 'Your workspace access was removed. Contact the administrator.' };
+    default:
+      return { ok: false, status: 401, error: 'Your session has ended. Please sign in again.' };
+  }
 }
 
-function requireAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const token = extractBearerOrSessionToken(req);
-  const session = verifySessionToken(token);
-  if (!session?.email) {
-    res.status(401).json({
-      error: 'Authentication required. Sign in with Desk Email or configured Client OAuth.',
-    });
-    return;
+async function requireAuthMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const check = await checkSession(req);
+    if (check.ok === false) {
+      res.status(check.status).json({ error: check.error });
+      return;
+    }
+    (req as AuthenticatedRequest).authSession = check.session;
+    next();
+  } catch (err) {
+    next(err);
   }
-  (req as AuthenticatedRequest).authSession = session;
-  next();
 }
 
 function getAuthenticatedUserId(req: Request): { userId: string; session: UserSession } {
@@ -140,6 +162,20 @@ app.get('/api/auth/providers', (req: Request, res: Response) => {
   });
 });
 
+// Email accounts exist only in demo mode, and every attempt is rate limited.
+const directLoginLimiter = new RateLimiter(10, 15 * 60 * 1000);
+app.use(['/api/auth/register', '/api/auth/login'], (req: Request, res: Response, next: NextFunction) => {
+  if (!directLoginsEnabled()) {
+    res.status(403).json({ error: 'Email accounts are disabled. Use Continue with Keycloak.' });
+    return;
+  }
+  if (!directLoginLimiter.allow(req.ip ?? 'unknown')) {
+    res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+    return;
+  }
+  next();
+});
+
 app.post('/api/auth/register', (req: Request, res: Response) => {
   const {
     email,
@@ -154,14 +190,16 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Enter a valid desk email address.' });
     return;
   }
-  if (!password || typeof password !== 'string' || password.length < 6) {
-    res.status(400).json({ error: 'Passphrase must be at least 6 characters.' });
+  if (!password || typeof password !== 'string' || password.length < 12) {
+    res.status(400).json({ error: 'Passphrase must be at least 12 characters.' });
     return;
   }
 
   const normalizedEmail = email.trim().toLowerCase();
   const existing = authoritativeDb.getUserCredential(normalizedEmail);
-  if (existing?.passwordHash) {
+  // Any existing record, not only one with a password: otherwise a stranger
+  // could add a password to an account that signs in through Keycloak.
+  if (existing) {
     res.status(409).json({
       error: 'An account already exists for this email. Use Sign In instead.',
     });
@@ -169,7 +207,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   }
 
   const now = new Date().toISOString();
-  const resolvedName = resolveDisplayName(normalizedEmail, displayName || existing?.displayName);
+  const resolvedName = resolveDisplayName(normalizedEmail, displayName);
   const totpSecret = enableTotp ? generateTotpSecret() : undefined;
 
   authoritativeDb.upsertUserCredential({
@@ -178,8 +216,8 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     passwordHash: hashPassword(password),
     totpSecret,
     totpEnabled: Boolean(totpSecret),
-    linkedProviders: Array.from(new Set([...(existing?.linkedProviders ?? []), 'email'])),
-    createdAt: existing?.createdAt ?? now,
+    linkedProviders: ['email'],
+    createdAt: now,
     lastLoginAt: now,
   });
 
@@ -249,19 +287,8 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   const normalizedEmail = email.trim().toLowerCase();
   const cred = authoritativeDb.getUserCredential(normalizedEmail);
 
-  if (!cred) {
-    res.status(401).json({
-      error: 'No account found for this email. Switch to Create Account or sign in via configured OAuth.',
-    });
-    return;
-  }
-  if (!cred.passwordHash) {
-    res.status(401).json({
-      error: `This account uses OAuth (${cred.linkedProviders.join(', ')}). Sign in with your OAuth provider.`,
-    });
-    return;
-  }
-  if (!verifyPassword(password, cred.passwordHash)) {
+  // The same answer for every failure, so emails cannot be probed.
+  if (!cred?.passwordHash || !verifyPassword(password, cred.passwordHash)) {
     res.status(401).json({ error: 'Invalid desk email or passphrase.' });
     return;
   }
@@ -335,6 +362,8 @@ app.get('/api/auth/oauth/:provider/url', (req: Request, res: Response) => {
     res.status(result.status).json({ error: result.error });
     return;
   }
+  const secure = result.callbackUrl.startsWith('https:');
+  res.setHeader('Set-Cookie', buildStateCookie(result.url, secure));
   res.json({ url: result.url, callbackUrl: result.callbackUrl });
 });
 
@@ -347,48 +376,35 @@ app.get(
       return;
     }
 
-    const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
-    const oauthErrorDesc =
-      typeof req.query.error_description === 'string' ? req.query.error_description : '';
-    if (oauthError) {
-      const safeErr = escapeHtml(oauthErrorDesc || oauthError);
-      res.status(400).send(`
-        <!doctype html><html><body style="font-family:sans-serif;padding:24px;background:#0b1120;color:#f8fafc;">
-          <h3>OAuth Authentication Cancelled</h3>
-          <p>${safeErr}</p>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'PIE_OAUTH_ERROR', error: ${JSON.stringify(oauthErrorDesc || oauthError)} }, '*');
-              window.close();
-            }
-          </script>
-        </body></html>
-      `);
+    const targetOrigin = resolveAppBaseUrl(req);
+    const fail = (status: number, title: string, error: string) =>
+      res.status(status).send(
+        renderOAuthResultPage({ title, message: error, targetOrigin, payload: { type: 'PIE_OAUTH_ERROR', error } })
+      );
+
+    if (typeof req.query.error === 'string') {
+      const detail = typeof req.query.error_description === 'string' ? req.query.error_description : '';
+      fail(400, 'Sign-in cancelled', detail || req.query.error);
       return;
     }
 
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const state = typeof req.query.state === 'string' ? req.query.state : '';
-    if (!code || !state) {
-      res.status(400).send('Missing OAuth code or state parameter.');
+    if (!code || !stateMatchesCookie(req.headers.cookie, state)) {
+      fail(400, 'Sign-in failed', 'This sign-in link is not valid in this browser. Start again from the login page.');
       return;
     }
 
-    const exchanged = await exchangeOAuthCallback({ provider, code, state });
+    let exchanged: Awaited<ReturnType<typeof exchangeOAuthCallback>>;
+    try {
+      exchanged = await exchangeOAuthCallback({ provider, code, state });
+    } catch (err) {
+      console.error('OAuth callback failed:', err instanceof Error ? err.message : err);
+      fail(502, 'Sign-in failed', 'The identity provider could not be reached. Try again.');
+      return;
+    }
     if (exchanged.ok === false) {
-      const safeMsg = escapeHtml(exchanged.error);
-      res.status(exchanged.status).send(`
-        <!doctype html><html><body style="font-family:sans-serif;padding:24px;background:#0b1120;color:#f8fafc;">
-          <h3>OAuth Verification Failed</h3>
-          <p>${safeMsg}</p>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'PIE_OAUTH_ERROR', error: ${JSON.stringify(exchanged.error)} }, '*');
-              window.close();
-            }
-          </script>
-        </body></html>
-      `);
+      fail(exchanged.status, exchanged.status === 403 ? 'Access not available' : 'Sign-in failed', exchanged.error);
       return;
     }
 
@@ -403,7 +419,8 @@ app.get(
       displayName: cred.displayName,
       role: 'Quantitative Options Desk',
       riskProfile: exchanged.riskProfile,
-      mfaVerified: true,
+      // MFA is enforced by Keycloak; this server has not seen proof of it.
+      mfaVerified: false,
       sessionMode: exchanged.sessionMode,
       authProvider: provider,
     };
@@ -425,45 +442,29 @@ app.get(
     }));
 
     const { token, session } = signSessionToken(baseSession);
-    res.send(`
-      <!doctype html><html><body style="font-family:sans-serif;padding:24px;background:#0b1120;color:#f8fafc;">
-        <h3>Authentication Successful</h3>
-        <p>Returning to PIE Trader workspace...</p>
-        <script>
-          if (window.opener) {
-            window.opener.postMessage({
-              type: 'PIE_OAUTH_SUCCESS',
-              token: ${JSON.stringify(token)},
-              session: ${JSON.stringify(session)}
-            }, '*');
-            window.close();
-          } else {
-            window.location.href = '/';
-          }
-        </script>
-      </body></html>
-    `);
+    res.send(
+      renderOAuthResultPage({
+        title: 'Signed in',
+        message: 'Returning to PIE Trader...',
+        targetOrigin,
+        payload: { type: 'PIE_OAUTH_SUCCESS', token, session },
+      })
+    );
   }
 );
 
 app.get('/api/auth/session', async (req: Request, res: Response) => {
-  const token = extractBearerOrSessionToken(req);
-  const session = verifySessionToken(token);
-  if (!session) {
-    res.status(401).json({ error: 'No valid or active session token.' });
+  const check = await checkSession(req);
+  if (check.ok === false) {
+    res.status(check.status).json({ error: check.error });
     return;
   }
-  // Whether this session can actually reach backend/pietrader-gateway's
-  // protected routes right now — true only for a user who signed in via
-  // an OIDC/Keycloak provider and whose token (or refresh) is still
-  // valid. Email/passphrase-only sessions get real local data; they just
-  // don't get gateway-authenticated data until they also sign in via
-  // Keycloak — see server/auth/authService.ts's getGatewayAccessToken().
-  const hasGatewayAccess = Boolean(await getGatewayAccessToken(session.email.trim().toLowerCase()));
-  res.json({ session, hasGatewayAccess });
+  // Only a Keycloak login carries a token the Java gateway accepts.
+  res.json({ session: check.session, hasGatewayAccess: check.session.authProvider === 'oidc' });
 });
 
-app.post('/api/auth/logout', (_req, res) => {
+app.post('/api/auth/logout', async (req: Request, res: Response) => {
+  await endSession(extractBearerOrSessionToken(req));
   res.json({ ok: true });
 });
 
@@ -480,6 +481,27 @@ app.use(
     '/api/backend',
   ],
   requireAuthMiddleware
+);
+
+// Prices in this UI still come from src/data/pieMarketData.ts. Creating orders
+// from them would fill a ledger with results that never happened. Exits and
+// the kill switch stay available.
+app.use(
+  [
+    '/api/desk/automation/run-cycle',
+    '/api/desk/orders/paper',
+    '/api/desk/basket/execute',
+    '/api/desk/reservations/:id/fill',
+    '/api/desk/positions/:id/scale',
+    '/api/desk/positions/:id/ltp',
+  ],
+  (_req: Request, res: Response, next: NextFunction) => {
+    if (process.env.PIE_DEMO_MODE?.trim() === 'true') {
+      next();
+      return;
+    }
+    res.status(409).json({ error: 'Live market data is not connected, so new orders are off.' });
+  }
 );
 
 // ---------- Authoritative Financial & Desk State ----------
@@ -1510,50 +1532,12 @@ app.post('/api/desk/psychology/mood', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/brokers/toggle', (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const { id, action, perm } = req.body ?? {};
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => {
-    const brokers = s.brokers.map((b: BrokerConnection) => {
-      if (b.id !== id) return b;
-      if (action === 'connection') {
-        const nextStatus: BrokerConnection['authStatus'] =
-          b.authStatus === 'Connected' ? 'Disconnected' : 'Connected';
-        return {
-          ...b,
-          authStatus: nextStatus,
-          marketDataPerm: nextStatus === 'Connected',
-          portfolioPerm: nextStatus === 'Connected',
-          orderPlacementPerm: false,
-          liveExecutionEnabled: false,
-          lastHeartbeat: nextStatus === 'Connected' ? nowIst() : 'Disconnected',
-        };
-      }
-      if (action === 'permission' && perm) {
-        return {
-          ...b,
-          [perm]: !b[perm as 'marketDataPerm' | 'portfolioPerm' | 'orderPlacementPerm'],
-        };
-      }
-      return b;
-    });
-    return {
-      ...s,
-      brokers,
-      auditLogs: [
-        {
-          id: `aud-${Date.now()}`,
-          timestamp: nowIst(),
-          actor: 'USER',
-          action: 'BROKER_ADAPTER_UPDATED',
-          detail: `Updated ${id} broker ${action}${perm ? ` (${perm})` : ''}.`,
-          outcome: 'INFO',
-        },
-        ...s.auditLogs,
-      ],
-    };
+// This used to flip a stored flag to "Connected" without contacting any
+// broker. No per-user broker login exists yet, so it says so.
+app.post('/api/desk/brokers/toggle', (_req: Request, res: Response) => {
+  res.status(501).json({
+    error: 'Broker connections are not available yet. No broker has been contacted.',
   });
-  res.json({ desk });
 });
 
 app.post('/api/desk/watchlist/toggle', (req: Request, res: Response) => {
@@ -1798,6 +1782,9 @@ app.post('/api/backend/sync', async (req: Request, res: Response) => {
 });
 
 async function startServer() {
+  if (process.env.NODE_ENV === 'production' && (process.env.PIE_SESSION_SECRET?.trim().length ?? 0) < 32) {
+    throw new Error('PIE_SESSION_SECRET must be set to at least 32 characters in production.');
+  }
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1813,8 +1800,10 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`PIE Trader server listening on http://0.0.0.0:${PORT}`);
+  // On a developer machine, only that machine can connect. Set HOST to change it.
+  const host = process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  app.listen(PORT, host, () => {
+    console.log(`PIE Trader server listening on http://${host === '127.0.0.1' ? 'localhost' : host}:${PORT}`);
   });
 }
 

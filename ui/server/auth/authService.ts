@@ -5,6 +5,24 @@ import type { AuthProviderId, AuthProviderInfo, RiskProfile, UserSession } from 
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_PENDING_LOGINS = 5_000;
+
+/** Signed-out sessions, kept only until they would have expired anyway. */
+const revokedSessions = new Map<string, number>();
+
+/**
+ * Keycloak is the one way in: it verifies emails and handles passwords, MFA
+ * and lockout. PIE_ALLOW_DIRECT_LOGIN=true also allows this server's own
+ * email accounts and direct Google/Microsoft login. Those skip email
+ * verification and administrator approval, so use it for demos only.
+ */
+export function directLoginsEnabled(): boolean {
+  return process.env.PIE_ALLOW_DIRECT_LOGIN?.trim() === 'true';
+}
+
+export function isProviderAllowed(provider: AuthProviderId | undefined): boolean {
+  return provider === 'oidc' || directLoginsEnabled();
+}
 
 function getSessionSecret(): string {
   const configured = process.env.PIE_SESSION_SECRET?.trim();
@@ -106,6 +124,7 @@ export function signSessionToken(session: UserSession, ttlMs = SESSION_TTL_MS): 
   const now = Date.now();
   const enriched: UserSession = {
     ...session,
+    sid: session.sid ?? crypto.randomUUID(),
     expiresAt: session.expiresAt ?? now + ttlMs,
   };
   const payload = Buffer.from(JSON.stringify(enriched), 'utf-8').toString('base64url');
@@ -133,6 +152,7 @@ export function verifySessionToken(token: string | undefined): UserSession | nul
     if (typeof decoded.expiresAt === 'number' && decoded.expiresAt <= Date.now()) {
       return null;
     }
+    if (decoded.sid && revokedSessions.has(decoded.sid)) return null;
     return decoded;
   } catch {
     return null;
@@ -247,14 +267,14 @@ export function getAuthProvidersStatus(baseUrl: string): AuthProviderInfo[] {
     {
       id: 'email',
       label: 'Desk Email + Passphrase',
-      description: 'Verified scrypt passphrase + optional RFC 6238 TOTP 2FA.',
-      configured: true,
+      description: 'Demo only. Email addresses are not verified.',
+      configured: directLoginsEnabled(),
     },
     ...(['google', 'microsoft', 'oidc'] as const).map((id) => ({
       id,
       label: oauth[id].label,
       description: oauth[id].description,
-      configured: oauth[id].configured,
+      configured: oauth[id].configured && isProviderAllowed(id),
       callbackUrl: `${baseUrl}/api/auth/oauth/${id}/callback`,
     })),
   ];
@@ -290,7 +310,7 @@ export function createOAuthAuthorizationUrl(params: {
   if (!cfg) {
     return { ok: false, status: 400, error: `Unsupported OAuth provider: ${params.provider}` };
   }
-  if (!cfg.configured) {
+  if (!cfg.configured || !isProviderAllowed(params.provider)) {
     return {
       ok: false,
       status: 503,
@@ -299,6 +319,9 @@ export function createOAuthAuthorizationUrl(params: {
   }
 
   pruneExpiredOAuthStates();
+  if (pendingOAuthStates.size >= MAX_PENDING_LOGINS) {
+    return { ok: false, status: 503, error: 'Too many logins in progress. Try again in a few minutes.' };
+  }
   const state = crypto.randomBytes(24).toString('base64url');
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
@@ -352,73 +375,150 @@ interface GatewayTokenRecord {
 const gatewayTokensByEmail = new Map<string, GatewayTokenRecord>();
 const TOKEN_EXPIRY_SAFETY_MARGIN_MS = 30_000;
 
+const refreshesInFlight = new Map<string, Promise<GatewayAccess>>();
+
+/** The client role a user needs before the workspace opens. A new account
+ * has no roles, so it waits until an administrator assigns this one. */
+export const WORKSPACE_PERMISSION = 'trader.read';
+
+export type GatewayAccess =
+  | { status: 'ok'; token: string }
+  /** Never signed in through Keycloak, signed out, or the login has ended. */
+  | { status: 'expired' }
+  /** Signed in, but no longer approved for the workspace. */
+  | { status: 'denied' }
+  /** Keycloak could not be reached. The login may still be valid. */
+  | { status: 'unavailable' };
+
 /**
- * The access token to forward as `Authorization: Bearer` when the BFF
- * calls backend/pietrader-gateway on this user's behalf. Refreshes via
- * the provider's own token endpoint if the stored one is near expiry.
- * Returns null if the user never signed in via an OIDC provider, or the
- * token can't be refreshed (gateway calls then proceed unauthenticated,
- * exactly as before this token-retention feature existed, and the
- * now-secured gateway will reject them — the BFF's own fallback to
- * local data already handles that path).
+ * The `permissions` claim of an access token. The signature is not checked
+ * here: these tokens come straight from the provider's token endpoint, never
+ * from the browser, and the gateway verifies them again on every call.
  */
-export async function getGatewayAccessToken(email: string): Promise<string | null> {
-  const record = gatewayTokensByEmail.get(email);
-  if (!record) return null;
-
-  if (record.expiresAt - TOKEN_EXPIRY_SAFETY_MARGIN_MS > Date.now()) {
-    return record.accessToken;
-  }
-
-  if (!record.refreshToken) {
-    gatewayTokensByEmail.delete(email);
-    return null;
-  }
-
-  const cfg = getInternalOAuthConfigs()[record.provider];
-  if (!cfg.configured) {
-    gatewayTokensByEmail.delete(email);
-    return null;
-  }
-
+export function readTokenPermissions(accessToken: string): string[] {
   try {
-    const body = new URLSearchParams({
-      grant_type: 'refresh_token',
+    const payload = JSON.parse(
+      Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString('utf-8')
+    ) as { permissions?: unknown };
+    return Array.isArray(payload.permissions) ? payload.permissions.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Current Keycloak access for a user, renewed when the token is near expiry. */
+export async function getGatewayAccess(email: string): Promise<GatewayAccess> {
+  const record = gatewayTokensByEmail.get(email);
+  if (!record) return { status: 'expired' };
+  if (record.expiresAt - TOKEN_EXPIRY_SAFETY_MARGIN_MS > Date.now()) {
+    return { status: 'ok', token: record.accessToken };
+  }
+  // One renewal at a time: a page load makes several calls at once, and
+  // Keycloak can reject a refresh token that is used twice.
+  let pending = refreshesInFlight.get(email);
+  if (!pending) {
+    pending = refreshGatewayToken(email, record).finally(() => refreshesInFlight.delete(email));
+    refreshesInFlight.set(email, pending);
+  }
+  return pending;
+}
+
+async function refreshGatewayToken(email: string, record: GatewayTokenRecord): Promise<GatewayAccess> {
+  const cfg = getInternalOAuthConfigs()[record.provider];
+  if (!record.refreshToken || !cfg.configured) {
+    gatewayTokensByEmail.delete(email);
+    return { status: 'expired' };
+  }
+  let resp: Response;
+  let json: { access_token?: string; refresh_token?: string; expires_in?: number };
+  try {
+    resp = await fetch(cfg.tokenUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        refresh_token: record.refreshToken,
+      }).toString(),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (resp.status >= 500) return { status: 'unavailable' };
+    json = (await resp.json().catch(() => ({}))) as typeof json;
+  } catch {
+    return { status: 'unavailable' };
+  }
+  // Signed out, or signed in again, while this renewal was running.
+  if (gatewayTokensByEmail.get(email) !== record) return { status: 'expired' };
+  if (!resp.ok || !json.access_token) {
+    gatewayTokensByEmail.delete(email);
+    return { status: 'expired' };
+  }
+  if (!readTokenPermissions(json.access_token).includes(WORKSPACE_PERMISSION)) {
+    gatewayTokensByEmail.delete(email);
+    return { status: 'denied' };
+  }
+  gatewayTokensByEmail.set(email, {
+    provider: record.provider,
+    accessToken: json.access_token,
+    refreshToken: json.refresh_token ?? record.refreshToken,
+    expiresAt: Date.now() + (typeof json.expires_in === 'number' ? json.expires_in * 1000 : 60_000),
+  });
+  return { status: 'ok', token: json.access_token };
+}
+
+/** The bearer token for calls to backend/pietrader-gateway, or null. */
+export async function getGatewayAccessToken(email: string): Promise<string | null> {
+  const access = await getGatewayAccess(email);
+  return access.status === 'ok' ? access.token : null;
+}
+
+/**
+ * Signs a user out here and at Keycloak. Without the Keycloak part, the next
+ * person to click "Continue with Keycloak" in that browser is let straight in.
+ */
+export async function endSession(sessionToken: string | undefined): Promise<void> {
+  const session = verifySessionToken(sessionToken);
+  if (!session) return;
+  if (session.sid) {
+    const now = Date.now();
+    for (const [sid, expiresAt] of revokedSessions) if (expiresAt <= now) revokedSessions.delete(sid);
+    revokedSessions.set(session.sid, session.expiresAt ?? now + SESSION_TTL_MS);
+  }
+  if (session.authProvider !== 'oidc') return;
+  const email = session.email.trim().toLowerCase();
+  const record = gatewayTokensByEmail.get(email);
+  gatewayTokensByEmail.delete(email);
+  const cfg = getInternalOAuthConfigs().oidc;
+  if (!record?.refreshToken || !cfg.tokenUrl.endsWith('/protocol/openid-connect/token')) return;
+  await fetch(cfg.tokenUrl.replace(/\/token$/, '/logout'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
       client_id: cfg.clientId,
       client_secret: cfg.clientSecret,
       refresh_token: record.refreshToken,
-    });
-    const resp = await fetch(cfg.tokenUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: body.toString(),
-    });
-    if (!resp.ok) {
-      gatewayTokensByEmail.delete(email);
-      return null;
-    }
-    const json = (await resp.json()) as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
-    if (!json.access_token) {
-      gatewayTokensByEmail.delete(email);
-      return null;
-    }
-    const refreshed: GatewayTokenRecord = {
-      provider: record.provider,
-      accessToken: json.access_token,
-      refreshToken: json.refresh_token ?? record.refreshToken,
-      expiresAt: Date.now() + (typeof json.expires_in === 'number' ? json.expires_in * 1000 : 60_000),
-    };
-    gatewayTokensByEmail.set(email, refreshed);
-    return refreshed.accessToken;
-  } catch {
-    // Network error reaching the provider — fail closed (no token),
-    // never fall back to the stale/expired one.
-    return null;
-  }
+    }).toString(),
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => undefined); // The local session has already ended.
+}
+
+// ---------- Login state cookie: ties a login to the browser that began it ----------
+const STATE_COOKIE = 'pie_oauth_state';
+
+export function buildStateCookie(authorizationUrl: string, secure: boolean): string {
+  const state = new URL(authorizationUrl).searchParams.get('state') ?? '';
+  return `${STATE_COOKIE}=${state}; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=${OAUTH_STATE_TTL_MS / 1000}${secure ? '; Secure' : ''}`;
+}
+
+export function stateMatchesCookie(cookieHeader: string | undefined, state: string): boolean {
+  const entry = (cookieHeader ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${STATE_COOKIE}=`));
+  const value = Buffer.from(entry?.slice(STATE_COOKIE.length + 1) ?? '');
+  const expected = Buffer.from(state);
+  return expected.length > 0 && value.length === expected.length && crypto.timingSafeEqual(value, expected);
 }
 
 export async function exchangeOAuthCallback(params: {
@@ -519,7 +619,9 @@ export async function exchangeOAuthCallback(params: {
   }
 
   const emailVerified =
-    profileData.email_verified === undefined ? true : Boolean(profileData.email_verified);
+    profileData.email_verified === undefined
+      ? params.provider !== 'oidc'
+      : profileData.email_verified === true || profileData.email_verified === 'true';
   if (!emailVerified) {
     return {
       ok: false,
@@ -532,16 +634,22 @@ export async function exchangeOAuthCallback(params: {
     profileData.name || profileData.displayName || rawEmail.split('@')[0]
   ).slice(0, 80);
 
-  // Retain the real access token server-side so the BFF can actually
-  // authenticate to backend/pietrader-gateway on this user's behalf —
-  // see getGatewayAccessToken() above. Keyed by the same normalized
-  // email the PIE session itself uses.
-  gatewayTokensByEmail.set(rawEmail, {
-    provider: params.provider,
-    accessToken: tokenJson.access_token,
-    refreshToken: tokenJson.refresh_token,
-    expiresAt: Date.now() + (typeof tokenJson.expires_in === 'number' ? tokenJson.expires_in * 1000 : 60_000),
-  });
+  if (params.provider === 'oidc') {
+    if (!readTokenPermissions(tokenJson.access_token).includes(WORKSPACE_PERMISSION)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `${rawEmail} is registered but not approved yet. An administrator must assign the ${WORKSPACE_PERMISSION} role.`,
+      };
+    }
+    // Kept on the server only, so this server can call the gateway for the user.
+    gatewayTokensByEmail.set(rawEmail, {
+      provider: params.provider,
+      accessToken: tokenJson.access_token,
+      refreshToken: tokenJson.refresh_token,
+      expiresAt: Date.now() + (typeof tokenJson.expires_in === 'number' ? tokenJson.expires_in * 1000 : 60_000),
+    });
+  }
 
   return {
     ok: true,

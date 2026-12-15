@@ -60,6 +60,8 @@ interface StoreRoot {
   llmBenchmarks: Record<string, LlmBenchmarkStats>;
 }
 
+const MAX_AUDIT_LOGS_PER_USER = 1_000;
+
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STORE_PATH = path.join(DATA_DIR, 'pie_desk_store.json');
 
@@ -226,6 +228,9 @@ class AuthoritativeDb {
       userId,
       updatedAt: new Date().toISOString(),
     };
+    // Newest first. The whole store is rewritten on every change, so an
+    // endless log would slow every request down.
+    updated.auditLogs = updated.auditLogs.slice(0, MAX_AUDIT_LOGS_PER_USER);
     store.users[userId] = updated;
     this.flush();
     return updated;

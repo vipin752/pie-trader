@@ -74,6 +74,8 @@ test('AUTH-3: Signed session tokens reject tampering and expiration', () => {
 });
 
 test('AUTH-4: Provider discovery reflects env config and generates PKCE URLs only when configured', async () => {
+  const prevDirect = process.env.PIE_ALLOW_DIRECT_LOGIN;
+  process.env.PIE_ALLOW_DIRECT_LOGIN = 'true';
   const prevId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const prevSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   const prevMsId = process.env.MICROSOFT_OAUTH_CLIENT_ID;
@@ -144,6 +146,8 @@ test('AUTH-4: Provider discovery reflects env config and generates PKCE URLs onl
     });
     assert.equal(badCallback.ok, false);
   } finally {
+    if (prevDirect === undefined) delete process.env.PIE_ALLOW_DIRECT_LOGIN;
+    else process.env.PIE_ALLOW_DIRECT_LOGIN = prevDirect;
     if (prevId === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
     else process.env.GOOGLE_OAUTH_CLIENT_ID = prevId;
     if (prevSecret === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;

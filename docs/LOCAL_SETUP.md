@@ -266,14 +266,27 @@ curl localhost:3000/api/health
 curl localhost:3000/api/auth/providers   # "oidc" should show configured: true
 ```
 
-Sign in via the "Keycloak" option in the UI's login screen, or walk the
-flow directly:
+Choose **Continue with Keycloak**. It is the only way in: `ui/`'s own email
+accounts are off, because they never checked who owns the email.
 
-```bash
-curl -s "localhost:3000/api/auth/oauth/oidc/url?riskProfile=Conservative&sessionMode=PAPER_DESK"
-# open the returned "url" in a browser, log in, and the browser is
-# redirected to the callback URL with a real code+state
-```
+**How a new user gets in**
+
+1. In Keycloak: **Realm settings → Login**, turn on **User registration**,
+   **Verify email** and **Forgot password**. The Register link then appears on
+   the Keycloak page.
+2. Verification emails need a mail server: **Realm settings → Email**. Without
+   one, open the user in Keycloak and set **Email verified** yourself.
+3. The user registers, then sees "registered but not approved yet".
+4. You approve them: **Users → (user) → Role mapping → Assign role → Filter by
+   clients → `trader.read`**. They sign in again and the workspace opens.
+
+Removing that role, or disabling the user, ends their access when their current
+token expires (5 minutes by default).
+
+**What is not live yet:** the prices in the UI are samples, so new orders are
+refused and a banner says so. Connecting a personal broker account from the UI
+does not exist yet. `PIE_ALLOW_DIRECT_LOGIN` and `PIE_DEMO_MODE` in `ui/.env`
+lift these limits for a demo; never set them in production.
 
 After a successful login, `GET /api/auth/session` (with the session
 token as header `x-pie-session`) reports `hasGatewayAccess: true` — that
@@ -356,6 +369,15 @@ option in the Experience Coach chat (and `GET /api/ai/platform-chat/health`)
 now talks to this real service — see `server/ai/pieGenAiPlatformBridge.ts`.
 
 ## 7. End-to-end verification checklist
+
+Run every automated test first. All three must pass:
+
+```bash
+(cd backend/pietrader-gateway && mvn test)
+(cd ui && npm test)
+(cd ../pie-genai-platform && pytest -q)
+```
+
 
 - [ ] `curl localhost:8080/actuator/health` → `200`, public, no token
 - [ ] `curl localhost:8080/api/dashboard` → `401`, no token

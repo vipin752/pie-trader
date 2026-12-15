@@ -132,8 +132,10 @@ export const pieApi = {
     ),
 
   logout: async () => {
-    setStoredSessionToken('');
+    // The request carries the token, so it has to go out before the token is
+    // removed. Otherwise the server never learns which session to end.
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    setStoredSessionToken('');
   },
 
   getDeskState: () =>
