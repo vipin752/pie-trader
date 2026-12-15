@@ -12,16 +12,23 @@ wondered whether you need it to run things locally — you don't. See
 [Kubernetes — not part of local setup](#kubernetes--not-part-of-local-setup)
 at the bottom.
 
+**Windows:** run the blocks marked *PowerShell*. Use `curl.exe`, not `curl`,
+which is a different command in Windows PowerShell. Keep one window open per
+running service.
+
+**Memory:** on an 8 GB machine, start only Postgres, Redis, Kafka and
+Zookeeper in Step 1, and skip Ollama in Step 6. Market questions do not need it.
+
 ## 0. Prerequisites
 
 | Tool | Version used/verified in this repo |
 |---|---|
 | Docker + Docker Compose | any recent version (`docker compose version`) |
 | Java (JDK) | 21 — `backend/pietrader-gateway/pom.xml`'s `<java.version>` |
-| Maven | 3.9+ |
+| Maven | 3.9+, or the bundled `mvnw` / `mvnw.cmd` (no install needed) |
 | Node.js | 22 (also works down to 20+; `ui/package.json` sets no floor) |
-| Python | 3.11+ (`analytics/`), 3.11+ (`pie-genai-platform`) |
-| `openssl` | for generating random secrets below |
+| Python | 3.11+ (`analytics/`), **3.12+** (`pie-genai-platform`) |
+| `openssl` | for generating random secrets below (PowerShell alternative given) |
 
 Clone both repositories side by side:
 
@@ -49,9 +56,20 @@ openssl rand -base64 24   # PGADMIN_DEFAULT_PASSWORD
 openssl rand -base64 32   # PIE_SESSION_SECRET (ui/'s own session signing key)
 ```
 
-Leave `ANGELONE_*` blank for now if you're not testing broker connectivity
-yet — the gateway's `angel.startup.enabled` flag (see its own
-`application.properties`) can be turned off for a pure local-dev loop.
+*PowerShell:* run this once per secret:
+
+```powershell
+cd infrastructure
+Copy-Item .env.example .env
+$b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join ''
+```
+
+Postgres keeps the password from its first start. If you change
+`POSTGRES_PASSWORD` later, change it inside Postgres too.
+
+Leave `ANGELONE_*` as `NA` if you're not testing broker connectivity yet. Do
+not blank them: Compose then refuses to start anything. The gateway starts in
+`PAPER` mode and does not log in to the broker unless you ask it to.
 Leave `JWT_ISSUER_URI`/`JWT_AUDIENCE` for now — Step 2 sets those up for
 real, from a Keycloak instance you're about to start.
 
@@ -59,13 +77,14 @@ Start just the infra services first (recommended — faster inner loop
 than rebuilding every container on every code change):
 
 ```bash
-docker compose up -d postgres redis kafka zookeeper kafka-ui pgadmin
+docker compose up -d postgres redis kafka zookeeper
+docker compose up -d kafka-ui pgadmin   # optional dashboards, skip on 8 GB
+docker compose ps                       # postgres and redis should say "healthy"
 ```
 
-Verify:
+Optional dashboards:
 
 ```bash
-curl -s localhost:5432 2>&1 | head -1     # connection refused w/ a Postgres-shaped error is fine — it's not HTTP
 open http://localhost:8090                 # Kafka UI
 open http://localhost:5050                 # pgAdmin (admin@pietrader.in / your PGADMIN_DEFAULT_PASSWORD)
 ```
@@ -76,10 +95,11 @@ open http://localhost:5050                 # pgAdmin (admin@pietrader.in / your 
 needs a real issuer to validate tokens against, even for local dev.
 
 ```bash
-docker run -d --name pie-trader-keycloak -p 8180:8080 \
-  -e KEYCLOAK_ADMIN=admin -e KEYCLOAK_ADMIN_PASSWORD=admin \
-  quay.io/keycloak/keycloak:26.0 start-dev
+docker run -d --name pie-trader-keycloak -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.0 start-dev
 ```
+
+The same line works in PowerShell. Your realm lives inside this container: use
+`docker stop` / `docker start pie-trader-keycloak`, because `docker rm` deletes it.
 
 Open `http://localhost:8180`, log in as `admin`/`admin`, and:
 
@@ -96,7 +116,9 @@ Open `http://localhost:8180`, log in as `admin`/`admin`, and:
    - Create a realm group per role (or reuse one group with multiple
      roles for local testing) and assign your own user to it under
      **Users → (your user) → Role mapping**, filtering by client
-     `pie-trader-api`.
+     `pie-trader-api`. Start with `trader.read` only.
+   - The user also needs an email, **Email verified: On**, and a non-temporary
+     password (Credentials tab). `ui/` rejects an unverified email.
 3. **Create the web client** (what `ui/`'s Express BFF uses — see
    `ui/.env.example`'s own notes on why this must be confidential, not
    the public SPA client a pure-browser flow would use):
@@ -119,6 +141,17 @@ Open `http://localhost:8180`, log in as `admin`/`admin`, and:
    - Client ID: `pie-trader-api`
    - Token Claim Name: `permissions`
    - Multivalued: **On**, Add to access token: **On**
+6. **Create the Gen AI service client** (`pie-genai-platform` logs in as
+   itself, not as you):
+   - Clients → Create client → Client ID: `pie-genai-service`
+   - Client authentication: **On**. Tick **Service accounts roles**; untick
+     Standard flow and Direct access grants.
+   - **Service accounts roles** tab → Assign role → filter by clients →
+     `pie-trader-api` / `trader.read`. Assign nothing else: this is what keeps
+     the AI service unable to trade.
+   - Client scopes → `pie-genai-service-dedicated` → add the same two mappers
+     as in items 4 and 5.
+   - Copy the **Client secret** from the Credentials tab for Step 6.
 
 At this point a real login against this realm produces a JWT with
 `iss`, `aud: ["pie-trader-api"]`, and a `permissions` array — exactly
@@ -142,12 +175,21 @@ JWT_AUDIENCE=pie-trader-api
 PIE_TRADER_FRONTEND_ORIGIN=http://localhost:3000
 ```
 
-(`ANGELONE_*` can stay blank for a pure local-dev loop with
-`angel.startup.enabled=false`.)
+Leave `ANGELONE_*` as `NA` for a local loop without the broker.
 
 ```bash
 export $(grep -v '^#' .env | xargs)   # or use a tool like direnv/dotenv
 mvn spring-boot:run
+```
+
+*PowerShell* (`JAVA_HOME` changes only in this window, so a global Java 8 is safe):
+
+```powershell
+cd backend\pietrader-gateway
+Copy-Item .env.example .env   # then fill it in as above
+Get-Content .env | ForEach-Object { if ($_ -match '^\s*([A-Z_]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2].Trim() } }
+$env:JAVA_HOME = 'C:\path\to\jdk-21'
+.\mvnw.cmd spring-boot:run
 ```
 
 Verify:
@@ -163,8 +205,22 @@ curl localhost:8080/api/dashboard   # 401 — no token yet, exactly as it should
 ```bash
 cd analytics
 pip install -r requirements.txt
-uvicorn app:app --host 0.0.0.0 --port 8000 --reload
+export POSTGRES_URL='postgresql://pietrader:<POSTGRES_PASSWORD>@localhost:5432/pietrader'
+uvicorn app:app --host 127.0.0.1 --port 8000
 ```
+
+*PowerShell:*
+
+```powershell
+cd analytics
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+$env:POSTGRES_URL = 'postgresql://pietrader:<POSTGRES_PASSWORD>@localhost:5432/pietrader'
+.\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+If the password contains `@`, `/`, `+` or `:`, URL-encode it here. The
+PowerShell generator in Step 1 avoids those characters.
 
 (`PYTHON_ANALYTICS_URL` in the gateway's own config already defaults to
 `http://localhost:8000`, matching this.) Verify: `curl localhost:8000/health`.
@@ -193,7 +249,11 @@ CUSTOM_OIDC_CLIENT_SECRET=<the client secret from Step 2.3>
 CUSTOM_OIDC_AUTH_URL=http://localhost:8180/realms/pie-trader/protocol/openid-connect/auth
 CUSTOM_OIDC_TOKEN_URL=http://localhost:8180/realms/pie-trader/protocol/openid-connect/token
 CUSTOM_OIDC_USERINFO_URL=http://localhost:8180/realms/pie-trader/protocol/openid-connect/userinfo
+PIE_GENAI_PLATFORM_URL=http://localhost:8010
 ```
+
+*PowerShell:* use `npm.cmd install`, `Copy-Item .env.example .env` and
+`npm.cmd run dev`.
 
 ```bash
 npm run dev
@@ -228,8 +288,30 @@ forward it to the Java gateway as `Authorization: Bearer ...` on every
 cd ../pie-genai-platform
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+pytest -q                 # run before filling in .env
 cp .env.example .env
 ```
+
+*PowerShell:*
+
+```powershell
+cd ..\pie-genai-platform
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pytest -q
+Copy-Item .env.example .env
+```
+
+Fill in `.env` with the client from Step 2, item 6:
+
+```
+PIE_TRADER_GATEWAY_URL=http://localhost:8080
+PIE_TRADER_TOKEN_URL=http://localhost:8180/realms/pie-trader/protocol/openid-connect/token
+PIE_TRADER_CLIENT_ID=pie-genai-service
+PIE_TRADER_CLIENT_SECRET=<the client secret from Step 2.6>
+```
+
+It then fetches and renews its own access token; you never paste one.
 
 Its default model provider is Ollama (self-hosted, no API key). If you
 have [Ollama](https://ollama.com) installed locally:
@@ -243,25 +325,33 @@ Otherwise leave it running — the platform fails every model call
 honestly (never a fabricated answer) rather than requiring Ollama to
 exist just to boot.
 
+Start it on port **8010**, because `analytics/` already uses 8000:
+
 ```bash
-pytest -v
-uvicorn pie_genai.api.app:app --reload
+uvicorn pie_genai.api.app:app --port 8010
 ```
 
-Verify: `curl localhost:8000/api/v1/health`.
+*PowerShell:* `.\.venv\Scripts\python -m uvicorn pie_genai.api.app:app --port 8010`
 
-**Port clash note:** this platform's own default port (`:8000`) is the
-same as `analytics/`'s. Run them on different ports locally — e.g.
-`uvicorn pie_genai.api.app:app --reload --port 8010` — and set
-`PIE_GENAI_PLATFORM_URL=http://localhost:8010` in `ui/.env` to match.
+Keep it on localhost (the default). It has no login of its own yet, so anyone
+who can reach it can read your positions.
 
-Back in `ui/.env`, set:
+Verify, then repeat the second call after 6 minutes. It should still work,
+which proves the 5-minute token was renewed:
 
+```bash
+curl localhost:8010/api/v1/health
+curl localhost:8010/api/v1/integrations/pie-trader/risk
 ```
-PIE_GENAI_PLATFORM_URL=http://localhost:8010
-```
 
-and restart `ui/`'s `npm run dev`. The "PIE GenAI Platform (Self-Hosted)"
+| Second call answers | Meaning |
+|---|---|
+| `200` | Login works |
+| `503` mentioning `invalid_client` | Wrong client secret in `.env` |
+| `503` mentioning `401` | Audience mapper missing, or `JWT_ISSUER_URI` differs |
+| `503` mentioning `403` | `trader.read` or the permissions mapper is missing |
+
+The "PIE GenAI Platform (Self-Hosted)"
 option in the Experience Coach chat (and `GET /api/ai/platform-chat/health`)
 now talks to this real service — see `server/ai/pieGenAiPlatformBridge.ts`.
 
@@ -275,6 +365,7 @@ now talks to this real service — see `server/ai/pieGenAiPlatformBridge.ts`.
 - [ ] `curl -X POST localhost:3000/api/backend/sync -H "x-pie-session: <token>" -H "Content-Type: application/json" -d '{"javaGatewayUrl":"http://localhost:8080","preferExternalData":true,"symbol":"NIFTY 50"}'`
       → `"usedExternal": true`, `"source": "java-gateway"`
 - [ ] `curl localhost:8010/api/v1/health` → `{"status":"ok"}`
+- [ ] `curl localhost:8010/api/v1/integrations/pie-trader/risk` → `200`, and again after 6 minutes
 
 If any of these instead show a fallback to local data or a 401/403, that's
 the system behaving correctly and honestly — not a bug — when a token,
@@ -310,6 +401,11 @@ In short:
 
 ## Known gaps in this setup (reported honestly, not hidden)
 
+- **The PowerShell blocks and the `pie-genai-service` steps have not been run
+  on a real machine yet.** Token renewal is covered by unit tests with a
+  mocked Keycloak.
+- The gateway has no `Dockerfile`, so `docker compose --profile app` cannot
+  build it. Run it with Maven as in Step 3.
 - **No live Keycloak verification was possible from the sandbox this
   guide's companion PRs were built in** — no outbound network access to
   any real Keycloak host. The steps above are accurate against

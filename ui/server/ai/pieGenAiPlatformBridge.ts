@@ -19,7 +19,11 @@
  * pietrader-gateway write/execution endpoint, directly or indirectly.
  */
 
-const PLATFORM_BASE_URL = (process.env.PIE_GENAI_PLATFORM_URL || 'http://localhost:8000').replace(/\/$/, '');
+// Read on each call, not at import: server.ts runs dotenv.config() after its
+// imports are evaluated, so a module-level constant never saw ui/.env.
+function platformBaseUrl(): string {
+  return (process.env.PIE_GENAI_PLATFORM_URL || 'http://localhost:8000').replace(/\/$/, '');
+}
 
 interface PlatformConversation {
   id: string;
@@ -50,7 +54,7 @@ class PlatformUnreachableError extends Error {
   public readonly statusCode = 502;
   constructor(cause: unknown) {
     super(
-      `Could not reach PIE GenAI Platform at ${PLATFORM_BASE_URL} — is the service running? ` +
+      `Could not reach PIE GenAI Platform at ${platformBaseUrl()} — is the service running? ` +
         `(${cause instanceof Error ? cause.message : String(cause)})`
     );
   }
@@ -59,7 +63,7 @@ class PlatformUnreachableError extends Error {
 async function platformFetch<T>(path: string, init?: RequestInit): Promise<T> {
   let resp: Response;
   try {
-    resp = await fetch(`${PLATFORM_BASE_URL}${path}`, {
+    resp = await fetch(`${platformBaseUrl()}${path}`, {
       ...init,
       headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     });

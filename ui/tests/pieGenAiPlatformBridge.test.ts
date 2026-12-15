@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import test from 'node:test';
 
-// The bridge module reads PIE_GENAI_PLATFORM_URL once at import time, so it
-// must be set before the dynamic import below (top-level `import` is
-// hoisted and would run before any synchronous assignment in this file).
+import { chatWithPlatform, platformHealth } from '../server/ai/pieGenAiPlatformBridge';
+
+// Set after the import on purpose: server.ts loads ui/.env after its imports
+// too, so the bridge must not read this variable at import time.
 process.env.PIE_GENAI_PLATFORM_URL = 'http://127.0.0.1:59984';
-const { chatWithPlatform, platformHealth } = await import('../server/ai/pieGenAiPlatformBridge');
 
 test('S27-BFF-1: chatWithPlatform fails honestly (502) when the real platform is unreachable', async () => {
   await assert.rejects(chatWithPlatform('user-unreachable', 'hello'), (err: unknown) => {
