@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Sets up the local Keycloak for PIE Trader. Safe to run again: it keeps
+# existing users, roles and client secrets.
+#
+#   bash scripts/setup-keycloak.sh [username-or-email of the platform owner]
+#
+# The owner gets the broker roles (trader.ops, trader.admin) on top of
+# trader.read. Give them to nobody else.
+set -euo pipefail
+export MSYS_NO_PATHCONV=1 # Git Bash would rewrite the /opt/... paths
+
+KEYCLOAK=pie-trader-keycloak
+REALM=pie-trader
+OWNER="${1:-}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+UI_ENV="$ROOT/ui/.env"
+GENAI_ENV="$ROOT/../pie-genai-platform/.env"
+KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.0
+
+say() { printf '\n== %s\n' "$1"; }
+fail() { printf '\nSTOPPED: %s\n' "$1" >&2; exit 1; }
+kc() { docker exec -i "$KEYCLOAK" /opt/keycloak/bin/kcadm.sh "$@" | tr -d '\r'; }
+client_id() { kc get clients -r "$REALM" -q "clientId=$1" --fields id --format csv --noquotes; }
+
+# set_env FILE KEY VALUE: replaces the line, or adds it
+set_env() {
+  local tmp
+  tmp="$(mktemp)"
+  tr -d '\r' <"$1" | grep -v "^$2=" >"$tmp" || true
+  printf '%s="%s"\n' "$2" "$3" >>"$tmp"
+  cat "$tmp" >"$1"
+  rm -f "$tmp"
+}
+
+docker info >/dev/null 2>&1 || fail "Docker is not running. Open Docker Desktop and try again."
+
+say "Starting Keycloak and the local inbox"
+(cd "$ROOT/infrastructure" && docker compose up -d mailpit)
+if docker inspect "$KEYCLOAK" >/dev/null 2>&1; then
+  docker start "$KEYCLOAK" >/dev/null
+else
+  docker run -d --name "$KEYCLOAK" -p 127.0.0.1:8180:8080 \
+    -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e "KC_BOOTSTRAP_ADMIN_PASSWORD=${KC_ADMIN_PASSWORD:-admin}" \
+    "$KEYCLOAK_IMAGE" start-dev >/dev/null
+fi
+# Put Keycloak on the same network as the inbox, so it can send mail there.
+NETWORK="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' pietrader-mailpit)"
+if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$KEYCLOAK" | grep -q "\"$NETWORK\""; then
+  docker network connect "$NETWORK" "$KEYCLOAK"
+fi
+
+say "Waiting for Keycloak"
+ready=
+for _ in $(seq 60); do
+  if kc config credentials --server http://localhost:8080 --realm master \
+    --user admin --password "${KC_ADMIN_PASSWORD:-admin}" >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 3
+done
+[ -n "$ready" ] || fail "Could not log in to Keycloak as admin. If you changed its password, run: KC_ADMIN_PASSWORD=... bash scripts/setup-keycloak.sh"
+
+say "Installing the PIE Trader look"
+# tar instead of docker cp, which handles Windows paths differently
+tar -C "$ROOT/infrastructure/keycloak/themes" -cf - pie-trader |
+  docker exec -i "$KEYCLOAK" tar -C /opt/keycloak/themes -xf - 2>/dev/null ||
+  (cd "$ROOT/infrastructure/keycloak/themes" && docker cp pie-trader "$KEYCLOAK:/opt/keycloak/themes/")
+
+say "Realm"
+kc get "realms/$REALM" >/dev/null 2>&1 || kc create realms -s "realm=$REALM" -s enabled=true
+kc update "realms/$REALM" -f - <<'JSON'
+{
+  "displayName": "PIE Trader",
+  "registrationAllowed": false,
+  "registrationEmailAsUsername": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "verifyEmail": true,
+  "resetPasswordAllowed": true,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(12) and notUsername(undefined) and notEmail(undefined)",
+  "accessTokenLifespan": 300,
+  "loginTheme": "pie-trader",
+  "emailTheme": "pie-trader",
+  "smtpServer": { "host": "mailpit", "port": "1025", "from": "no-reply@pietrader.in", "fromDisplayName": "PIE Trader", "auth": "false", "ssl": "false", "starttls": "false" }
+}
+JSON
+
+say "API client and roles"
+[ -n "$(client_id pie-trader-api)" ] || kc create clients -r "$REALM" -s clientId=pie-trader-api -s publicClient=true \
+  -s standardFlowEnabled=false -s directAccessGrantsEnabled=false
+API="$(client_id pie-trader-api)"
+for role in trader.read trader.execute trader.manual trader.squareoff trader.admin trader.ops; do
+  kc get "clients/$API/roles/$role" -r "$REALM" >/dev/null 2>&1 || kc create "clients/$API/roles" -r "$REALM" -s "name=$role"
+done
+
+# add_mappers CLIENT_UUID: the two claims the gateway checks
+add_mappers() {
+  local have
+  have="$(kc get "clients/$1/protocol-mappers/models" -r "$REALM" --fields protocolMapper)"
+  case "$have" in *oidc-audience-mapper*) ;; *) kc create "clients/$1/protocol-mappers/models" -r "$REALM" -f - <<'JSON'
+{ "name": "api-audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+  "config": { "included.client.audience": "pie-trader-api", "access.token.claim": "true", "id.token.claim": "false" } }
+JSON
+  ;; esac
+  case "$have" in *oidc-usermodel-client-role-mapper*) ;; *) kc create "clients/$1/protocol-mappers/models" -r "$REALM" -f - <<'JSON'
+{ "name": "permissions", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-client-role-mapper",
+  "config": { "usermodel.clientRoleMapping.clientId": "pie-trader-api", "claim.name": "permissions", "jsonType.label": "String",
+    "multivalued": "true", "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false" } }
+JSON
+  ;; esac
+}
+
+say "Website client"
+[ -n "$(client_id pie-trader-web)" ] || kc create clients -r "$REALM" -s clientId=pie-trader-web
+WEB="$(client_id pie-trader-web)"
+kc update "clients/$WEB" -r "$REALM" -s publicClient=false -s standardFlowEnabled=true -s directAccessGrantsEnabled=false \
+  -s 'redirectUris=["http://localhost:3000/","http://localhost:3000/api/auth/oauth/oidc/callback"]' \
+  -s 'webOrigins=["http://localhost:3000"]'
+add_mappers "$WEB"
+
+say "Gen AI service client (read only)"
+[ -n "$(client_id pie-genai-service)" ] || kc create clients -r "$REALM" -s clientId=pie-genai-service
+GENAI="$(client_id pie-genai-service)"
+kc update "clients/$GENAI" -r "$REALM" -s publicClient=false -s serviceAccountsEnabled=true \
+  -s standardFlowEnabled=false -s directAccessGrantsEnabled=false
+add_mappers "$GENAI"
+kc add-roles -r "$REALM" --uusername service-account-pie-genai-service --cclientid pie-trader-api --rolename trader.read
+
+say "Registration client"
+[ -n "$(client_id pie-registrar)" ] || kc create clients -r "$REALM" -s clientId=pie-registrar
+REGISTRAR="$(client_id pie-registrar)"
+kc update "clients/$REGISTRAR" -r "$REALM" -s publicClient=false -s serviceAccountsEnabled=true \
+  -s standardFlowEnabled=false -s directAccessGrantsEnabled=false
+kc add-roles -r "$REALM" --uusername service-account-pie-registrar --cclientid realm-management \
+  --rolename manage-users --rolename view-users --rolename view-clients
+
+if [ -n "$OWNER" ]; then
+  say "Owner roles for $OWNER"
+  kc add-roles -r "$REALM" --uusername "$OWNER" --cclientid pie-trader-api \
+    --rolename trader.read --rolename trader.ops --rolename trader.admin ||
+    fail "No user '$OWNER' in the $REALM realm. Register first, then run this again with the same name."
+fi
+
+say "Writing the settings"
+secret() { kc get "clients/$1/client-secret" -r "$REALM" --fields value --format csv --noquotes; }
+WEB_SECRET="$(secret "$WEB")"
+REGISTRAR_SECRET="$(secret "$REGISTRAR")"
+GENAI_SECRET="$(secret "$GENAI")"
+[ -n "$WEB_SECRET" ] && [ -n "$REGISTRAR_SECRET" ] && [ -n "$GENAI_SECRET" ] || fail "Keycloak returned an empty client secret."
+OIDC="http://localhost:8180/realms/$REALM/protocol/openid-connect"
+[ -f "$UI_ENV" ] || cp "$ROOT/ui/.env.example" "$UI_ENV"
+set_env "$UI_ENV" CUSTOM_OIDC_NAME "PIE Trader"
+set_env "$UI_ENV" CUSTOM_OIDC_CLIENT_ID pie-trader-web
+set_env "$UI_ENV" CUSTOM_OIDC_CLIENT_SECRET "$WEB_SECRET"
+set_env "$UI_ENV" CUSTOM_OIDC_AUTH_URL "$OIDC/auth"
+set_env "$UI_ENV" CUSTOM_OIDC_TOKEN_URL "$OIDC/token"
+set_env "$UI_ENV" CUSTOM_OIDC_USERINFO_URL "$OIDC/userinfo"
+set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_ID pie-registrar
+set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_SECRET "$REGISTRAR_SECRET"
+if [ -d "$(dirname "$GENAI_ENV")" ]; then
+  [ -f "$GENAI_ENV" ] || cp "$(dirname "$GENAI_ENV")/.env.example" "$GENAI_ENV"
+  set_env "$GENAI_ENV" PIE_TRADER_TOKEN_URL "$OIDC/token"
+  set_env "$GENAI_ENV" PIE_TRADER_CLIENT_ID pie-genai-service
+  set_env "$GENAI_ENV" PIE_TRADER_CLIENT_SECRET "$GENAI_SECRET"
+fi
+
+printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\nEmails arrive at http://localhost:8025\n'

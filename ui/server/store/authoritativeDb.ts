@@ -48,7 +48,37 @@ export interface UserCredentialRecord {
   lastLoginAt: string;
 }
 
+export interface SubscriptionRecord {
+  email: string;
+  userId: string;
+  planId: string;
+  startedAt: number;
+  expiresAt: number;
+  revoked?: boolean;
+}
+
+export interface PaymentOrderRecord {
+  orderId: string;
+  email: string;
+  userId: string;
+  planId: string;
+  amountPaise: number;
+  status: 'created' | 'paid';
+  paymentId?: string;
+  createdAt: number;
+}
+
+export interface RegistrationRecord {
+  email: string;
+  name: string;
+  mobile: string;
+  registeredAt: string;
+}
+
 interface StoreRoot {
+  subscriptions: Record<string, SubscriptionRecord>;
+  paymentOrders: Record<string, PaymentOrderRecord>;
+  registrations: Record<string, RegistrationRecord>;
   schemaVersion: number;
   users: Record<string, UserDeskState>;
   credentials: Record<string, UserCredentialRecord>;
@@ -91,6 +121,9 @@ function createInitialUserState(userId: string): UserDeskState {
 function createDefaultStore(): StoreRoot {
   return {
     schemaVersion: 2,
+    subscriptions: {},
+    paymentOrders: {},
+    registrations: {},
     users: {},
     credentials: {},
     successStories: cloneDefault(INITIAL_SUCCESS_STORIES),
@@ -167,6 +200,37 @@ class AuthoritativeDb {
     const tmpPath = `${STORE_PATH}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(this.cache, null, 2), 'utf-8');
     fs.renameSync(tmpPath, STORE_PATH);
+  }
+
+  public getSubscription(email: string): SubscriptionRecord | null {
+    return this.load().subscriptions[email] ?? null;
+  }
+
+  public saveSubscription(record: SubscriptionRecord): void {
+    this.load().subscriptions[record.email] = record;
+    this.flush();
+  }
+
+  public listSubscriptions(): SubscriptionRecord[] {
+    return Object.values(this.load().subscriptions);
+  }
+
+  public getPaymentOrder(orderId: string): PaymentOrderRecord | null {
+    return this.load().paymentOrders[orderId] ?? null;
+  }
+
+  public savePaymentOrder(record: PaymentOrderRecord): void {
+    this.load().paymentOrders[record.orderId] = record;
+    this.flush();
+  }
+
+  /** Contact details from the registration form. The first entry wins, so a
+   * stranger cannot overwrite someone else's mobile number. */
+  public saveRegistration(record: RegistrationRecord): void {
+    const store = this.load();
+    if (store.registrations[record.email]) return;
+    store.registrations[record.email] = record;
+    this.flush();
   }
 
   public getUserCredential(rawEmail: string): UserCredentialRecord | null {

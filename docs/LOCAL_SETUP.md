@@ -91,6 +91,27 @@ open http://localhost:5050                 # pgAdmin (admin@pietrader.in / your 
 
 ## 2. Run a local Keycloak and configure it
 
+**Quick way (recommended).** One script starts Keycloak, configures everything
+below, and writes the client secrets into `ui/.env` and
+`pie-genai-platform/.env`. On Windows, run it in Git Bash:
+
+```bash
+bash scripts/setup-keycloak.sh
+```
+
+It is safe to run again and keeps existing users. Then continue with Step 3.
+
+To see your own Angel One prices, register in the UI first, then make yourself
+the platform owner and sign in again:
+
+```bash
+bash scripts/setup-keycloak.sh you@example.com
+```
+
+The rest of this step describes the same setup by hand, for reference.
+
+### By hand
+
 `backend/pietrader-gateway` is now a real OAuth2 resource server — it
 needs a real issuer to validate tokens against, even for local dev.
 
@@ -269,24 +290,26 @@ curl localhost:3000/api/auth/providers   # "oidc" should show configured: true
 Choose **Continue with Keycloak**. It is the only way in: `ui/`'s own email
 accounts are off, because they never checked who owns the email.
 
-**How a new user gets in**
+**How a new user joins**
 
-1. In Keycloak: **Realm settings → Login**, turn on **User registration**,
-   **Verify email** and **Forgot password**. The Register link then appears on
-   the Keycloak page.
-2. Verification emails need a mail server: **Realm settings → Email**. Without
-   one, open the user in Keycloak and set **Email verified** yourself.
-3. The user registers, then sees "registered but not approved yet".
-4. You approve them: **Users → (user) → Role mapping → Assign role → Filter by
-   clients → `trader.read`**. They sign in again and the workspace opens.
+1. **Register** on the PIE Trader page: name, email, mobile. No password yet.
+2. Open the email (locally, all mail lands at `http://localhost:8025`), verify
+   the address and set a password.
+3. **Sign in**, then choose the free **Demo** plan. The plan adds the
+   `trader.read` role by itself and the workspace opens.
+4. After 30 days the role is removed and the plans page returns. Data is kept.
 
-Removing that role, or disabling the user, ends their access when their current
-token expires (5 minutes by default).
+**Payments** are built but off. To switch them on later: set a price in
+`ui/server/subscription/plans.ts`, the `RAZORPAY_*` keys and
+`PIE_PAYMENTS_ENABLED=true` in `ui/.env`, and a Razorpay webhook for
+`payment.captured` to `/api/payments/razorpay/webhook`.
 
-**What is not live yet:** the prices in the UI are samples, so new orders are
-refused and a banner says so. Connecting a personal broker account from the UI
-does not exist yet. `PIE_ALLOW_DIRECT_LOGIN` and `PIE_DEMO_MODE` in `ui/.env`
-lift these limits for a demo; never set them in production.
+**Live prices** come from the owner's own Angel One account and only the owner
+sees them (Brokers tab). Put `ANGELONE_API_KEY`, `ANGELONE_CLIENT_ID`,
+`ANGELONE_PASSWORD` (PIN), `ANGELONE_LOCAL_IP`, `ANGELONE_PUBLIC_IP` and
+`ANGELONE_MAC_ADDRESS` in the gateway's `.env`, restart it, then enter the
+6-digit code in the UI. The other screens still use sample data, and orders are
+off.
 
 After a successful login, `GET /api/auth/session` (with the session
 token as header `x-pie-session`) reports `hasGatewayAccess: true` — that

@@ -33,6 +33,20 @@ import {
 } from './src/engine/capitalAllocationEngine';
 import { authoritativeDb } from './server/store/authoritativeDb';
 import { renderOAuthResultPage } from './server/auth/oauthResultPage';
+import { brokerLogin, brokerStatus, GatewayError, livePrices } from './server/broker/angelOne';
+import { IdentityServiceError, isRegistrationConfigured, registerUser } from './server/identity/keycloakAdmin';
+import { PLANS } from './server/subscription/plans';
+import { paymentsEnabled, publicKeyId, webhookSignatureMatches } from './server/subscription/razorpay';
+import {
+  activateFreePlan,
+  confirmCheckout,
+  handleWebhook,
+  hasExpired,
+  revokeExpired,
+  startCheckout,
+  SubscriptionError,
+  type Account,
+} from './server/subscription/subscriptionService';
 import { RateLimiter } from './server/auth/rateLimiter';
 import {
   buildStateCookie,
@@ -45,6 +59,8 @@ import {
   generateTotpSecret,
   getAuthProvidersStatus,
   getGatewayAccess,
+  isOwner,
+  WORKSPACE_PERMISSION,
   getGatewayAccessToken,
   hashPassword,
   isProviderAllowed,
@@ -73,10 +89,25 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json({ limit: '1mb' }));
+app.use(
+  express.json({
+    limit: '1mb',
+    // Razorpay signs the exact bytes it sent, so keep them for that one route.
+    verify: (req, _res, buf) => {
+      if (req.url === '/api/payments/razorpay/webhook') (req as Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 
 interface AuthenticatedRequest extends Request {
   authSession?: UserSession;
+  access?: SessionAccess;
+}
+
+interface SessionAccess {
+  userId: string;
+  token: string | null;
+  permissions: string[];
 }
 
 function nowIst(): string {
@@ -84,24 +115,24 @@ function nowIst(): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')} IST`;
 }
 
-type SessionCheck = { ok: true; session: UserSession } | { ok: false; status: number; error: string };
+type SessionCheck = { ok: true; session: UserSession; access: SessionAccess } | { ok: false; status: number; error: string };
 
-/** A signed PIE session is not enough: Keycloak must still approve the user,
- * so removing a role or disabling an account takes effect here too. */
+/** A signed PIE session is not enough: the Keycloak login behind it must still
+ * be valid, so disabling an account takes effect here too. */
 async function checkSession(req: Request): Promise<SessionCheck> {
   const session = verifySessionToken(extractBearerOrSessionToken(req));
   if (!session?.email || !isProviderAllowed(session.authProvider)) {
     return { ok: false, status: 401, error: 'Please sign in.' };
   }
-  if (session.authProvider !== 'oidc') return { ok: true, session };
+  if (session.authProvider !== 'oidc') {
+    return { ok: true, session, access: { userId: '', token: null, permissions: [WORKSPACE_PERMISSION] } };
+  }
   const access = await getGatewayAccess(session.email.trim().toLowerCase());
   switch (access.status) {
     case 'ok':
-      return { ok: true, session };
+      return { ok: true, session, access };
     case 'unavailable':
       return { ok: false, status: 503, error: 'The sign-in service is not reachable. Try again shortly.' };
-    case 'denied':
-      return { ok: false, status: 401, error: 'Your workspace access was removed. Contact the administrator.' };
     default:
       return { ok: false, status: 401, error: 'Your session has ended. Please sign in again.' };
   }
@@ -115,10 +146,51 @@ async function requireAuthMiddleware(req: Request, res: Response, next: NextFunc
       return;
     }
     (req as AuthenticatedRequest).authSession = check.session;
+    (req as AuthenticatedRequest).access = check.access;
     next();
   } catch (err) {
     next(err);
   }
+}
+
+function canUseWorkspace(session: UserSession, access: SessionAccess): boolean {
+  if (isOwner(access.permissions)) return true;
+  return access.permissions.includes(WORKSPACE_PERMISSION) && !hasExpired(session.email.trim().toLowerCase());
+}
+
+function requirePlan(req: Request, res: Response, next: NextFunction): void {
+  const { authSession, access } = req as AuthenticatedRequest;
+  if (authSession && access && canUseWorkspace(authSession, access)) {
+    next();
+    return;
+  }
+  res.status(402).json({ error: 'Choose a plan to open the workspace.', code: 'NO_PLAN' });
+}
+
+function requireOwner(req: Request, res: Response, next: NextFunction): void {
+  const access = (req as AuthenticatedRequest).access;
+  if (access?.token && isOwner(access.permissions)) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: 'Only the platform owner can use the broker connection.' });
+}
+
+/** Runs a route and turns the errors it can expect into a clear answer. */
+function handle(route: (req: Request, res: Response) => Promise<void>) {
+  return async (req: Request, res: Response): Promise<void> => {
+    try {
+      await route(req, res);
+    } catch (err) {
+      if (err instanceof SubscriptionError || err instanceof GatewayError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      console.error(`${req.method} ${req.path} failed:`, err instanceof Error ? err.message : err);
+      const text = err instanceof IdentityServiceError ? 'The account service is not available. Try again shortly.' : 'Something went wrong. Try again.';
+      res.status(503).json({ error: text });
+    }
+  };
 }
 
 function getAuthenticatedUserId(req: Request): { userId: string; session: UserSession } {
@@ -159,8 +231,47 @@ app.get('/api/auth/providers', (req: Request, res: Response) => {
   res.json({
     baseUrl,
     providers: getAuthProvidersStatus(baseUrl),
+    registrationOpen: isRegistrationConfigured(),
   });
 });
+
+// ---------- Registration: PIE Trader's own form, with the account kept in Keycloak ----------
+const registrationByAddress = new RateLimiter(10, 60 * 60 * 1000);
+const registrationByEmail = new RateLimiter(3, 60 * 60 * 1000);
+
+app.post(
+  '/api/account/register',
+  handle(async (req, res) => {
+    if (!isRegistrationConfigured()) {
+      res.status(503).json({ error: 'Registration is not set up yet.' });
+      return;
+    }
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
+    const name = text(req.body?.name);
+    const email = text(req.body?.email).toLowerCase();
+    const mobile = text(req.body?.mobile).replace(/^\+91|[\s-]/g, '');
+    let problem = '';
+    if (name.length < 2 || name.length > 80 || /[<>&"]/.test(name)) problem = 'Enter your full name.';
+    else if (email.length > 254 || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(email)) problem = 'Enter a valid email address.';
+    else if (!/^[6-9]\d{9}$/.test(mobile)) problem = 'Enter a 10-digit Indian mobile number.';
+    else if (req.body?.acceptTerms !== true) problem = 'Please accept the educational-use notice.';
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+    if (!registrationByAddress.allow(req.ip ?? 'unknown') || !registrationByEmail.allow(email)) {
+      res.status(429).json({ error: 'Too many attempts. Try again in an hour.' });
+      return;
+    }
+    const [firstName, ...rest] = name.split(' ');
+    await registerUser({ email, firstName, lastName: rest.join(' ') || firstName, returnUrl: `${resolveAppBaseUrl(req)}/` });
+    authoritativeDb.saveRegistration({ email, name, mobile, registeredAt: new Date().toISOString() });
+    // The same answer for a new and an existing email.
+    res.status(202).json({
+      message: 'Check your email for a link to verify your address and set a password. If you already have an account, sign in or use Forgot password.',
+    });
+  })
+);
 
 // Email accounts exist only in demo mode, and every attempt is rate limited.
 const directLoginLimiter = new RateLimiter(10, 15 * 60 * 1000);
@@ -404,7 +515,7 @@ app.get(
       return;
     }
     if (exchanged.ok === false) {
-      fail(exchanged.status, exchanged.status === 403 ? 'Access not available' : 'Sign-in failed', exchanged.error);
+      fail(exchanged.status, 'Sign-in failed', exchanged.error);
       return;
     }
 
@@ -459,8 +570,13 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     res.status(check.status).json({ error: check.error });
     return;
   }
-  // Only a Keycloak login carries a token the Java gateway accepts.
-  res.json({ session: check.session, hasGatewayAccess: check.session.authProvider === 'oidc' });
+  res.json({
+    session: check.session,
+    // Only a Keycloak login carries a token the Java gateway accepts.
+    hasGatewayAccess: check.session.authProvider === 'oidc',
+    hasWorkspace: canUseWorkspace(check.session, check.access),
+    isOwner: isOwner(check.access.permissions),
+  });
 });
 
 app.post('/api/auth/logout', async (req: Request, res: Response) => {
@@ -480,7 +596,90 @@ app.use(
     '/api/ai',
     '/api/backend',
   ],
-  requireAuthMiddleware
+  requireAuthMiddleware,
+  requirePlan
+);
+
+// ---------- Plans: any signed-in user ----------
+function accountOf(req: Request): Account {
+  return { email: getAuthenticatedUserId(req).userId, userId: (req as AuthenticatedRequest).access?.userId ?? '' };
+}
+
+app.use('/api/subscription', requireAuthMiddleware, (req: Request, res: Response, next: NextFunction) => {
+  if ((req as AuthenticatedRequest).access?.userId) {
+    next();
+    return;
+  }
+  res.status(409).json({ error: 'Plans need a PIE Trader account login.' });
+});
+
+app.get('/api/subscription', (req: Request, res: Response) => {
+  const current = authoritativeDb.getSubscription(accountOf(req).email);
+  res.json({
+    plans: PLANS.map((plan) => ({
+      ...plan,
+      available: plan.priceInr === 0 || (plan.priceInr !== null && paymentsEnabled()),
+    })),
+    current: current && { planId: current.planId, expiresAt: current.expiresAt, active: current.expiresAt > Date.now() },
+  });
+});
+
+app.post(
+  '/api/subscription/activate',
+  handle(async (req, res) => {
+    await activateFreePlan(accountOf(req), req.body?.planId);
+    res.json({ ok: true });
+  })
+);
+
+app.post(
+  '/api/subscription/checkout',
+  handle(async (req, res) => {
+    res.json({ ...(await startCheckout(accountOf(req), req.body?.planId)), keyId: publicKeyId() });
+  })
+);
+
+app.post(
+  '/api/subscription/confirm',
+  handle(async (req, res) => {
+    const { orderId, paymentId, signature } = req.body ?? {};
+    await confirmCheckout(accountOf(req), { orderId: String(orderId ?? ''), paymentId: String(paymentId ?? ''), signature });
+    res.json({ ok: true });
+  })
+);
+
+// Called by Razorpay, not by a user, so the signature is the login. An error
+// status makes Razorpay send the event again.
+app.post(
+  '/api/payments/razorpay/webhook',
+  handle(async (req, res) => {
+    if (!paymentsEnabled() || !webhookSignatureMatches((req as Request & { rawBody?: Buffer }).rawBody, req.header('x-razorpay-signature'))) {
+      res.status(400).json({ error: 'Invalid signature.' });
+      return;
+    }
+    await handleWebhook(req.body);
+    res.json({ ok: true });
+  })
+);
+
+// ---------- The owner's own broker account: live prices, no orders ----------
+app.use('/api/broker', requireAuthMiddleware, requireOwner);
+const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
+const ownerToken = (req: Request) => (req as AuthenticatedRequest).access!.token!;
+
+app.get('/api/broker/status', handle(async (req, res) => void res.json(await brokerStatus(ownerToken(req)))));
+app.get('/api/broker/prices', handle(async (req, res) => void res.json(await livePrices(ownerToken(req)))));
+app.post(
+  '/api/broker/login',
+  handle(async (req, res) => {
+    // Angel One can lock an account after repeated wrong codes.
+    if (!brokerLoginLimiter.allow(getAuthenticatedUserId(req).userId)) {
+      res.status(429).json({ error: 'Too many attempts. Wait 15 minutes before trying another code.' });
+      return;
+    }
+    await brokerLogin(ownerToken(req), req.body?.totp);
+    res.json({ ok: true });
+  })
 );
 
 // Prices in this UI still come from src/data/pieMarketData.ts. Creating orders
@@ -1752,14 +1951,20 @@ app.get('/api/ai/platform-chat/health', async (_req: Request, res: Response) => 
 });
 
 // ---------- External Backend Bridge (Java Gateway :8080, Risk Engine :8081, Python FastAPI :8000) ----------
-app.post('/api/backend/probe', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const config: BackendConnectionConfig = {
-    javaGatewayUrl: String(req.body?.javaGatewayUrl || 'http://localhost:8080'),
-    javaRiskEngineUrl: String(req.body?.javaRiskEngineUrl || 'http://localhost:8081'),
-    pythonAnalyticsUrl: String(req.body?.pythonAnalyticsUrl || 'http://localhost:8000'),
+// Addresses come from this server's settings only. They used to come from the
+// request, which let a caller send a user's access token to any address.
+function backendConfig(req: Request): BackendConnectionConfig {
+  return {
+    javaGatewayUrl: process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080',
+    javaRiskEngineUrl: process.env.PIE_RISK_ENGINE_URL?.trim() || 'http://localhost:8081',
+    pythonAnalyticsUrl: process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000',
     preferExternalData: Boolean(req.body?.preferExternalData),
   };
+}
+
+app.post('/api/backend/probe', async (req: Request, res: Response) => {
+  const { userId } = getAuthenticatedUserId(req);
+  const config = backendConfig(req);
   // Looked up server-side from this user's own OIDC/Keycloak session —
   // never trust a client-supplied token here.
   const gatewayAccessToken = await getGatewayAccessToken(userId);
@@ -1769,12 +1974,7 @@ app.post('/api/backend/probe', async (req: Request, res: Response) => {
 
 app.post('/api/backend/sync', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const config: BackendConnectionConfig = {
-    javaGatewayUrl: String(req.body?.javaGatewayUrl || 'http://localhost:8080'),
-    javaRiskEngineUrl: String(req.body?.javaRiskEngineUrl || 'http://localhost:8081'),
-    pythonAnalyticsUrl: String(req.body?.pythonAnalyticsUrl || 'http://localhost:8000'),
-    preferExternalData: Boolean(req.body?.preferExternalData),
-  };
+  const config = backendConfig(req);
   const symbol = (req.body?.symbol as IndexSymbol) || 'NIFTY 50';
   const gatewayAccessToken = await getGatewayAccessToken(userId);
   const synced = await fetchSyncedMarketContracts(config, symbol, gatewayAccessToken);
@@ -1799,6 +1999,9 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
+  void revokeExpired();
+  setInterval(() => void revokeExpired(), 60 * 60 * 1000).unref();
 
   // On a developer machine, only that machine can connect. Set HOST to change it.
   const host = process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link2, ShieldCheck, Lock, FileText } from 'lucide-react';
+import { ShieldCheck, Lock, FileText } from 'lucide-react';
 import {
   AuditLogEntry,
   BackendConnectionConfig,
@@ -8,16 +8,13 @@ import {
   IndexSymbol,
   UserSession,
 } from '../../types/pie';
+import { AngelOnePanel } from '../AngelOnePanel';
 import { BackendArchitecturePanel } from './BackendArchitecturePanel';
 
 interface BrokersSettingsViewProps {
   insideTab: BrokersInsideTab;
   brokers: BrokerConnection[];
-  onToggleBrokerConnection: (id: BrokerConnection['id']) => void;
-  onToggleBrokerPermission: (
-    id: BrokerConnection['id'],
-    perm: 'marketDataPerm' | 'portfolioPerm' | 'orderPlacementPerm'
-  ) => void;
+  isOwner: boolean;
   auditLogs: AuditLogEntry[];
   session: UserSession;
   isDark: boolean;
@@ -30,8 +27,7 @@ interface BrokersSettingsViewProps {
 export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
   insideTab,
   brokers,
-  onToggleBrokerConnection,
-  onToggleBrokerPermission,
+  isOwner,
   auditLogs,
   session,
   isDark,
@@ -56,97 +52,14 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
       {/* Inside Tab 1: Broker Adapters */}
       {insideTab === 'adapters' && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] divide-y divide-slate-200 dark:divide-slate-800">
-            {brokers.map((b) => (
-              <div key={b.id} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>Priority #{b.priority}</span>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={`font-semibold ${
-                        b.authStatus === 'Connected'
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : b.authStatus === 'Token Expired'
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {b.authStatus}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono">Heartbeat: {b.lastHeartbeat}</span>
-                  </div>
-                  <div className="font-display font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
-                    <Link2 className="w-4 h-4 text-sky-500" />
-                    <span>{b.name}</span>
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                    2FA: {b.twoFactorVerified ? 'Verified' : 'Pending'} · Static IP: {b.staticIpVerified ? 'Verified' : 'Unverified'} · API Headroom: {b.rateLimitHeadroomPct}%
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                  <button
-                    type="button"
-                    disabled={b.authStatus !== 'Connected'}
-                    onClick={() => onToggleBrokerPermission(b.id, 'marketDataPerm')}
-                    data-tip="Allow live market feed & option chain streaming from this broker adapter."
-                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border font-medium cursor-pointer disabled:opacity-40 ${
-                      b.marketDataPerm
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                    }`}
-                  >
-                    Data: {b.marketDataPerm ? 'On' : 'Off'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={b.authStatus !== 'Connected'}
-                    onClick={() => onToggleBrokerPermission(b.id, 'portfolioPerm')}
-                    data-tip="Allow read-only sync of margins, holdings, and open positions."
-                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border font-medium cursor-pointer disabled:opacity-40 ${
-                      b.portfolioPerm
-                        ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                    }`}
-                  >
-                    Portfolio: {b.portfolioPerm ? 'On' : 'Off'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={b.authStatus !== 'Connected' || !sebiConsentChecked}
-                    onClick={() => onToggleBrokerPermission(b.id, 'orderPlacementPerm')}
-                    data-tip={
-                      !sebiConsentChecked
-                        ? 'Locked: Complete the SEBI Compliance Checklist inside Compliance & Audit first.'
-                        : 'Authorize live order placement permission for this 2FA-verified broker.'
-                    }
-                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border font-medium cursor-pointer disabled:opacity-40 ${
-                      b.orderPlacementPerm
-                        ? 'border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                    }`}
-                  >
-                    Order Auth: {b.orderPlacementPerm ? 'Authorized' : 'Locked'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onToggleBrokerConnection(b.id)}
-                    data-tip={
-                      b.authStatus === 'Connected'
-                        ? `Disconnect ${b.name} API session.`
-                        : `Authenticate ${b.name} with read-only data scope first.`
-                    }
-                    className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white font-semibold hover:opacity-90 cursor-pointer"
-                  >
-                    {b.authStatus === 'Connected' ? 'Disconnect' : 'Authenticate'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          {isOwner && <AngelOnePanel />}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-2">
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">Connect your own broker</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Planned for launch, after partner agreements: {brokers.map((b) => b.name).join(', ')}. Nothing is connected
+              today.
+            </p>
+          </section>
         </div>
       )}
 

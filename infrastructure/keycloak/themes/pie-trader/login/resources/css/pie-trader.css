@@ -1,0 +1,20 @@
+/* Matches the PIE Trader login page (ui/src/components/LoginView.tsx). */
+.login-pf body {
+  background: #0b1120;
+}
+#kc-header-wrapper {
+  color: #f8fafc;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.pf-v5-c-login__main {
+  border-radius: 16px;
+  border: 1px solid #1e293b;
+}
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: #0284c7;
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: #0369a1;
+  min-height: 44px;
+  border-radius: 10px;
+}

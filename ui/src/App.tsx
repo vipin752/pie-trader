@@ -59,6 +59,7 @@ import {
   pieApi,
   setStoredSessionToken,
 } from './services/pieApiClient';
+import { PlansView } from './components/views/PlansView';
 import { LoginView } from './components/LoginView';
 import { InsideTabOption, WorkspaceShell } from './components/WorkspaceShell';
 import { DashboardView } from './components/views/DashboardView';
@@ -238,6 +239,7 @@ export default function App() {
   const [isDark, setIsDark] = useState<boolean>(initialPrefs.isDark);
   const [backendConfig, setBackendConfig] = useState<BackendConnectionConfig>(initialPrefs.backendConfig);
   const [session, setSession] = useState<UserSession | null>(null);
+  const [access, setAccess] = useState<{ hasWorkspace: boolean; isOwner: boolean } | null>(null);
   const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(getStoredSessionToken()));
 
   const [activeTab, setActiveTab] = useState<PrimaryWorkspaceTab>('dashboard');
@@ -313,41 +315,38 @@ export default function App() {
         setStoredSessionToken('');
         setSession(null);
       }
+      if (status === 402) {
+        // The plan ended while the workspace was open: show the plans page.
+        setAccess({ hasWorkspace: false, isOwner: false });
+        return;
+      }
       pushNotice('warn', err instanceof Error ? err.message : 'Unable to sync authoritative desk state.');
     }
   }, [applyDeskSnapshot, pushNotice]);
 
-  // Restore signed session on reload without storing financial balances in localStorage
+  /** Who is signed in and what they may open. Ends the session if it is no
+   * longer valid; a network problem keeps it, so a retry can succeed. */
+  const loadAccess = useCallback(async () => {
+    try {
+      const info = await pieApi.getSession();
+      setSession(info.session);
+      setAccess({ hasWorkspace: info.hasWorkspace, isOwner: info.isOwner });
+      if (info.hasWorkspace) await refreshDeskFromBackend();
+    } catch (err) {
+      if ((err as Error & { status?: number })?.status === 401) setStoredSessionToken('');
+      setSession(null);
+      setAccess(null);
+    }
+  }, [refreshDeskFromBackend]);
+
+  // Restore the session after a page reload
   useEffect(() => {
-    const token = getStoredSessionToken();
-    if (!token) {
+    if (!getStoredSessionToken()) {
       setRestoringSession(false);
       return;
     }
-    let active = true;
-    (async () => {
-      try {
-        const resp = await fetch('/api/auth/session', {
-          headers: { 'x-pie-session': token },
-        });
-        if (!resp.ok) {
-          setStoredSessionToken('');
-          return;
-        }
-        const data = (await resp.json()) as { session: UserSession };
-        if (!active) return;
-        setSession(data.session);
-        await refreshDeskFromBackend();
-      } catch {
-        setStoredSessionToken('');
-      } finally {
-        if (active) setRestoringSession(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [refreshDeskFromBackend]);
+    void loadAccess().finally(() => setRestoringSession(false));
+  }, [loadAccess]);
 
   // Persist ONLY non-sensitive UI preferences in localStorage (Section 26.D compliant)
   useEffect(() => {
@@ -373,17 +372,16 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDark);
   }, [isDark]);
 
-  const handleLogin = async (userSession: UserSession, desk?: UserDeskState) => {
-    setSession(userSession);
-    if (desk) {
-      applyDeskSnapshot(desk);
-    }
-    await refreshDeskFromBackend();
-  };
+  const handleLogin = useCallback(async () => {
+    setRestoringSession(true);
+    await loadAccess();
+    setRestoringSession(false);
+  }, [loadAccess]);
 
   const handleLogout = async () => {
     await pieApi.logout();
     setSession(null);
+    setAccess(null);
   };
 
   const handleApiError = (err: unknown, fallbackMsg: string) => {
@@ -563,12 +561,12 @@ export default function App() {
   if (restoringSession) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] text-slate-600 dark:text-slate-300 text-xs font-mono">
-        Verifying authoritative PIE Trader desk session...
+        Opening PIE Trader...
       </div>
     );
   }
 
-  if (!session) {
+  if (!session || !access) {
     return (
       <>
         <GlobalTooltip />
@@ -579,6 +577,10 @@ export default function App() {
         />
       </>
     );
+  }
+
+  if (!access.hasWorkspace) {
+    return <PlansView name={session.displayName} email={session.email} onActivated={loadAccess} onLogout={handleLogout} />;
   }
 
   const equityStats = computeNetEquity(ledger, activePositions);
@@ -599,7 +601,8 @@ export default function App() {
     <>
       <GlobalTooltip />
       <div role="status" className="bg-amber-500 text-slate-950 text-xs sm:text-sm font-semibold text-center px-4 py-2">
-        Live market data is not connected. Prices and setups shown here are samples, and new orders are off.
+        Educational demo. Prices and setups on these screens are samples, and orders are off.
+        {access.isOwner && ' Your live Angel One prices are under Brokers.'}
       </div>
       <WorkspaceShell
         session={session}
@@ -942,22 +945,7 @@ export default function App() {
           <BrokersSettingsView
             insideTab={insideTabsState.brokers}
             brokers={brokers}
-            onToggleBrokerConnection={async (id) => {
-              try {
-                const res = await pieApi.toggleBroker({ id, action: 'connection' });
-                applyDeskSnapshot(res.desk);
-              } catch (err) {
-                handleApiError(err, 'Broker connection toggle failed.');
-              }
-            }}
-            onToggleBrokerPermission={async (id, perm) => {
-              try {
-                const res = await pieApi.toggleBroker({ id, action: 'permission', perm });
-                applyDeskSnapshot(res.desk);
-              } catch (err) {
-                handleApiError(err, 'Broker permission update failed.');
-              }
-            }}
+            isOwner={access.isOwner}
             auditLogs={auditLogs}
             session={session}
             isDark={isDark}

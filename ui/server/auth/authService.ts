@@ -249,7 +249,7 @@ function getInternalOAuthConfigs(): Record<Exclude<AuthProviderId, 'email'>, Int
     oidc: {
       id: 'oidc',
       label: oidcName,
-      description: 'Extensible OpenID Connect provider (Keycloak, Auth0, Okta, or GitHub OIDC).',
+      description: 'Opens the secure sign-in window.',
       configured: Boolean(oidcClientId && oidcClientSecret && oidcAuthUrl && oidcTokenUrl && oidcUserInfoUrl),
       clientId: oidcClientId,
       clientSecret: oidcClientSecret,
@@ -377,33 +377,48 @@ const TOKEN_EXPIRY_SAFETY_MARGIN_MS = 30_000;
 
 const refreshesInFlight = new Map<string, Promise<GatewayAccess>>();
 
-/** The client role a user needs before the workspace opens. A new account
- * has no roles, so it waits until an administrator assigns this one. */
+/** The role a plan adds, needed for the workspace. Without it a user can sign
+ * in, but only sees the plans page. */
 export const WORKSPACE_PERMISSION = 'trader.read';
 
+/** Given by hand in Keycloak to the person who owns the broker account. */
+const OWNER_PERMISSIONS = ['trader.ops', 'trader.admin'];
+
+export function isOwner(permissions: string[]): boolean {
+  return OWNER_PERMISSIONS.every((permission) => permissions.includes(permission));
+}
+
 export type GatewayAccess =
-  | { status: 'ok'; token: string }
+  | { status: 'ok'; token: string; permissions: string[]; userId: string }
   /** Never signed in through Keycloak, signed out, or the login has ended. */
   | { status: 'expired' }
-  /** Signed in, but no longer approved for the workspace. */
-  | { status: 'denied' }
   /** Keycloak could not be reached. The login may still be valid. */
   | { status: 'unavailable' };
 
 /**
- * The `permissions` claim of an access token. The signature is not checked
+ * Reads the claims of an access token. The signature is not checked
  * here: these tokens come straight from the provider's token endpoint, never
  * from the browser, and the gateway verifies them again on every call.
  */
-export function readTokenPermissions(accessToken: string): string[] {
+function granted(accessToken: string): GatewayAccess {
+  let claims: { permissions?: unknown; sub?: unknown } = {};
   try {
-    const payload = JSON.parse(
-      Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString('utf-8')
-    ) as { permissions?: unknown };
-    return Array.isArray(payload.permissions) ? payload.permissions.map(String) : [];
+    claims = JSON.parse(Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString('utf-8'));
   } catch {
-    return [];
+    // Not a readable token: it carries no permissions.
   }
+  return {
+    status: 'ok',
+    token: accessToken,
+    permissions: Array.isArray(claims.permissions) ? claims.permissions.map(String) : [],
+    userId: typeof claims.sub === 'string' ? claims.sub : '',
+  };
+}
+
+/** Fetch a new token on the next request, so a role change counts at once. */
+export function renewAccessNow(email: string): void {
+  const record = gatewayTokensByEmail.get(email);
+  if (record) record.expiresAt = 0;
 }
 
 /** Current Keycloak access for a user, renewed when the token is near expiry. */
@@ -411,7 +426,7 @@ export async function getGatewayAccess(email: string): Promise<GatewayAccess> {
   const record = gatewayTokensByEmail.get(email);
   if (!record) return { status: 'expired' };
   if (record.expiresAt - TOKEN_EXPIRY_SAFETY_MARGIN_MS > Date.now()) {
-    return { status: 'ok', token: record.accessToken };
+    return granted(record.accessToken);
   }
   // One renewal at a time: a page load makes several calls at once, and
   // Keycloak can reject a refresh token that is used twice.
@@ -454,17 +469,13 @@ async function refreshGatewayToken(email: string, record: GatewayTokenRecord): P
     gatewayTokensByEmail.delete(email);
     return { status: 'expired' };
   }
-  if (!readTokenPermissions(json.access_token).includes(WORKSPACE_PERMISSION)) {
-    gatewayTokensByEmail.delete(email);
-    return { status: 'denied' };
-  }
   gatewayTokensByEmail.set(email, {
     provider: record.provider,
     accessToken: json.access_token,
     refreshToken: json.refresh_token ?? record.refreshToken,
     expiresAt: Date.now() + (typeof json.expires_in === 'number' ? json.expires_in * 1000 : 60_000),
   });
-  return { status: 'ok', token: json.access_token };
+  return granted(json.access_token);
 }
 
 /** The bearer token for calls to backend/pietrader-gateway, or null. */
@@ -635,13 +646,6 @@ export async function exchangeOAuthCallback(params: {
   ).slice(0, 80);
 
   if (params.provider === 'oidc') {
-    if (!readTokenPermissions(tokenJson.access_token).includes(WORKSPACE_PERMISSION)) {
-      return {
-        ok: false,
-        status: 403,
-        error: `${rawEmail} is registered but not approved yet. An administrator must assign the ${WORKSPACE_PERMISSION} role.`,
-      };
-    }
     // Kept on the server only, so this server can call the gateway for the user.
     gatewayTokensByEmail.set(rawEmail, {
       provider: params.provider,

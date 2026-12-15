@@ -220,6 +220,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             <button
               type="button"
               onClick={onLogout}
+              aria-label="Sign out"
               data-tip-title="Sign Out"
               data-tip="Exit your current PIE Trader desk session and return to the identity gate. Saved capital rules remain persisted."
               className="p-2 rounded-lg text-slate-500 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"

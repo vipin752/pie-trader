@@ -77,9 +77,49 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
   return data as T;
 }
 
+export interface SubscriptionInfo {
+  plans: {
+    id: string;
+    name: string;
+    summary: string;
+    features: string[];
+    priceInr: number | null;
+    days: number;
+    available: boolean;
+  }[];
+  current: { planId: string; expiresAt: number; active: boolean } | null;
+}
+
+export interface LivePrices {
+  prices: { index: string; price: number | null }[];
+  fetchedAt: number;
+}
+
+export interface SessionInfo {
+  session: UserSession;
+  hasWorkspace: boolean;
+  isOwner: boolean;
+}
+
+const post = <T>(url: string, body: unknown = {}) =>
+  apiRequest<T>(url, { method: 'POST', body: JSON.stringify(body) });
+
 export const pieApi = {
+  getSession: () => apiRequest<SessionInfo>('/api/auth/session'),
+  createAccount: (body: { name: string; email: string; mobile: string; acceptTerms: boolean }) =>
+    post<{ message: string }>('/api/account/register', body),
+  getSubscription: () => apiRequest<SubscriptionInfo>('/api/subscription'),
+  activatePlan: (planId: string) => post<{ ok: true }>('/api/subscription/activate', { planId }),
+  startCheckout: (planId: string) =>
+    post<{ orderId: string; amountPaise: number; planName: string; keyId: string }>('/api/subscription/checkout', { planId }),
+  confirmCheckout: (body: { orderId: string; paymentId: string; signature: string }) =>
+    post<{ ok: true }>('/api/subscription/confirm', body),
+  getBrokerStatus: () => apiRequest<{ connected: boolean; clientId: string }>('/api/broker/status'),
+  connectBroker: (totp: string) => post<{ ok: true }>('/api/broker/login', { totp }),
+  getLivePrices: () => apiRequest<LivePrices>('/api/broker/prices'),
+
   getAuthProviders: () =>
-    apiRequest<{ baseUrl: string; providers: AuthProviderInfo[] }>('/api/auth/providers'),
+    apiRequest<{ baseUrl: string; providers: AuthProviderInfo[]; registrationOpen: boolean }>('/api/auth/providers'),
 
   register: async (payload: {
     email: string;

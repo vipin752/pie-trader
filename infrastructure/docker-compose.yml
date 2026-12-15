@@ -141,6 +141,18 @@ services:
     depends_on:
       - postgres
 
+  # ── MAILPIT ────────────────────────────────────────────────
+  # Catches every email on this machine and shows it at localhost:8025.
+  # Nothing is sent to real addresses.
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: pietrader-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks:
+      - pietrader-net
+
   # ── API GATEWAY (Spring Boot) — profile: app ───────────────
   api-gateway:
     build:

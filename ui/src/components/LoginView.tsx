@@ -12,6 +12,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { AuthProviderId, AuthProviderInfo, RiskProfile, UserDeskState, UserSession } from '../types/pie';
+import { RegisterForm } from './RegisterForm';
 import { pieApi, setStoredSessionToken } from '../services/pieApiClient';
 
 interface LoginViewProps {
@@ -41,13 +42,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
   const [submitting, setSubmitting] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<AuthProviderId | null>(null);
   const [providers, setProviders] = useState<AuthProviderInfo[] | null>(null);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
     pieApi
       .getAuthProviders()
       .then((res) => {
-        if (active) setProviders(res.providers || []);
+        if (!active) return;
+        setProviders(res.providers || []);
+        setRegistrationOpen(res.registrationOpen === true);
       })
       .catch(() => {
         if (active) setProviders([]);
@@ -228,9 +232,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
               </div>
               <div className="flex items-center justify-between gap-3">
                 <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                  {authMode === 'signin' ? 'Sign in to Trading Desk' : 'Create Desk Account'}
+                  {authMode === 'signin' ? 'Sign in to PIE Trader' : 'Create your account'}
                 </h2>
-                {emailAccountsEnabled && (
+                {(emailAccountsEnabled || registrationOpen) && (
                 <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-xs">
                   <button
                     type="button"
@@ -267,7 +271,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
               </div>
             </div>
 
-            {totpSetupInfo ? (
+            {authMode === 'register' && !emailAccountsEnabled ? (
+              <RegisterForm onSignIn={() => setAuthMode('signin')} />
+            ) : totpSetupInfo ? (
               <div className="space-y-4 rounded-xl border border-sky-500/30 bg-sky-500/5 p-4 text-xs">
                 <div className="flex items-center gap-2 font-semibold text-sky-600 dark:text-sky-400">
                   <KeyRound className="w-4 h-4" />
@@ -297,8 +303,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                   <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     {configuredOAuthProviders.length > 0 ? (
                       <p>
-                        Sign in or create your account below. A new account opens the workspace only after its
-                        email is verified and an administrator approves it.
+                        {registrationOpen
+                          ? 'New here? Choose Register above. Already have an account? Sign in below.'
+                          : 'Sign in with your PIE Trader account.'}
                       </p>
                     ) : (
                       <p className="text-rose-600 dark:text-rose-400">
@@ -511,7 +518,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, isDark, onToggleT
                             ) : (
                               <ShieldCheck className="w-3.5 h-3.5 text-sky-500" />
                             )}
-                            <span>Continue with {prov.label}</span>
+                            <span>{prov.id === 'oidc' ? 'Sign in' : `Continue with ${prov.label}`}</span>
                           </button>
                         );
                       })}
