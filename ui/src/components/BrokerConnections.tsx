@@ -87,10 +87,14 @@ export const BrokerConnections: React.FC = () => {
           {error}
         </p>
       )}
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        Any API fee is charged by your broker and paid by you. Fees were checked in December 2026 and can change.
+      </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {overview.providers.map((provider) => (
           <section key={provider.id} className={`${card} flex flex-col gap-3`}>
             <h3 className="font-display font-bold">{provider.name}</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">Broker's API fee: {provider.apiFee}</p>
             {provider.status === 'planned' ? (
               <p className="text-sm text-slate-500 dark:text-slate-400">Planned</p>
             ) : (

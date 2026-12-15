@@ -89,7 +89,7 @@ export interface TraderProfile extends TraderProfileInput {
 }
 
 export interface BrokerOverview {
-  providers: { id: string; name: string; can: string[]; signIn: string; status: 'ready' | 'needs-setup' | 'planned' }[];
+  providers: { id: string; name: string; apiFee: string; can: string[]; signIn: string; status: 'ready' | 'needs-setup' | 'planned' }[];
   connections: {
     id: string;
     provider: string;

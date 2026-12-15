@@ -11,19 +11,31 @@ const MAX_PENDING = 5_000;
 
 /** `signIn` tells the trader what to have ready. Every Indian broker API needs a
  * second factor, normally a TOTP code, and ends the session within a day. It is
- * typed on the broker's page, never here, and PIE Trader never stores it. */
+ * typed on the broker's page, never here, and PIE Trader never stores it.
+ * `apiFee` is what the broker charges the trader, checked December 2026. */
+const ASK_BROKER = 'Fee not confirmed; check with the broker';
 export const PROVIDERS = [
   {
     id: 'angel',
     name: 'Angel One',
+    apiFee: 'No API or data fee',
     can: ['Live index prices', 'Read your client ID and exchanges'],
     signIn:
       "Keep your client ID, PIN and authenticator app (TOTP) ready. You enter them on Angel One's page, not here. Angel One ends the connection daily, so you sign in again each trading day.",
   },
-  { id: 'kite', name: 'Zerodha Kite', can: [], signIn: '' },
-  { id: 'upstox', name: 'Upstox', can: [], signIn: '' },
-  { id: 'dhan', name: 'Dhan', can: [], signIn: '' },
-  { id: 'fyers', name: 'FYERS', can: [], signIn: '' },
+  { id: 'kite', name: 'Zerodha Kite', apiFee: '₹500 a month per API key for live prices', can: [], signIn: '' },
+  { id: 'upstox', name: 'Upstox', apiFee: 'No API or data fee; ₹10 per API order until 31 Dec 2026', can: [], signIn: '' },
+  { id: 'dhan', name: 'Dhan', apiFee: 'Live prices ₹499 + tax a month', can: [], signIn: '' },
+  { id: 'groww', name: 'Groww', apiFee: '₹499 a month or ₹4,999 a year, + tax', can: [], signIn: '' },
+  { id: 'fyers', name: 'FYERS', apiFee: 'No API or data fee', can: [], signIn: '' },
+  { id: 'icici', name: 'ICICI Direct Breeze', apiFee: 'No API or data fee', can: [], signIn: '' },
+  { id: 'kotak', name: 'Kotak Neo', apiFee: 'No API fee at present', can: [], signIn: '' },
+  { id: '5paisa', name: '5paisa', apiFee: 'No API or data fee', can: [], signIn: '' },
+  { id: 'shoonya', name: 'Shoonya', apiFee: ASK_BROKER, can: [], signIn: '' },
+  { id: 'aliceblue', name: 'Alice Blue', apiFee: ASK_BROKER, can: [], signIn: '' },
+  { id: 'flattrade', name: 'Flattrade', apiFee: ASK_BROKER, can: [], signIn: '' },
+  { id: 'pocketful', name: 'Pocketful', apiFee: ASK_BROKER, can: [], signIn: '' },
+  { id: 'motilal', name: 'Motilal Oswal', apiFee: ASK_BROKER, can: [], signIn: '' },
 ] as const;
 
 export function listProviders() {
