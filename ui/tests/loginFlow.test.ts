@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -94,10 +95,16 @@ before(async () => {
   throw new Error('server did not start');
 });
 
-after(() => {
-  app?.kill();
+after(async () => {
+  // Windows will not delete a folder that a running process is using, so wait
+  // for the server to exit before removing its working directory.
+  if (app && app.exitCode === null && app.signalCode === null) {
+    const exited = once(app, 'exit');
+    app.kill();
+    await exited;
+  }
   idpServer?.close();
-  if (workDir) rmSync(workDir, { recursive: true, force: true });
+  if (workDir) rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 async function startLogin() {
