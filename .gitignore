@@ -122,6 +122,8 @@ logs/
 # DATA FILES (VERY IMPORTANT)
 ############################################
 data/
+# Source code, not a data dump: the UI cannot start without it.
+!ui/src/data/
 market-data/
 snapshots/
 backtest/
