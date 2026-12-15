@@ -23,7 +23,7 @@ import {
   TradeOpportunity,
   UserSession,
 } from '../../types/pie';
-import { AiTelemetrySnapshot, getStoredSessionToken } from '../../services/pieApiClient';
+import { AiTelemetrySnapshot } from '../../services/pieApiClient';
 import { ExperienceAiHub } from './ExperienceAiHub';
 
 interface IntelligenceViewProps {
@@ -104,12 +104,10 @@ export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
     setAiLoading(true);
     setAiError('');
     try {
-      const token = getStoredSessionToken();
       const resp = await fetch('/api/research-brief', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { 'x-pie-session': token } : {}),
         },
         body: JSON.stringify({
           opportunity: opp,

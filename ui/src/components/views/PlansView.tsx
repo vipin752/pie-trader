@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { OnboardingShell } from './OnboardingShell';
 import { pieApi, type SubscriptionInfo } from '../../services/pieApiClient';
 
 type RazorpayResult = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -79,22 +80,12 @@ export const PlansView: React.FC<PlansViewProps> = ({ name, email, onActivated, 
   const ended = info?.current && !info.current.active;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 px-4 sm:px-8 py-8">
-      <div className="max-w-4xl mx-auto space-y-8">
-        <header className="flex items-center justify-between gap-4">
-          <span className="font-display font-bold text-lg">PIE Trader</span>
-          <button type="button" onClick={onLogout} className="min-h-[44px] px-3 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
-            Sign out
-          </button>
-        </header>
-        <div className="space-y-2">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold">
-            {ended ? 'Your plan has ended' : `Welcome, ${name}`}
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {ended ? 'Choose a plan to open your workspace again. Your data is still here.' : 'Choose a plan to open your workspace.'}
-          </p>
-        </div>
+    <OnboardingShell
+      step={0}
+      title={ended ? 'Your plan has ended' : `Welcome, ${name}`}
+      intro={ended ? 'Choose a plan to open your workspace again. Your data is still here.' : 'Choose a plan to continue.'}
+      onLogout={onLogout}
+    >
         {error && (
           <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
             {error}{' '}
@@ -133,12 +124,11 @@ export const PlansView: React.FC<PlansViewProps> = ({ name, email, onActivated, 
                 onClick={() => choose(plan)}
                 className="min-h-[48px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {busyPlan === plan.id ? 'Opening your workspace...' : plan.available ? `Start ${plan.name}` : 'Not available yet'}
+                {busyPlan === plan.id ? 'Starting...' : plan.available ? `Start ${plan.name}` : 'Not available yet'}
               </button>
             </section>
           ))}
         </div>
-      </div>
-    </div>
+    </OnboardingShell>
   );
 };

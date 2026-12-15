@@ -81,6 +81,8 @@ kc update "realms/$REALM" -f - <<'JSON'
   "bruteForceProtected": true,
   "passwordPolicy": "length(12) and notUsername(undefined) and notEmail(undefined)",
   "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
   "loginTheme": "pie-trader",
   "emailTheme": "pie-trader",
   "smtpServer": { "host": "mailpit", "port": "1025", "from": "no-reply@pietrader.in", "fromDisplayName": "PIE Trader", "auth": "false", "ssl": "false", "starttls": "false" }
@@ -141,6 +143,11 @@ if [ -n "$OWNER" ]; then
   kc add-roles -r "$REALM" --uusername "$OWNER" --cclientid pie-trader-api \
     --rolename trader.read --rolename trader.ops --rolename trader.admin ||
     fail "No user '$OWNER' in the $REALM realm. Register first, then run this again with the same name."
+  OWNER_ID="$(kc get users -r "$REALM" -q "exact=true" -q "username=$OWNER" --fields id --format csv --noquotes)"
+  if [ -n "$OWNER_ID" ] && ! kc get "users/$OWNER_ID/credentials" -r "$REALM" --fields type | grep -q otp; then
+    kc update "users/$OWNER_ID" -r "$REALM" -s 'requiredActions=["CONFIGURE_TOTP"]'
+    echo "At the next sign-in, Keycloak asks $OWNER to set up an authenticator app."
+  fi
 fi
 
 say "Writing the settings"
@@ -159,6 +166,9 @@ set_env "$UI_ENV" CUSTOM_OIDC_TOKEN_URL "$OIDC/token"
 set_env "$UI_ENV" CUSTOM_OIDC_USERINFO_URL "$OIDC/userinfo"
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_ID pie-registrar
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_SECRET "$REGISTRAR_SECRET"
+if ! tr -d '\r' <"$UI_ENV" | grep -Eq '^PIE_VAULT_KEY="?[0-9a-fA-F]{64}"?$'; then
+  set_env "$UI_ENV" PIE_VAULT_KEY "$(openssl rand -hex 32)"
+fi
 if [ -d "$(dirname "$GENAI_ENV")" ]; then
   [ -f "$GENAI_ENV" ] || cp "$(dirname "$GENAI_ENV")/.env.example" "$GENAI_ENV"
   set_env "$GENAI_ENV" PIE_TRADER_TOKEN_URL "$OIDC/token"

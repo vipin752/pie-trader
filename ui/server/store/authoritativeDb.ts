@@ -1,8 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import type { TraderProfile, TraderProfileInput } from '../profile/traderProfile';
 import {
   AgentDomain,
   AgentTaskRecord,
+  IndexSymbol,
   LlmBenchmarkStats,
   ProductFeedbackItem,
   ProductFeedbackStatus,
@@ -37,17 +39,6 @@ export interface PersistedConversationTurn {
   timestamp: string;
 }
 
-export interface UserCredentialRecord {
-  email: string;
-  displayName: string;
-  passwordHash?: string;
-  totpSecret?: string;
-  totpEnabled: boolean;
-  linkedProviders: ('email' | 'google' | 'microsoft' | 'oidc')[];
-  createdAt: string;
-  lastLoginAt: string;
-}
-
 export interface SubscriptionRecord {
   email: string;
   userId: string;
@@ -68,20 +59,47 @@ export interface PaymentOrderRecord {
   createdAt: number;
 }
 
+export interface BrokerConnectionRecord {
+  id: string;
+  email: string;
+  provider: 'angel';
+  accountId: string;
+  exchanges: string[];
+  /** Encrypted; see server/broker/vault.ts. */
+  sealedToken: string;
+  connectedAt: number;
+  expiresAt: number;
+  health: 'ok' | 'problem' | 'ended';
+}
+
+export interface OnboardingRecord {
+  /** Every saved version, oldest first. The last one is in force. */
+  profiles: TraderProfile[];
+  /** The user has seen the broker page, and connected or chosen to skip. */
+  brokerStepDone: boolean;
+}
+
 export interface RegistrationRecord {
   email: string;
   name: string;
   mobile: string;
   registeredAt: string;
+  /** Which wording of the terms and privacy notice was accepted. */
+  consentVersion: string;
 }
+
+/** Which of the user's broker accounts supplies each index. */
+export type DataSources = Partial<Record<IndexSymbol, string>>;
 
 interface StoreRoot {
   subscriptions: Record<string, SubscriptionRecord>;
   paymentOrders: Record<string, PaymentOrderRecord>;
   registrations: Record<string, RegistrationRecord>;
+  onboarding: Record<string, OnboardingRecord>;
+  brokerConnections: Record<string, BrokerConnectionRecord>;
+  dataSources: Record<string, DataSources>;
   schemaVersion: number;
   users: Record<string, UserDeskState>;
-  credentials: Record<string, UserCredentialRecord>;
   successStories: SuccessStory[];
   productFeedback: ProductFeedbackItem[];
   conversations: PersistedConversationTurn[];
@@ -124,8 +142,10 @@ function createDefaultStore(): StoreRoot {
     subscriptions: {},
     paymentOrders: {},
     registrations: {},
+    onboarding: {},
+    brokerConnections: {},
+    dataSources: {},
     users: {},
-    credentials: {},
     successStories: cloneDefault(INITIAL_SUCCESS_STORIES),
     productFeedback: cloneDefault(INITIAL_PRODUCT_FEEDBACK).map((f) => ({
       ...f,
@@ -180,7 +200,6 @@ class AuthoritativeDb {
         this.cache = {
           ...createDefaultStore(),
           ...parsed,
-          credentials: parsed.credentials ?? {},
         };
         return this.cache;
       }
@@ -200,6 +219,56 @@ class AuthoritativeDb {
     const tmpPath = `${STORE_PATH}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(this.cache, null, 2), 'utf-8');
     fs.renameSync(tmpPath, STORE_PATH);
+  }
+
+  public getOnboarding(email: string): OnboardingRecord {
+    return this.load().onboarding[email] ?? { profiles: [], brokerStepDone: false };
+  }
+
+  public addProfileVersion(email: string, input: TraderProfileInput): TraderProfile {
+    const current = this.getOnboarding(email);
+    const profile = { ...input, version: (current.profiles.at(-1)?.version ?? 0) + 1, savedAt: new Date().toISOString() };
+    this.load().onboarding[email] = { ...current, profiles: [...current.profiles, profile].slice(-50) };
+    this.flush();
+    return profile;
+  }
+
+  public finishBrokerStep(email: string): void {
+    const current = this.getOnboarding(email);
+    if (current.brokerStepDone) return;
+    this.load().onboarding[email] = { ...current, brokerStepDone: true };
+    this.flush();
+  }
+
+  public listBrokerConnections(email: string): BrokerConnectionRecord[] {
+    return Object.values(this.load().brokerConnections).filter((c) => c.email === email);
+  }
+
+  public saveBrokerConnection(record: BrokerConnectionRecord): void {
+    this.load().brokerConnections[record.id] = record;
+    this.flush();
+  }
+
+  public setBrokerHealth(id: string, health: BrokerConnectionRecord['health']): void {
+    const record = this.load().brokerConnections[id];
+    // Most checks change nothing, and every save rewrites the whole file.
+    if (!record || record.health === health) return;
+    record.health = health;
+    this.flush();
+  }
+
+  public deleteBrokerConnection(id: string): void {
+    delete this.load().brokerConnections[id];
+    this.flush();
+  }
+
+  public getDataSources(email: string): DataSources {
+    return { ...this.load().dataSources[email] };
+  }
+
+  public saveDataSources(email: string, sources: DataSources): void {
+    this.load().dataSources[email] = sources;
+    this.flush();
   }
 
   public getSubscription(email: string): SubscriptionRecord | null {
@@ -231,46 +300,6 @@ class AuthoritativeDb {
     if (store.registrations[record.email]) return;
     store.registrations[record.email] = record;
     this.flush();
-  }
-
-  public getUserCredential(rawEmail: string): UserCredentialRecord | null {
-    const email = rawEmail.trim().toLowerCase();
-    if (!email) return null;
-    const store = this.load();
-    return store.credentials[email] ?? null;
-  }
-
-  public upsertUserCredential(record: UserCredentialRecord): UserCredentialRecord {
-    const email = record.email.trim().toLowerCase();
-    const store = this.load();
-    const normalized: UserCredentialRecord = {
-      ...record,
-      email,
-    };
-    store.credentials[email] = normalized;
-    this.flush();
-    return normalized;
-  }
-
-  public linkOAuthCredential(params: {
-    email: string;
-    displayName: string;
-    provider: 'google' | 'microsoft' | 'oidc';
-  }): UserCredentialRecord {
-    const email = params.email.trim().toLowerCase();
-    const now = new Date().toISOString();
-    const existing = this.getUserCredential(email);
-    const linked = Array.from(new Set([...(existing?.linkedProviders ?? []), params.provider]));
-    return this.upsertUserCredential({
-      email,
-      displayName: existing?.displayName || params.displayName,
-      passwordHash: existing?.passwordHash,
-      totpSecret: existing?.totpSecret,
-      totpEnabled: existing?.totpEnabled ?? false,
-      linkedProviders: linked,
-      createdAt: existing?.createdAt ?? now,
-      lastLoginAt: now,
-    });
   }
 
   public getOrCreateUserDesk(rawUserId: string): UserDeskState {

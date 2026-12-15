@@ -66,8 +66,20 @@ export const RegisterForm: React.FC<{ onSignIn: () => void }> = ({ onSignIn }) =
           onChange={(e) => setForm((prev) => ({ ...prev, acceptTerms: e.target.checked }))}
           className="mt-0.5"
         />
-        <span>I understand this is an educational demo. It is not investment advice and places no real orders.</span>
+        <span>
+          I accept the terms and the privacy notice. PIE Trader is an educational demo: it is not investment advice and
+          places no real orders.
+        </span>
       </label>
+      <details className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+        <summary className="cursor-pointer font-medium">Read the terms and privacy notice</summary>
+        <p className="pt-2">
+          We store your name, email and mobile number to run your account, along with your profile and activity in PIE
+          Trader. If you connect a broker, its access token is stored encrypted and used only to read prices and your
+          client ID. We do not see your broker PIN. Use PIE Trader for learning; trading options can lose all the money
+          you put in.
+        </p>
+      </details>
       {error && (
         <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium">
           {error}

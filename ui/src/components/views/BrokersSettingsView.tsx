@@ -3,18 +3,19 @@ import { ShieldCheck, Lock, FileText } from 'lucide-react';
 import {
   AuditLogEntry,
   BackendConnectionConfig,
-  BrokerConnection,
   BrokersInsideTab,
   IndexSymbol,
   UserSession,
 } from '../../types/pie';
+import { BrokerConnections } from '../BrokerConnections';
+import { ProfileForm } from '../ProfileForm';
 import { AngelOnePanel } from '../AngelOnePanel';
 import { BackendArchitecturePanel } from './BackendArchitecturePanel';
 
 interface BrokersSettingsViewProps {
   insideTab: BrokersInsideTab;
-  brokers: BrokerConnection[];
   isOwner: boolean;
+  onProfileSaved: () => Promise<void>;
   auditLogs: AuditLogEntry[];
   session: UserSession;
   isDark: boolean;
@@ -26,8 +27,8 @@ interface BrokersSettingsViewProps {
 
 export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
   insideTab,
-  brokers,
   isOwner,
+  onProfileSaved,
   auditLogs,
   session,
   isDark,
@@ -52,14 +53,8 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
       {/* Inside Tab 1: Broker Adapters */}
       {insideTab === 'adapters' && (
         <div className="space-y-4">
+          <BrokerConnections />
           {isOwner && <AngelOnePanel />}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-2">
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">Connect your own broker</h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Planned for launch, after partner agreements: {brokers.map((b) => b.name).join(', ')}. Nothing is connected
-              today.
-            </p>
-          </section>
         </div>
       )}
 
@@ -135,6 +130,7 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
       )}
 
       {/* Inside Tab 4: Preferences */}
+      {insideTab === 'preferences' && <ProfileForm submitLabel="Save as a new version" onSaved={onProfileSaved} />}
       {insideTab === 'preferences' && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4 max-w-2xl">
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">

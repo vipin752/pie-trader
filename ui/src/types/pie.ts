@@ -372,16 +372,6 @@ export interface AuditLogEntry {
   outcome: 'APPROVED' | 'REJECTED' | 'INFO';
 }
 
-export type AuthProviderId = 'email' | 'google' | 'microsoft' | 'oidc';
-
-export interface AuthProviderInfo {
-  id: AuthProviderId;
-  label: string;
-  description: string;
-  configured: boolean;
-  callbackUrl?: string;
-}
-
 export interface UserSession {
   email: string;
   displayName: string;
@@ -389,7 +379,7 @@ export interface UserSession {
   riskProfile: RiskProfile;
   mfaVerified: boolean;
   sessionMode: 'PAPER_DESK' | 'READ_ONLY_LIVE';
-  authProvider?: AuthProviderId;
+  authProvider?: 'oidc';
   expiresAt?: number;
   sid?: string;
 }

@@ -1,7 +1,6 @@
 import {
+  IndexSymbol,
   AgentTaskRecord,
-  AuthProviderId,
-  AuthProviderInfo,
   BackendConnectionConfig,
   BackendServiceProbeResult,
   BrokerConnection,
@@ -21,8 +20,6 @@ import {
   UserSession,
 } from '../types/pie';
 
-const SESSION_TOKEN_KEY = 'pie_session_token_ui_v1';
-
 export interface AiTelemetrySnapshot {
   storageEngine: string;
   multiUserTenantCount: number;
@@ -32,37 +29,9 @@ export interface AiTelemetrySnapshot {
   llmBenchmarks: LlmBenchmarkStats[];
 }
 
-export function getStoredSessionToken(): string {
-  try {
-    return sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function setStoredSessionToken(token: string): void {
-  try {
-    if (token) {
-      sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-    } else {
-      sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage restriction
-  }
-}
-
 async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const token = getStoredSessionToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-  if (token) {
-    headers['x-pie-session'] = token;
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
+  // The session is an HttpOnly cookie, which the browser adds by itself.
+  const headers = { 'Content-Type': 'application/json', ...(options.headers as Record<string, string> | undefined) };
   const resp = await fetch(url, { ...options, headers });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
@@ -99,6 +68,42 @@ export interface SessionInfo {
   session: UserSession;
   hasWorkspace: boolean;
   isOwner: boolean;
+  hasProfile: boolean;
+  brokerStepDone: boolean;
+}
+
+export interface TraderProfileInput {
+  experience: 'beginner' | 'intermediate' | 'advanced';
+  instruments: IndexSymbol[];
+  timeframe: '5m' | '15m' | '1h' | '1d';
+  riskPreference: RiskProfile;
+  maxTradesPerDay: number;
+  avoidExpiryDay: boolean;
+  avoidOvernight: boolean;
+  aiStyle: 'brief' | 'detailed' | 'coach';
+}
+
+export interface TraderProfile extends TraderProfileInput {
+  version: number;
+  savedAt: string;
+}
+
+export interface BrokerOverview {
+  providers: { id: string; name: string; can: string[]; status: 'ready' | 'needs-setup' | 'planned' }[];
+  connections: {
+    id: string;
+    provider: string;
+    accountId: string;
+    exchanges: string[];
+    connectedAt: number;
+    expiresAt: number;
+    status: 'connected' | 'expired' | 'feed-problem';
+  }[];
+  dataSources: Partial<Record<string, string>>;
+}
+
+export interface MarketPrices {
+  prices: { index: string; price: number | null; source: string | null; fetchedAt: number | null }[];
 }
 
 const post = <T>(url: string, body: unknown = {}) =>
@@ -118,65 +123,15 @@ export const pieApi = {
   connectBroker: (totp: string) => post<{ ok: true }>('/api/broker/login', { totp }),
   getLivePrices: () => apiRequest<LivePrices>('/api/broker/prices'),
 
-  getAuthProviders: () =>
-    apiRequest<{ baseUrl: string; providers: AuthProviderInfo[]; registrationOpen: boolean }>('/api/auth/providers'),
-
-  register: async (payload: {
-    email: string;
-    password: string;
-    displayName?: string;
-    enableTotp?: boolean;
-    riskProfile: RiskProfile;
-    sessionMode: 'PAPER_DESK' | 'READ_ONLY_LIVE';
-  }) => {
-    const res = await apiRequest<{
-      session: UserSession;
-      token: string;
-      desk: UserDeskState;
-      totpSetup?: { secret: string; currentCodePreview: string; otpauthUri: string };
-    }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    setStoredSessionToken(res.token);
-    return res;
-  },
-
-  login: async (payload: {
-    email: string;
-    password: string;
-    totp: string;
-    riskProfile: RiskProfile;
-    sessionMode: 'PAPER_DESK' | 'READ_ONLY_LIVE';
-  }) => {
-    const res = await apiRequest<{ session: UserSession; token: string; desk: UserDeskState }>(
-      '/api/auth/login',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-    setStoredSessionToken(res.token);
-    return res;
-  },
-
-  getOAuthUrl: (
-    provider: Exclude<AuthProviderId, 'email'>,
-    riskProfile: RiskProfile,
-    sessionMode: 'PAPER_DESK' | 'READ_ONLY_LIVE'
-  ) =>
-    apiRequest<{ url: string; callbackUrl: string }>(
-      `/api/auth/oauth/${encodeURIComponent(provider)}/url?riskProfile=${encodeURIComponent(
-        riskProfile
-      )}&sessionMode=${encodeURIComponent(sessionMode)}`
-    ),
-
-  logout: async () => {
-    // The request carries the token, so it has to go out before the token is
-    // removed. Otherwise the server never learns which session to end.
-    await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-    setStoredSessionToken('');
-  },
+  getAuthOptions: () => apiRequest<{ signInReady: boolean; registrationReady: boolean }>('/api/auth/options'),
+  logout: () => post<{ ok: true }>('/api/auth/logout'),
+  getProfile: () => apiRequest<{ profile: TraderProfile | null }>('/api/profile'),
+  saveProfile: (body: TraderProfileInput) => post<{ profile: TraderProfile }>('/api/profile', body),
+  getBrokers: () => apiRequest<BrokerOverview>('/api/brokers'),
+  disconnectBroker: (id: string) => post<BrokerOverview>('/api/brokers/disconnect', { id }),
+  chooseDataSource: (index: string, id: string) => post<BrokerOverview>('/api/brokers/source', { index, id }),
+  finishBrokerStep: () => post<{ ok: true }>('/api/brokers/continue'),
+  getMarketPrices: () => apiRequest<MarketPrices>('/api/market/prices'),
 
   getDeskState: () =>
     apiRequest<{

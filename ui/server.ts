@@ -4,7 +4,6 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import {
   ActivePosition,
-  AuthProviderId,
   BackendConnectionConfig,
   BasketLeg,
   IndexSymbol,
@@ -32,9 +31,35 @@ import {
   validateAuthorizedAllocationChange,
 } from './src/engine/capitalAllocationEngine';
 import { authoritativeDb } from './server/store/authoritativeDb';
-import { renderOAuthResultPage } from './server/auth/oauthResultPage';
+import { RateLimiter } from './server/auth/rateLimiter';
+import {
+  beginLogin,
+  clearSessionCookie,
+  completeLogin,
+  cookie,
+  endSession,
+  getGatewayAccess,
+  isLoginConfigured,
+  isOwner,
+  isSecure,
+  readCookie,
+  readSessionToken,
+  resolveAppBaseUrl,
+  sessionCookie,
+  verifySessionToken,
+  WORKSPACE_PERMISSION,
+} from './server/auth/authService';
 import { brokerLogin, brokerStatus, GatewayError, livePrices } from './server/broker/angelOne';
+import {
+  beginConnection,
+  chooseDataSource,
+  describeConnections,
+  disconnect,
+  finishConnection,
+  livePricesFor,
+} from './server/broker/connections';
 import { IdentityServiceError, isRegistrationConfigured, registerUser } from './server/identity/keycloakAdmin';
+import { applyToLimits, parseProfile } from './server/profile/traderProfile';
 import { PLANS } from './server/subscription/plans';
 import { paymentsEnabled, publicKeyId, webhookSignatureMatches } from './server/subscription/razorpay';
 import {
@@ -47,30 +72,6 @@ import {
   SubscriptionError,
   type Account,
 } from './server/subscription/subscriptionService';
-import { RateLimiter } from './server/auth/rateLimiter';
-import {
-  buildStateCookie,
-  createOAuthAuthorizationUrl,
-  directLoginsEnabled,
-  endSession,
-  exchangeOAuthCallback,
-  extractBearerOrSessionToken,
-  generateTotpCode,
-  generateTotpSecret,
-  getAuthProvidersStatus,
-  getGatewayAccess,
-  isOwner,
-  WORKSPACE_PERMISSION,
-  getGatewayAccessToken,
-  hashPassword,
-  isProviderAllowed,
-  resolveAppBaseUrl,
-  signSessionToken,
-  stateMatchesCookie,
-  verifyPassword,
-  verifySessionToken,
-  verifyTotpCode,
-} from './server/auth/authService';
 import {
   productDevelopmentAgent,
   tradingIntelligenceAgent,
@@ -99,6 +100,18 @@ app.use(
   })
 );
 
+// The session is a cookie, which the browser also attaches to requests that
+// other sites start. Changes are therefore accepted only from our own pages.
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.header('origin');
+  const changes = req.method !== 'GET' && req.method !== 'HEAD';
+  if (changes && origin !== undefined && origin !== resolveAppBaseUrl(req)) {
+    res.status(403).json({ error: 'This request did not come from PIE Trader.' });
+    return;
+  }
+  next();
+});
+
 interface AuthenticatedRequest extends Request {
   authSession?: UserSession;
   access?: SessionAccess;
@@ -106,7 +119,7 @@ interface AuthenticatedRequest extends Request {
 
 interface SessionAccess {
   userId: string;
-  token: string | null;
+  token: string;
   permissions: string[];
 }
 
@@ -120,14 +133,9 @@ type SessionCheck = { ok: true; session: UserSession; access: SessionAccess } | 
 /** A signed PIE session is not enough: the Keycloak login behind it must still
  * be valid, so disabling an account takes effect here too. */
 async function checkSession(req: Request): Promise<SessionCheck> {
-  const session = verifySessionToken(extractBearerOrSessionToken(req));
-  if (!session?.email || !isProviderAllowed(session.authProvider)) {
-    return { ok: false, status: 401, error: 'Please sign in.' };
-  }
-  if (session.authProvider !== 'oidc') {
-    return { ok: true, session, access: { userId: '', token: null, permissions: [WORKSPACE_PERMISSION] } };
-  }
-  const access = await getGatewayAccess(session.email.trim().toLowerCase());
+  const session = verifySessionToken(readSessionToken(req));
+  if (!session) return { ok: false, status: 401, error: 'Please sign in.' };
+  const access = await getGatewayAccess(session.sid);
   switch (access.status) {
     case 'ok':
       return { ok: true, session, access };
@@ -142,7 +150,9 @@ async function requireAuthMiddleware(req: Request, res: Response, next: NextFunc
   try {
     const check = await checkSession(req);
     if (check.ok === false) {
-      res.status(check.status).json({ error: check.error });
+      // A page the user navigated to, such as the return from a broker.
+      if (req.method === 'GET' && req.header('accept')?.includes('text/html')) res.redirect(303, '/?signin=expired');
+      else res.status(check.status).json({ error: check.error });
       return;
     }
     (req as AuthenticatedRequest).authSession = check.session;
@@ -169,7 +179,7 @@ function requirePlan(req: Request, res: Response, next: NextFunction): void {
 
 function requireOwner(req: Request, res: Response, next: NextFunction): void {
   const access = (req as AuthenticatedRequest).access;
-  if (access?.token && isOwner(access.permissions)) {
+  if (access && isOwner(access.permissions)) {
     next();
     return;
   }
@@ -201,20 +211,6 @@ function getAuthenticatedUserId(req: Request): { userId: string; session: UserSe
   return { userId: session.email.trim().toLowerCase(), session };
 }
 
-function resolveDisplayName(email: string, explicitName?: string): string {
-  if (explicitName && explicitName.trim()) {
-    return explicitName.trim().slice(0, 80);
-  }
-  const namePart = email.split('@')[0].replace(/[._]/g, ' ');
-  return (
-    namePart
-      .split(' ')
-      .filter(Boolean)
-      .map((s) => s[0].toUpperCase() + s.slice(1))
-      .join(' ') || 'Desk Trader'
-  );
-}
-
 // ---------- Health ----------
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -225,17 +221,53 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// ---------- Authentication (Strict Email+Scrypt+TOTP + Multi-Provider Client OAuth) ----------
-app.get('/api/auth/providers', (req: Request, res: Response) => {
-  const baseUrl = resolveAppBaseUrl(req);
-  res.json({
-    baseUrl,
-    providers: getAuthProvidersStatus(baseUrl),
-    registrationOpen: isRegistrationConfigured(),
-  });
+// ---------- Sign-in (OIDC code flow with PKCE, see server/auth/authService.ts) ----------
+app.get('/api/auth/options', (_req: Request, res: Response) => {
+  res.json({ signInReady: isLoginConfigured(), registrationReady: isRegistrationConfigured() });
+});
+
+app.get('/api/auth/login', (req: Request, res: Response) => {
+  const login = beginLogin(resolveAppBaseUrl(req));
+  if (!login) {
+    res.redirect(303, '/?signin=unavailable');
+    return;
+  }
+  res.setHeader('Set-Cookie', login.cookie);
+  res.redirect(303, login.url);
+});
+
+app.get('/api/auth/oauth/oidc/callback', async (req: Request, res: Response) => {
+  if (req.query.error !== undefined) {
+    res.redirect(303, '/?signin=cancelled');
+    return;
+  }
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const result = await completeLogin({ code: text(req.query.code), state: text(req.query.state), cookieHeader: req.headers.cookie });
+  if (result.ok === false) {
+    res.redirect(303, `/?signin=${result.reason}`);
+    return;
+  }
+  authoritativeDb.updateUserDesk(result.session.email, (cur) => ({
+    ...cur,
+    auditLogs: [
+      {
+        id: `aud-${Date.now()}`,
+        timestamp: nowIst(),
+        actor: 'USER',
+        action: 'SIGNED_IN',
+        detail: `${result.session.email} signed in.`,
+        outcome: 'INFO',
+      },
+      ...cur.auditLogs,
+    ],
+  }));
+  res.setHeader('Set-Cookie', sessionCookie(result.token, isSecure(req)));
+  res.redirect(303, '/');
 });
 
 // ---------- Registration: PIE Trader's own form, with the account kept in Keycloak ----------
+/** Change this whenever the wording in src/components/RegisterForm.tsx changes. */
+const CONSENT_VERSION = '2026-12';
 const registrationByAddress = new RateLimiter(10, 60 * 60 * 1000);
 const registrationByEmail = new RateLimiter(3, 60 * 60 * 1000);
 
@@ -254,7 +286,7 @@ app.post(
     if (name.length < 2 || name.length > 80 || /[<>&"]/.test(name)) problem = 'Enter your full name.';
     else if (email.length > 254 || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(email)) problem = 'Enter a valid email address.';
     else if (!/^[6-9]\d{9}$/.test(mobile)) problem = 'Enter a 10-digit Indian mobile number.';
-    else if (req.body?.acceptTerms !== true) problem = 'Please accept the educational-use notice.';
+    else if (req.body?.acceptTerms !== true) problem = 'Please accept the terms and privacy notice.';
     if (problem) {
       res.status(400).json({ error: problem });
       return;
@@ -265,303 +297,12 @@ app.post(
     }
     const [firstName, ...rest] = name.split(' ');
     await registerUser({ email, firstName, lastName: rest.join(' ') || firstName, returnUrl: `${resolveAppBaseUrl(req)}/` });
-    authoritativeDb.saveRegistration({ email, name, mobile, registeredAt: new Date().toISOString() });
+    authoritativeDb.saveRegistration({ email, name, mobile, registeredAt: new Date().toISOString(), consentVersion: CONSENT_VERSION });
     // The same answer for a new and an existing email.
     res.status(202).json({
       message: 'Check your email for a link to verify your address and set a password. If you already have an account, sign in or use Forgot password.',
     });
   })
-);
-
-// Email accounts exist only in demo mode, and every attempt is rate limited.
-const directLoginLimiter = new RateLimiter(10, 15 * 60 * 1000);
-app.use(['/api/auth/register', '/api/auth/login'], (req: Request, res: Response, next: NextFunction) => {
-  if (!directLoginsEnabled()) {
-    res.status(403).json({ error: 'Email accounts are disabled. Use Continue with Keycloak.' });
-    return;
-  }
-  if (!directLoginLimiter.allow(req.ip ?? 'unknown')) {
-    res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-    return;
-  }
-  next();
-});
-
-app.post('/api/auth/register', (req: Request, res: Response) => {
-  const {
-    email,
-    password,
-    displayName,
-    enableTotp = false,
-    riskProfile = 'Conservative',
-    sessionMode = 'PAPER_DESK',
-  } = req.body ?? {};
-
-  if (!email || typeof email !== 'string' || !email.includes('@')) {
-    res.status(400).json({ error: 'Enter a valid desk email address.' });
-    return;
-  }
-  if (!password || typeof password !== 'string' || password.length < 12) {
-    res.status(400).json({ error: 'Passphrase must be at least 12 characters.' });
-    return;
-  }
-
-  const normalizedEmail = email.trim().toLowerCase();
-  const existing = authoritativeDb.getUserCredential(normalizedEmail);
-  // Any existing record, not only one with a password: otherwise a stranger
-  // could add a password to an account that signs in through Keycloak.
-  if (existing) {
-    res.status(409).json({
-      error: 'An account already exists for this email. Use Sign In instead.',
-    });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const resolvedName = resolveDisplayName(normalizedEmail, displayName);
-  const totpSecret = enableTotp ? generateTotpSecret() : undefined;
-
-  authoritativeDb.upsertUserCredential({
-    email: normalizedEmail,
-    displayName: resolvedName,
-    passwordHash: hashPassword(password),
-    totpSecret,
-    totpEnabled: Boolean(totpSecret),
-    linkedProviders: ['email'],
-    createdAt: now,
-    lastLoginAt: now,
-  });
-
-  const validProfile: RiskProfile =
-    riskProfile === 'Moderate' || riskProfile === 'Aggressive' ? riskProfile : 'Conservative';
-  const validMode = sessionMode === 'READ_ONLY_LIVE' ? 'READ_ONLY_LIVE' : 'PAPER_DESK';
-
-  const baseSession: UserSession = {
-    email: normalizedEmail,
-    displayName: resolvedName,
-    role: 'Quantitative Options Desk',
-    riskProfile: validProfile,
-    mfaVerified: Boolean(totpSecret),
-    sessionMode: validMode,
-    authProvider: 'email',
-  };
-
-  const desk = authoritativeDb.updateUserDesk(normalizedEmail, (cur) => ({
-    ...cur,
-    limits: { ...cur.limits, ...RISK_PROFILE_PRESETS[validProfile] },
-    auditLogs: [
-      {
-        id: `aud-${Date.now()}`,
-        timestamp: nowIst(),
-        actor: 'USER',
-        action: 'ACCOUNT_REGISTERED',
-        detail: `${normalizedEmail} registered desk credentials (${validMode}, ${validProfile}).`,
-        outcome: 'INFO',
-      },
-      ...cur.auditLogs,
-    ],
-  }));
-
-  const { token, session } = signSessionToken(baseSession);
-  res.status(201).json({
-    session,
-    token,
-    desk,
-    totpSetup: totpSecret
-      ? {
-          secret: totpSecret,
-          currentCodePreview: generateTotpCode(totpSecret),
-          otpauthUri: `otpauth://totp/PIE%20Trader:${encodeURIComponent(normalizedEmail)}?secret=${totpSecret}&issuer=PIE%20Trader`,
-        }
-      : undefined,
-  });
-});
-
-app.post('/api/auth/login', (req: Request, res: Response) => {
-  const {
-    email,
-    password,
-    totp = '',
-    riskProfile = 'Conservative',
-    sessionMode = 'PAPER_DESK',
-  } = req.body ?? {};
-
-  if (!email || typeof email !== 'string' || !email.includes('@')) {
-    res.status(400).json({ error: 'Enter a valid desk email address.' });
-    return;
-  }
-  if (!password || typeof password !== 'string') {
-    res.status(400).json({ error: 'Passphrase is required.' });
-    return;
-  }
-
-  const normalizedEmail = email.trim().toLowerCase();
-  const cred = authoritativeDb.getUserCredential(normalizedEmail);
-
-  // The same answer for every failure, so emails cannot be probed.
-  if (!cred?.passwordHash || !verifyPassword(password, cred.passwordHash)) {
-    res.status(401).json({ error: 'Invalid desk email or passphrase.' });
-    return;
-  }
-  if (cred.totpEnabled && cred.totpSecret && !verifyTotpCode(cred.totpSecret, String(totp))) {
-    res.status(401).json({ error: 'Invalid or missing 6-digit 2FA TOTP code.' });
-    return;
-  }
-
-  authoritativeDb.upsertUserCredential({
-    ...cred,
-    lastLoginAt: new Date().toISOString(),
-  });
-
-  const validProfile: RiskProfile =
-    riskProfile === 'Moderate' || riskProfile === 'Aggressive' ? riskProfile : 'Conservative';
-  const validMode = sessionMode === 'READ_ONLY_LIVE' ? 'READ_ONLY_LIVE' : 'PAPER_DESK';
-
-  const baseSession: UserSession = {
-    email: normalizedEmail,
-    displayName: cred.displayName || resolveDisplayName(normalizedEmail),
-    role: 'Quantitative Options Desk',
-    riskProfile: validProfile,
-    mfaVerified: Boolean(cred.totpEnabled),
-    sessionMode: validMode,
-    authProvider: 'email',
-  };
-
-  const desk = authoritativeDb.updateUserDesk(normalizedEmail, (cur) => ({
-    ...cur,
-    limits: { ...cur.limits, ...RISK_PROFILE_PRESETS[validProfile] },
-    auditLogs: [
-      {
-        id: `aud-${Date.now()}`,
-        timestamp: nowIst(),
-        actor: 'USER',
-        action: 'SESSION_AUTHENTICATED',
-        detail: `${normalizedEmail} signed in via verified Email/Scrypt (${validMode}, ${validProfile}).`,
-        outcome: 'INFO',
-      },
-      ...cur.auditLogs,
-    ],
-  }));
-
-  const { token, session } = signSessionToken(baseSession);
-  res.json({ session, token, desk });
-});
-
-app.get('/api/auth/oauth/:provider/url', (req: Request, res: Response) => {
-  const provider = req.params.provider as Exclude<AuthProviderId, 'email'>;
-  if (provider !== 'google' && provider !== 'microsoft' && provider !== 'oidc') {
-    res.status(400).json({ error: `Unsupported OAuth provider "${req.params.provider}".` });
-    return;
-  }
-
-  const rawProfile = String(req.query.riskProfile || 'Conservative');
-  const riskProfile: RiskProfile =
-    rawProfile === 'Moderate' || rawProfile === 'Aggressive' ? rawProfile : 'Conservative';
-  const sessionMode =
-    String(req.query.sessionMode || 'PAPER_DESK') === 'READ_ONLY_LIVE'
-      ? 'READ_ONLY_LIVE'
-      : 'PAPER_DESK';
-
-  const result = createOAuthAuthorizationUrl({
-    provider,
-    baseUrl: resolveAppBaseUrl(req),
-    riskProfile,
-    sessionMode,
-  });
-
-  if (result.ok === false) {
-    res.status(result.status).json({ error: result.error });
-    return;
-  }
-  const secure = result.callbackUrl.startsWith('https:');
-  res.setHeader('Set-Cookie', buildStateCookie(result.url, secure));
-  res.json({ url: result.url, callbackUrl: result.callbackUrl });
-});
-
-app.get(
-  ['/api/auth/oauth/:provider/callback', '/api/auth/oauth/:provider/callback/'],
-  async (req: Request, res: Response) => {
-    const provider = req.params.provider as Exclude<AuthProviderId, 'email'>;
-    if (provider !== 'google' && provider !== 'microsoft' && provider !== 'oidc') {
-      res.status(400).send('Unsupported OAuth provider.');
-      return;
-    }
-
-    const targetOrigin = resolveAppBaseUrl(req);
-    const fail = (status: number, title: string, error: string) =>
-      res.status(status).send(
-        renderOAuthResultPage({ title, message: error, targetOrigin, payload: { type: 'PIE_OAUTH_ERROR', error } })
-      );
-
-    if (typeof req.query.error === 'string') {
-      const detail = typeof req.query.error_description === 'string' ? req.query.error_description : '';
-      fail(400, 'Sign-in cancelled', detail || req.query.error);
-      return;
-    }
-
-    const code = typeof req.query.code === 'string' ? req.query.code : '';
-    const state = typeof req.query.state === 'string' ? req.query.state : '';
-    if (!code || !stateMatchesCookie(req.headers.cookie, state)) {
-      fail(400, 'Sign-in failed', 'This sign-in link is not valid in this browser. Start again from the login page.');
-      return;
-    }
-
-    let exchanged: Awaited<ReturnType<typeof exchangeOAuthCallback>>;
-    try {
-      exchanged = await exchangeOAuthCallback({ provider, code, state });
-    } catch (err) {
-      console.error('OAuth callback failed:', err instanceof Error ? err.message : err);
-      fail(502, 'Sign-in failed', 'The identity provider could not be reached. Try again.');
-      return;
-    }
-    if (exchanged.ok === false) {
-      fail(exchanged.status, 'Sign-in failed', exchanged.error);
-      return;
-    }
-
-    const cred = authoritativeDb.linkOAuthCredential({
-      email: exchanged.email,
-      displayName: exchanged.displayName,
-      provider,
-    });
-
-    const baseSession: UserSession = {
-      email: exchanged.email,
-      displayName: cred.displayName,
-      role: 'Quantitative Options Desk',
-      riskProfile: exchanged.riskProfile,
-      // MFA is enforced by Keycloak; this server has not seen proof of it.
-      mfaVerified: false,
-      sessionMode: exchanged.sessionMode,
-      authProvider: provider,
-    };
-
-    authoritativeDb.updateUserDesk(exchanged.email, (cur) => ({
-      ...cur,
-      limits: { ...cur.limits, ...RISK_PROFILE_PRESETS[exchanged.riskProfile] },
-      auditLogs: [
-        {
-          id: `aud-${Date.now()}`,
-          timestamp: nowIst(),
-          actor: 'USER',
-          action: 'SESSION_OAUTH_AUTHENTICATED',
-          detail: `${exchanged.email} signed in via ${provider.toUpperCase()} OAuth (${exchanged.sessionMode}).`,
-          outcome: 'INFO',
-        },
-        ...cur.auditLogs,
-      ],
-    }));
-
-    const { token, session } = signSessionToken(baseSession);
-    res.send(
-      renderOAuthResultPage({
-        title: 'Signed in',
-        message: 'Returning to PIE Trader...',
-        targetOrigin,
-        payload: { type: 'PIE_OAUTH_SUCCESS', token, session },
-      })
-    );
-  }
 );
 
 app.get('/api/auth/session', async (req: Request, res: Response) => {
@@ -570,17 +311,19 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     res.status(check.status).json({ error: check.error });
     return;
   }
+  const onboarding = authoritativeDb.getOnboarding(check.session.email);
   res.json({
     session: check.session,
-    // Only a Keycloak login carries a token the Java gateway accepts.
-    hasGatewayAccess: check.session.authProvider === 'oidc',
     hasWorkspace: canUseWorkspace(check.session, check.access),
     isOwner: isOwner(check.access.permissions),
+    hasProfile: onboarding.profiles.length > 0,
+    brokerStepDone: onboarding.brokerStepDone,
   });
 });
 
 app.post('/api/auth/logout', async (req: Request, res: Response) => {
-  await endSession(extractBearerOrSessionToken(req));
+  await endSession(readSessionToken(req));
+  res.setHeader('Set-Cookie', clearSessionCookie(isSecure(req)));
   res.json({ ok: true });
 });
 
@@ -595,6 +338,9 @@ app.use(
     '/api/experience-insights',
     '/api/ai',
     '/api/backend',
+    '/api/profile',
+    '/api/brokers',
+    '/api/market',
   ],
   requireAuthMiddleware,
   requirePlan
@@ -610,7 +356,7 @@ app.use('/api/subscription', requireAuthMiddleware, (req: Request, res: Response
     next();
     return;
   }
-  res.status(409).json({ error: 'Plans need a PIE Trader account login.' });
+  res.status(409).json({ error: 'This login has no account ID. Sign out and in again.' });
 });
 
 app.get('/api/subscription', (req: Request, res: Response) => {
@@ -661,6 +407,105 @@ app.post(
     res.json({ ok: true });
   })
 );
+
+// ---------- Trader profile ----------
+app.get('/api/profile', (req: Request, res: Response) => {
+  const { profiles } = authoritativeDb.getOnboarding(getAuthenticatedUserId(req).userId);
+  res.json({ profile: profiles.at(-1) ?? null });
+});
+
+app.post('/api/profile', (req: Request, res: Response) => {
+  const { userId } = getAuthenticatedUserId(req);
+  const parsed = parseProfile(req.body);
+  if (parsed.ok === false) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const profile = authoritativeDb.addProfileVersion(userId, parsed.value);
+  authoritativeDb.updateUserDesk(userId, (cur) => ({
+    ...cur,
+    limits: applyToLimits(cur.limits, RISK_PROFILE_PRESETS[profile.riskPreference], profile),
+    auditLogs: [
+      {
+        id: `aud-${Date.now()}`,
+        timestamp: nowIst(),
+        actor: 'USER',
+        action: 'PROFILE_SAVED',
+        detail: `Trader profile version ${profile.version} is in force.`,
+        outcome: 'INFO',
+      },
+      ...cur.auditLogs,
+    ],
+  }));
+  res.json({ profile });
+});
+
+// ---------- Broker connections: each trader's own accounts ----------
+const BROKER_COOKIE = 'pie_broker';
+
+app.get('/api/brokers', (req: Request, res: Response) => {
+  res.json(describeConnections(getAuthenticatedUserId(req).userId));
+});
+
+app.get('/api/brokers/angel/connect', (req: Request, res: Response) => {
+  const started = beginConnection(getAuthenticatedUserId(req).userId);
+  if (!started) {
+    res.redirect(303, '/?broker=unavailable');
+    return;
+  }
+  res.setHeader('Set-Cookie', cookie(BROKER_COOKIE, started.nonce, { secure: isSecure(req), maxAgeMs: 10 * 60 * 1000, path: '/api/brokers' }));
+  res.redirect(303, started.url);
+});
+
+app.get('/api/brokers/angel/callback', async (req: Request, res: Response) => {
+  // Angel One puts the token in this address, so leave it at once, and do not
+  // let the browser pass it on or keep it in a cache.
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'no-store');
+  const { userId } = getAuthenticatedUserId(req);
+  let connected = false;
+  try {
+    connected = await finishConnection({
+      email: userId,
+      cookieNonce: readCookie(req.headers.cookie, BROKER_COOKIE),
+      state: req.query.state,
+      authToken: req.query.auth_token,
+    });
+  } catch (err) {
+    console.error('Broker connection failed:', err instanceof Error ? err.message : err);
+  }
+  res.setHeader('Set-Cookie', cookie(BROKER_COOKIE, '', { secure: isSecure(req), maxAgeMs: 0, path: '/api/brokers' }));
+  res.redirect(303, connected ? '/?broker=connected' : '/?broker=failed');
+});
+
+app.post(
+  '/api/brokers/disconnect',
+  handle(async (req, res) => {
+    const { userId } = getAuthenticatedUserId(req);
+    if (!(await disconnect(userId, String(req.body?.id ?? '')))) {
+      res.status(404).json({ error: 'That broker account is not connected.' });
+      return;
+    }
+    res.json(describeConnections(userId));
+  })
+);
+
+app.post('/api/brokers/source', (req: Request, res: Response) => {
+  const { userId } = getAuthenticatedUserId(req);
+  if (!chooseDataSource(userId, req.body?.index, req.body?.id)) {
+    res.status(400).json({ error: 'Choose one of your connected accounts.' });
+    return;
+  }
+  res.json(describeConnections(userId));
+});
+
+/** The user connected a broker or chose to go on without one. */
+app.post('/api/brokers/continue', (req: Request, res: Response) => {
+  authoritativeDb.finishBrokerStep(getAuthenticatedUserId(req).userId);
+  res.json({ ok: true });
+});
+
+app.get('/api/market/prices', handle(async (req, res) => void res.json(await livePricesFor(getAuthenticatedUserId(req).userId))));
 
 // ---------- The owner's own broker account: live prices, no orders ----------
 app.use('/api/broker', requireAuthMiddleware, requireOwner);
@@ -1963,20 +1808,16 @@ function backendConfig(req: Request): BackendConnectionConfig {
 }
 
 app.post('/api/backend/probe', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
   const config = backendConfig(req);
-  // Looked up server-side from this user's own OIDC/Keycloak session —
-  // never trust a client-supplied token here.
-  const gatewayAccessToken = await getGatewayAccessToken(userId);
+  const gatewayAccessToken = (req as AuthenticatedRequest).access!.token;
   const results = await probeBackendServices(config, gatewayAccessToken);
   res.json({ results });
 });
 
 app.post('/api/backend/sync', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
   const config = backendConfig(req);
   const symbol = (req.body?.symbol as IndexSymbol) || 'NIFTY 50';
-  const gatewayAccessToken = await getGatewayAccessToken(userId);
+  const gatewayAccessToken = (req as AuthenticatedRequest).access!.token;
   const synced = await fetchSyncedMarketContracts(config, symbol, gatewayAccessToken);
   res.json(synced);
 });

@@ -55,12 +55,14 @@ import {
 import { computeNetEquity, validateBasketWithRiskManager } from './engine/pieEngine';
 import {
   AiTelemetrySnapshot,
-  getStoredSessionToken,
   pieApi,
-  setStoredSessionToken,
+  type SessionInfo,
 } from './services/pieApiClient';
+import { BrokerConnections } from './components/BrokerConnections';
+import { ProfileForm } from './components/ProfileForm';
+import { OnboardingShell } from './components/views/OnboardingShell';
 import { PlansView } from './components/views/PlansView';
-import { LoginView } from './components/LoginView';
+import { LoginView, rememberAccount } from './components/LoginView';
 import { InsideTabOption, WorkspaceShell } from './components/WorkspaceShell';
 import { DashboardView } from './components/views/DashboardView';
 import { OptionChainView } from './components/views/OptionChainView';
@@ -239,10 +241,14 @@ export default function App() {
   const [isDark, setIsDark] = useState<boolean>(initialPrefs.isDark);
   const [backendConfig, setBackendConfig] = useState<BackendConnectionConfig>(initialPrefs.backendConfig);
   const [session, setSession] = useState<UserSession | null>(null);
-  const [access, setAccess] = useState<{ hasWorkspace: boolean; isOwner: boolean } | null>(null);
-  const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(getStoredSessionToken()));
+  const [access, setAccess] = useState<Omit<SessionInfo, 'session'> | null>(null);
+  const [serverProblem, setServerProblem] = useState('');
+  const [restoringSession, setRestoringSession] = useState<boolean>(true);
 
-  const [activeTab, setActiveTab] = useState<PrimaryWorkspaceTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<PrimaryWorkspaceTab>(() =>
+    // Coming back from a broker's login page: show the result where it belongs.
+    new URLSearchParams(window.location.search).has('broker') ? 'brokers' : 'dashboard'
+  );
   const [activeIndex, setActiveIndex] = useState<IndexSymbol>('NIFTY 50');
 
   const [insideTabsState, setInsideTabsState] = useState<{
@@ -312,39 +318,35 @@ export default function App() {
     } catch (err) {
       const status = (err as Error & { status?: number })?.status;
       if (status === 401) {
-        setStoredSessionToken('');
         setSession(null);
       }
       if (status === 402) {
         // The plan ended while the workspace was open: show the plans page.
-        setAccess({ hasWorkspace: false, isOwner: false });
+        setAccess((prev) => prev && { ...prev, hasWorkspace: false });
         return;
       }
       pushNotice('warn', err instanceof Error ? err.message : 'Unable to sync authoritative desk state.');
     }
   }, [applyDeskSnapshot, pushNotice]);
 
-  /** Who is signed in and what they may open. Ends the session if it is no
-   * longer valid; a network problem keeps it, so a retry can succeed. */
+  /** Who is signed in, and which step of getting started they have reached. */
   const loadAccess = useCallback(async () => {
     try {
       const info = await pieApi.getSession();
       setSession(info.session);
-      setAccess({ hasWorkspace: info.hasWorkspace, isOwner: info.isOwner });
+      setAccess(info);
+      setServerProblem('');
+      rememberAccount();
       if (info.hasWorkspace) await refreshDeskFromBackend();
     } catch (err) {
-      if ((err as Error & { status?: number })?.status === 401) setStoredSessionToken('');
+      const status = (err as Error & { status?: number })?.status;
+      setServerProblem(status === 401 ? '' : err instanceof Error ? err.message : 'PIE Trader is not reachable.');
       setSession(null);
       setAccess(null);
     }
   }, [refreshDeskFromBackend]);
 
-  // Restore the session after a page reload
   useEffect(() => {
-    if (!getStoredSessionToken()) {
-      setRestoringSession(false);
-      return;
-    }
     void loadAccess().finally(() => setRestoringSession(false));
   }, [loadAccess]);
 
@@ -372,14 +374,13 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDark);
   }, [isDark]);
 
-  const handleLogin = useCallback(async () => {
-    setRestoringSession(true);
-    await loadAccess();
-    setRestoringSession(false);
-  }, [loadAccess]);
-
   const handleLogout = async () => {
-    await pieApi.logout();
+    try {
+      await pieApi.logout();
+    } catch (err) {
+      pushNotice('warn', err instanceof Error ? `Sign-out failed: ${err.message}` : 'Sign-out failed. Please try again.');
+      return;
+    }
     setSession(null);
     setAccess(null);
   };
@@ -566,12 +567,26 @@ export default function App() {
     );
   }
 
+  if (serverProblem) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50 dark:bg-[#0B1120] text-slate-700 dark:text-slate-200 p-6 text-center">
+        <p role="alert">{serverProblem}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="min-h-[44px] px-5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   if (!session || !access) {
     return (
       <>
         <GlobalTooltip />
         <LoginView
-          onLogin={handleLogin}
           isDark={isDark}
           onToggleTheme={() => setIsDark((d) => !d)}
         />
@@ -581,6 +596,45 @@ export default function App() {
 
   if (!access.hasWorkspace) {
     return <PlansView name={session.displayName} email={session.email} onActivated={loadAccess} onLogout={handleLogout} />;
+  }
+  if (!access.hasProfile) {
+    return (
+      <OnboardingShell
+        step={1}
+        title="Your trader profile"
+        intro="These choices set your limits and how PIE Trader talks to you. You can change them later."
+        onLogout={handleLogout}
+      >
+        <ProfileForm submitLabel="Save and continue" onSaved={loadAccess} />
+      </OnboardingShell>
+    );
+  }
+  if (!access.brokerStepDone) {
+    return (
+      <OnboardingShell
+        step={2}
+        title="Connect your broker"
+        intro="You sign in at the broker, not here. PIE Trader reads prices only, and paper mode stays on."
+        onLogout={handleLogout}
+      >
+        <BrokerConnections />
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await pieApi.finishBrokerStep();
+              await loadAccess();
+            } catch (err) {
+              pushNotice('warn', err instanceof Error ? err.message : 'Please try again.');
+            }
+          }}
+          className="min-h-[48px] px-6 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer"
+        >
+          Open my workspace
+        </button>
+        {bannerNotice && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{bannerNotice.text}</p>}
+      </OnboardingShell>
+    );
   }
 
   const equityStats = computeNetEquity(ledger, activePositions);
@@ -602,7 +656,7 @@ export default function App() {
       <GlobalTooltip />
       <div role="status" className="bg-amber-500 text-slate-950 text-xs sm:text-sm font-semibold text-center px-4 py-2">
         Educational demo. Prices and setups on these screens are samples, and orders are off.
-        {access.isOwner && ' Your live Angel One prices are under Brokers.'}
+        {' Live prices from your own broker are under Brokers.'}
       </div>
       <WorkspaceShell
         session={session}
@@ -944,8 +998,8 @@ export default function App() {
         {activeTab === 'brokers' && (
           <BrokersSettingsView
             insideTab={insideTabsState.brokers}
-            brokers={brokers}
             isOwner={access.isOwner}
+            onProfileSaved={refreshDeskFromBackend}
             auditLogs={auditLogs}
             session={session}
             isDark={isDark}

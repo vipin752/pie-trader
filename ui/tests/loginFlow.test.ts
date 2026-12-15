@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -33,9 +33,12 @@ const idp = {
   emails: [] as string[],
   roleChanges: [] as string[],
   gatewayAuth: [] as string[],
+  usedRefreshTokens: new Set<string>(),
+  issued: 0,
+  angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 },
 };
 function resetIdp() {
-  Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, existing: null, down: false, created: [], emails: [], roleChanges: [], gatewayAuth: [] });
+  Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, existing: null, down: false, created: [], emails: [], roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 } });
 }
 
 const jwt = () => {
@@ -57,6 +60,18 @@ before(async () => {
         res.end(JSON.stringify(json));
       };
       const url = req.url ?? '';
+      if (url.startsWith('/rest/secure/')) {
+        const angel = idp.angel;
+        angel.calls += 1;
+        assert.equal(req.headers['x-privatekey'], 'angel-key');
+        assert.equal(req.headers.authorization, 'Bearer angel-token');
+        assert.doesNotMatch(url, /order/i, 'no order endpoint may ever be called');
+        if (!angel.up) return send(500, {});
+        if (angel.ended) return send(200, { status: false, errorcode: 'AG8002', data: null });
+        if (url.endsWith('/getProfile')) return send(200, { status: true, data: { clientcode: angel.account, exchanges: ['NSE'] } });
+        if (url.endsWith('/logout')) angel.logouts += 1;
+        return send(200, { status: true, data: { fetched: [{ symbolToken: '99926000', ltp: angel.ltp }, { symbolToken: '99926009', ltp: 0 }] } });
+      }
       if (url.startsWith('/admin/')) {
         if (idp.down) return send(500, {});
         if (url.endsWith('/users') && req.method === 'POST') {
@@ -91,8 +106,12 @@ before(async () => {
         if (refresh) {
           idp.refreshCalls += 1;
           if (idp.refreshStatus !== 200) return send(idp.refreshStatus, { error: 'invalid_grant' });
+          // Keycloak is set to single-use refresh tokens.
+          const used = new URLSearchParams(body).get('refresh_token') ?? '';
+          if (idp.usedRefreshTokens.has(used)) return send(400, { error: 'invalid_grant' });
+          idp.usedRefreshTokens.add(used);
         }
-        return send(200, { access_token: jwt(), refresh_token: 'r', expires_in: refresh ? 300 : idp.expiresIn });
+        return send(200, { access_token: jwt(), refresh_token: `r${(idp.issued += 1)}`, expires_in: refresh ? 300 : idp.expiresIn });
       }
       if (req.url?.endsWith('/userinfo')) {
         return send(200, { email: 'user@example.com', name: 'User', email_verified: idp.emailVerified });
@@ -116,7 +135,10 @@ before(async () => {
       PORT: String(PORT),
       APP_URL: BASE,
       PIE_SESSION_SECRET: SECRET,
-      PIE_ALLOW_DIRECT_LOGIN: '',
+      ANGEL_PUBLISHER_API_KEY: 'angel-key',
+      ANGEL_API_URL: standIn,
+      ANGEL_LOGIN_URL: `${standIn}/angel-login`,
+      PIE_VAULT_KEY: 'ab'.repeat(32),
       PIE_DEMO_MODE: '',
       PIE_REGISTRAR_CLIENT_ID: 'pie-registrar',
       PIE_REGISTRAR_CLIENT_SECRET: 's',
@@ -149,43 +171,39 @@ after(async () => {
   if (workDir) rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+const cookieOf = (resp: Response) => (resp.headers.get('set-cookie') ?? '').split(';')[0];
+
 async function startLogin() {
-  const resp = await fetch(`${BASE}/api/auth/oauth/oidc/url`);
-  const { url } = (await resp.json()) as { url: string };
+  const resp = await fetch(`${BASE}/api/auth/login`, { redirect: 'manual' });
   return {
-    state: new URL(url).searchParams.get('state') ?? '',
-    cookie: (resp.headers.get('set-cookie') ?? '').split(';')[0],
+    state: new URL(resp.headers.get('location')!).searchParams.get('state') ?? '',
+    cookie: cookieOf(resp),
     cookieHeader: resp.headers.get('set-cookie') ?? '',
   };
 }
 const callback = (state: string, cookie: string) =>
-  fetch(`${BASE}/api/auth/oauth/oidc/callback?code=c&state=${encodeURIComponent(state)}`, { headers: { cookie } });
+  fetch(`${BASE}/api/auth/oauth/oidc/callback?code=c&state=${encodeURIComponent(state)}`, { headers: { cookie }, redirect: 'manual' });
 
+/** Signs in and returns the session cookie. */
 async function login(): Promise<string> {
   const { state, cookie } = await startLogin();
   const resp = await callback(state, cookie);
-  const html = await resp.text();
-  assert.equal(resp.status, 200, html);
-  return /"token":"([^"]+)"/.exec(html)![1];
+  assert.equal(resp.headers.get('location'), '/');
+  return cookieOf(resp);
 }
-const call = (url: string, token?: string, method = 'GET', body: unknown = {}) =>
+const call = (url: string, cookie?: string, method = 'GET', body: unknown = {}, headers: Record<string, string> = {}) =>
   fetch(`${BASE}${url}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { 'x-pie-session': token } : {}) },
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}), ...headers },
     body: method === 'POST' ? JSON.stringify(body) : undefined,
   });
 
-test('LOGIN-1: nobody can create an account with just any email', async () => {
-  for (const route of ['register', 'login']) {
-    const resp = await fetch(`${BASE}/api/auth/${route}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'anyone@gmail.com', password: 'long-enough-password' }),
-    });
-    assert.equal(resp.status, 403, route);
+test('LOGIN-1: there is no way to make an account or a session without Keycloak', async () => {
+  for (const route of ['/api/auth/register', '/api/auth/login']) {
+    assert.equal((await call(route, undefined, 'POST', { email: 'anyone@gmail.com', password: 'long-enough-password' })).status, 404, route);
   }
-  const { providers } = (await (await call('/api/auth/providers')).json()) as { providers: { id: string; configured: boolean }[] };
-  assert.deepEqual(providers.filter((p) => p.configured).map((p) => p.id), ['oidc']);
+  assert.deepEqual(await (await call('/api/auth/options')).json(), { signInReady: true, registrationReady: true });
 });
 
 test('LOGIN-2: an approved user gets in; no session, a forged one or an email-account one does not', async () => {
@@ -196,12 +214,16 @@ test('LOGIN-2: an approved user gets in; no session, a forged one or an email-ac
   assert.equal((await call('/api/desk/state')).status, 401);
   assert.equal((await call('/api/desk/state', `${token}x`)).status, 401);
 
+  // Correctly signed, but with no Keycloak login behind it.
   process.env.PIE_SESSION_SECRET = SECRET;
-  const emailSession = signSessionToken({
+  const { token: unbacked } = signSessionToken({
     email: 'user@example.com', displayName: 'x', role: 'x', riskProfile: 'Conservative',
-    mfaVerified: false, sessionMode: 'PAPER_DESK', authProvider: 'email',
-  }).token;
-  assert.equal((await call('/api/desk/state', emailSession)).status, 401);
+    mfaVerified: false, sessionMode: 'PAPER_DESK', authProvider: 'oidc',
+  });
+  assert.equal((await call('/api/desk/state', `pie_session=${unbacked}`)).status, 401);
+  // The old ways of sending a session no longer count.
+  const bare = token.replace('pie_session=', '');
+  assert.equal((await call('/api/desk/state', undefined, 'GET', {}, { 'x-pie-session': bare, authorization: `Bearer ${bare}` })).status, 401);
 });
 
 test('LOGIN-3: a verified user without a plan can sign in but not open the workspace', async () => {
@@ -219,35 +241,40 @@ test('LOGIN-4: an email that is unverified, or not stated as verified, is refuse
     resetIdp();
     idp.emailVerified = value;
     const { state, cookie } = await startLogin();
-    assert.equal((await callback(state, cookie)).status, 403);
+    const resp = await callback(state, cookie);
+    assert.equal(resp.headers.get('location'), '/?signin=unverified');
+    assert.equal(resp.headers.get('set-cookie'), null);
   }
 });
 
 test('LOGIN-5: a login link only works once and only in the browser that started it', async () => {
   resetIdp();
   const first = await startLogin();
-  assert.match(first.cookieHeader, /HttpOnly/);
-  assert.equal((await callback(first.state, '')).status, 400);
   const other = await startLogin();
-  assert.equal((await callback(first.state, other.cookie)).status, 400);
-  assert.equal((await callback(first.state, first.cookie)).status, 200);
-  assert.equal((await callback(first.state, first.cookie)).status, 400);
+  const outcome = async (state: string, cookie: string) => (await callback(state, cookie)).headers.get('location');
+  assert.equal(await outcome(first.state, ''), '/?signin=expired');
+  assert.equal(await outcome(first.state, other.cookie), '/?signin=expired');
+  assert.equal(await outcome(first.state, first.cookie), '/');
+  assert.equal(await outcome(first.state, first.cookie), '/?signin=expired');
 });
 
-test('LOGIN-6: the result page cannot run injected script and answers only our own origin', async () => {
-  const attack = '</script><script>alert(1)</script>';
-  const html = await (
-    await fetch(`${BASE}/api/auth/oauth/oidc/callback?error=x&error_description=${encodeURIComponent(attack)}`)
-  ).text();
-  assert.equal(html.match(/<script>/g)?.length, 1);
-  assert.ok(html.includes(`"${BASE}"`));
-  assert.ok(!html.includes("'*'"));
+test('LOGIN-6: scripts cannot read the session, and other sites cannot use it', async () => {
+  resetIdp();
+  const { state, cookie, cookieHeader } = await startLogin();
+  const resp = await callback(state, cookie);
+  for (const header of [cookieHeader, resp.headers.get('set-cookie') ?? '']) assert.match(header, /HttpOnly; SameSite=Lax/);
+  assert.equal(await resp.text().then((t) => t.includes('pie_session')), false);
+  const session = cookieOf(resp);
+  assert.equal((await call('/api/desk/kill-switch', session, 'POST', {}, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call('/api/desk/kill-switch', session, 'POST', {}, { origin: 'null' })).status, 403);
+  assert.equal((await call('/api/desk/kill-switch', session, 'POST', {}, { origin: BASE })).status, 200);
 });
 
 test('LOGIN-7: logout ends the session here and at the identity provider', async () => {
   resetIdp();
   const token = await login();
-  assert.equal((await call('/api/auth/logout', token, 'POST')).status, 200);
+  const out = await call('/api/auth/logout', token, 'POST');
+  assert.match(out.headers.get('set-cookie') ?? '', /Max-Age=0/);
   assert.equal((await call('/api/desk/state', token)).status, 401);
   assert.equal(idp.logoutCalls, 1);
   await login();
@@ -395,4 +422,116 @@ test('BROKER-2: a caller cannot redirect a user token to another address', async
   for (const url of ['/api/backend/probe', '/api/backend/sync']) assert.equal((await call(url, token, 'POST', body)).status, 200);
   thief.close();
   assert.equal(leaked, 0);
+});
+
+test('SESSION-1: each device has its own login; signing out one keeps the other', async () => {
+  resetIdp();
+  const phone = await login();
+  const laptop = await login();
+  await call('/api/auth/logout', phone, 'POST');
+  assert.equal((await call('/api/desk/state', phone)).status, 401);
+  assert.equal((await call('/api/desk/state', laptop)).status, 200);
+});
+
+const profile = {
+  experience: 'beginner', instruments: ['NIFTY 50', 'made-up'], timeframe: '15m', riskPreference: 'Conservative',
+  maxTradesPerDay: 2, avoidExpiryDay: true, avoidOvernight: true, aiStyle: 'brief',
+};
+
+test('PROFILE-1: every save is a new version and can only tighten the limits', async () => {
+  resetIdp();
+  const token = await login();
+  const save = async (patch: object) => (await call('/api/profile', token, 'POST', { ...profile, ...patch })).json() as Promise<{ profile: { version: number; instruments: string[] } }>;
+  const limits = async () => ((await (await call('/api/desk/state', token)).json()) as { desk: { limits: Record<string, number> } }).desk.limits;
+  const first = await save({});
+  assert.deepEqual(first.profile.instruments, ['NIFTY 50']);
+  assert.equal((await limits()).maxTradesPerDay, 2);
+  const second = await save({ maxTradesPerDay: 20 });
+  assert.equal(second.profile.version, first.profile.version + 1);
+  assert.equal((await limits()).maxTradesPerDay, 4, 'the platform limit still applies');
+  for (const bad of [{ instruments: [] }, { instruments: 'NIFTY 50' }, { maxTradesPerDay: 0 }, { maxTradesPerDay: 2.5 }, { maxTradesPerDay: '2' }, { riskPreference: 'YOLO' }, { aiStyle: undefined }]) {
+    assert.equal((await call('/api/profile', token, 'POST', { ...profile, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  const info = (await (await call('/api/auth/session', token)).json()) as Record<string, unknown>;
+  assert.equal(info.hasProfile, true);
+});
+
+async function connectAngel(session: string, query = 'auth_token=angel-token&feed_token=f') {
+  const start = await call('/api/brokers/angel/connect', session);
+  const nonce = cookieOf(start);
+  const back = await call(`/api/brokers/angel/callback?${query}`, `${session}; ${nonce}`);
+  return { start, nonce, back, result: back.headers.get('location') };
+}
+type Overview = { connections: { id: string; accountId: string; status: string }[]; dataSources: Record<string, string> };
+const overview = async (session: string) => (await (await call('/api/brokers', session)).json()) as Overview;
+
+test('CONNECT-1: a trader connects through the broker; the token never reaches the browser or the disk in the clear', async () => {
+  resetIdp();
+  const session = await login();
+  const { start, back, result } = await connectAngel(session);
+  assert.match(start.headers.get('location') ?? '', /angel-login\?api_key=angel-key&state=/);
+  assert.equal(result, '/?broker=connected');
+  assert.equal(back.headers.get('referrer-policy'), 'no-referrer');
+  const text = await (await call('/api/brokers', session)).text();
+  assert.match(text, /A100/);
+  assert.doesNotMatch(text, /angel-token|sealed/i);
+  const stored = readFileSync(path.join(workDir, '.data/pie_desk_store.json'), 'utf8');
+  assert.match(stored, /sealedToken/);
+  assert.doesNotMatch(stored, /angel-token/);
+
+  const { prices } = (await (await call('/api/market/prices', session)).json()) as { prices: { price: number | null; source: string }[] };
+  assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null, null], 'a missing price is never invented');
+  assert.equal(prices[0].source, 'angel:A100');
+});
+
+test('CONNECT-2: a broker reply without a matching start is refused', async () => {
+  resetIdp();
+  const session = await login();
+  const back = async (cookies: string, query = 'auth_token=angel-token') => (await call(`/api/brokers/angel/callback?${query}`, cookies)).headers.get('location');
+  assert.equal(await back(session), '/?broker=failed', 'no start at all');
+  assert.equal((await connectAngel(session, 'auth_token=angel-token&state=wrong')).result, '/?broker=failed');
+  assert.equal((await connectAngel(session, 'feed_token=f')).result, '/?broker=failed');
+  const used = await connectAngel(session);
+  assert.equal(await back(`${session}; ${used.nonce}`), '/?broker=failed', 'a start works once');
+  const signedOut = await call('/api/brokers/angel/callback?auth_token=angel-token', used.nonce, 'GET', {}, { accept: 'text/html' });
+  assert.equal(signedOut.headers.get('location'), '/?signin=expired');
+});
+
+test('CONNECT-3: an outage is shown as a price problem; an ended broker session asks to reconnect', async () => {
+  resetIdp();
+  const session = await login();
+  await connectAngel(session);
+  const status = async () => {
+    await call('/api/market/prices', session);
+    return (await overview(session)).connections.find((c) => c.accountId === 'A100')?.status;
+  };
+  idp.angel.up = false;
+  assert.equal(await status(), 'feed-problem');
+  await new Promise((r) => setTimeout(r, 3_100)); // Past the price cache.
+  idp.angel.up = true;
+  assert.equal(await status(), 'connected');
+  await new Promise((r) => setTimeout(r, 3_100));
+  idp.angel.ended = true;
+  assert.equal(await status(), 'expired');
+  const before = idp.angel.calls;
+  await call('/api/market/prices', session);
+  assert.equal(idp.angel.calls, before, 'an ended session is not asked again');
+});
+
+test('CONNECT-4: several accounts, a chosen source per index, and disconnecting', async () => {
+  resetIdp();
+  const session = await login();
+  await connectAngel(session);
+  idp.angel.account = 'B200';
+  await connectAngel(session);
+  const second = (await overview(session)).connections.find((c) => c.accountId === 'B200')!;
+  const choose = (body: object) => call('/api/brokers/source', session, 'POST', body);
+  assert.equal((await choose({ index: 'BANKNIFTY', id: second.id })).status, 200);
+  assert.equal((await choose({ index: 'BANKNIFTY', id: 'not-mine' })).status, 400);
+  assert.equal((await choose({ index: 'DOGE', id: second.id })).status, 400);
+  assert.equal((await overview(session)).dataSources.BANKNIFTY, second.id);
+  assert.equal((await call('/api/brokers/disconnect', session, 'POST', { id: second.id })).status, 200);
+  assert.equal(idp.angel.logouts, 1);
+  assert.equal((await overview(session)).dataSources.BANKNIFTY, undefined);
+  assert.equal((await call('/api/brokers/disconnect', session, 'POST', { id: second.id })).status, 404);
 });

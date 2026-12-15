@@ -26,7 +26,7 @@ import {
   SuccessStory,
   UserSession,
 } from '../../types/pie';
-import { AiTelemetrySnapshot, getStoredSessionToken } from '../../services/pieApiClient';
+import { AiTelemetrySnapshot } from '../../services/pieApiClient';
 
 interface ExperienceAiHubProps {
   session: UserSession | null;
@@ -154,12 +154,10 @@ export const ExperienceAiHub: React.FC<ExperienceAiHubProps> = ({
 
     if (selectedModel === 'pie-genai-platform') {
       try {
-        const token = getStoredSessionToken();
         const resp = await fetch('/api/ai/platform-chat', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(token ? { 'x-pie-session': token } : {}),
           },
           body: JSON.stringify({ message: text }),
         });
@@ -190,12 +188,10 @@ export const ExperienceAiHub: React.FC<ExperienceAiHubProps> = ({
     }
 
     try {
-      const token = getStoredSessionToken();
       const resp = await fetch('/api/experience-chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { 'x-pie-session': token } : {}),
         },
         body: JSON.stringify({
           message: text,
@@ -313,12 +309,10 @@ export const ExperienceAiHub: React.FC<ExperienceAiHubProps> = ({
     setInsightsLoading(true);
     setInsightsError('');
     try {
-      const token = getStoredSessionToken();
       const resp = await fetch('/api/experience-insights', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { 'x-pie-session': token } : {}),
         },
         body: JSON.stringify({
           model: selectedModel,

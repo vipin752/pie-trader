@@ -284,39 +284,47 @@ Open `http://localhost:3000`. Verify:
 
 ```bash
 curl localhost:3000/api/health
-curl localhost:3000/api/auth/providers   # "oidc" should show configured: true
+curl localhost:3000/api/auth/options     # both should be true
 ```
 
-Choose **Continue with Keycloak**. It is the only way in: `ui/`'s own email
-accounts are off, because they never checked who owns the email.
+Open `http://localhost:3000`. A new visitor sees **Register** first.
 
 **How a new user joins**
 
 1. **Register** on the PIE Trader page: name, email, mobile. No password yet.
 2. Open the email (locally, all mail lands at `http://localhost:8025`), verify
    the address and set a password.
-3. **Sign in**, then choose the free **Demo** plan. The plan adds the
-   `trader.read` role by itself and the workspace opens.
-4. After 30 days the role is removed and the plans page returns. Data is kept.
+3. **Sign in**. Keycloak checks the password on its own page, then returns.
+4. Choose the free **Demo** plan, save a **trader profile**, then **connect a
+   broker** or skip. The workspace opens.
+5. After 30 days the plans page returns. Data is kept.
+
+**Sessions.** The browser holds one HttpOnly cookie. Keycloak's access and
+refresh tokens stay on the server, one set per device, and each refresh token
+works once.
 
 **Payments** are built but off. To switch them on later: set a price in
 `ui/server/subscription/plans.ts`, the `RAZORPAY_*` keys and
 `PIE_PAYMENTS_ENABLED=true` in `ui/.env`, and a Razorpay webhook for
 `payment.captured` to `/api/payments/razorpay/webhook`.
 
-**Live prices** come from the owner's own Angel One account and only the owner
-sees them (Brokers tab). Put `ANGELONE_API_KEY`, `ANGELONE_CLIENT_ID`,
-`ANGELONE_PASSWORD` (PIN), `ANGELONE_LOCAL_IP`, `ANGELONE_PUBLIC_IP` and
-`ANGELONE_MAC_ADDRESS` in the gateway's `.env`, restart it, then enter the
-6-digit code in the UI. The other screens still use sample data, and orders are
-off.
+**Broker connections.** Each trader signs in at Angel One itself, so PIE Trader
+never sees the PIN. Set it up once:
 
-After a successful login, `GET /api/auth/session` (with the session
-token as header `x-pie-session`) reports `hasGatewayAccess: true` — that
-means `ui/`'s BFF is holding a real Keycloak access token and will
-forward it to the Java gateway as `Authorization: Bearer ...` on every
-`/api/backend/*` call (see `server/auth/authService.ts`'s
-`getGatewayAccessToken()` and `server/connectors/backendBridge.ts`).
+1. Create an app at `smartapi.angelone.in` with this redirect URL:
+   `http://localhost:3000/api/brokers/angel/callback`
+2. Put its API key in `ui/.env` as `ANGEL_PUBLISHER_API_KEY`, with
+   `ANGEL_PUBLIC_IP`, and restart the UI.
+3. In PIE Trader: **Brokers → Sign in at Angel One**.
+
+Tokens are stored encrypted with `PIE_VAULT_KEY`. Prices come from each trader's
+own account and are shown only to them. There is no order call in this code.
+
+The platform owner can also connect through the Java gateway with a 6-digit
+code (Brokers tab), using the `ANGELONE_*` values in the gateway's `.env`.
+
+The other screens still use sample data, and orders are off. `PIE_DEMO_MODE` in
+`ui/.env` allows paper orders on those samples for a demo.
 
 ## 6. Run `pie-genai-platform` (separate repo)
 
@@ -407,8 +415,8 @@ Run every automated test first. All three must pass:
 - [ ] Log in via `ui/`'s Keycloak option, then `curl` the gateway's
       `/api/dashboard` with `Authorization: Bearer <token from Keycloak>`
       → `200` if your user has `trader.read` assigned (Step 2.2)
-- [ ] `curl -X POST localhost:3000/api/backend/sync -H "x-pie-session: <token>" -H "Content-Type: application/json" -d '{"javaGatewayUrl":"http://localhost:8080","preferExternalData":true,"symbol":"NIFTY 50"}'`
-      → `"usedExternal": true`, `"source": "java-gateway"`
+- [ ] In the UI: **Brokers → Backend & Architecture → Probe All Backends**
+      → the Java gateway shows as reachable
 - [ ] `curl localhost:8010/api/v1/health` → `{"status":"ok"}`
 - [ ] `curl localhost:8010/api/v1/integrations/pie-trader/risk` → `200`, and again after 6 minutes
 
