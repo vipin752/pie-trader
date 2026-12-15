@@ -13,12 +13,15 @@
 import type {
   ActivePosition,
   AuditLogEntry,
+  BacktestStrategySummary,
   BasketLeg,
   BrokerConnection,
   CandlePoint,
   CapitalDeploymentConfig,
   CapitalLedger,
   CapitalReservation,
+  DailyPnlSessionPoint,
+  FundamentalMetric,
   IndexMasterSpec,
   IndexSymbol,
   JournalEntry,
@@ -333,3 +336,42 @@ export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [];
 export const INITIAL_NEWS_EVENTS: NewsEvent[] = [];
 export const INITIAL_SUCCESS_STORIES: SuccessStory[] = [];
 export const INITIAL_PRODUCT_FEEDBACK: ProductFeedbackItem[] = [];
+
+// The backtest tab charts exactly these three splits. No backtest has been
+// loaded, so every result is zero and the curves are flat.
+export const BACKTEST_SUMMARIES: BacktestStrategySummary[] = (
+  ['In-Sample', 'Validation', 'Out-of-Sample'] as const
+).map((split) => ({
+  id: `sample-${split.toLowerCase()}`,
+  name: 'No backtest loaded (placeholder)',
+  index: 'NIFTY 50',
+  regime: 'Range-Bound Compression',
+  split,
+  period: 'None',
+  trades: 0,
+  winRatePct: 0,
+  profitFactor: 0,
+  expectedValueInr: 0,
+  maxDrawdownPct: 0,
+  sharpe: 0,
+  sortino: 0,
+  avgWinInr: 0,
+  avgLossInr: 0,
+  recoveryFactor: 0,
+  equityCurve: [100, 100, 100],
+}));
+
+export const FUNDAMENTAL_METRICS: FundamentalMetric[] = [];
+
+// One zero session: the P&L chart and CSV export replace the last entry with
+// today's live figure, so they need one to exist.
+export const DAILY_PNL_30_SESSIONS: DailyPnlSessionPoint[] = [
+  {
+    sessionIndex: 1,
+    dateLabel: 'Today',
+    dailyNetPnlInr: 0,
+    cumulativePnlInr: 0,
+    drawdownFromPeakInr: 0,
+    tradesCount: 0,
+  },
+];
