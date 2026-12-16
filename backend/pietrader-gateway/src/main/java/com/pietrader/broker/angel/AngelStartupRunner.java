@@ -58,6 +58,11 @@ public class AngelStartupRunner implements CommandLineRunner {
 
     public void connect(String clientCode, String pin, String totp) {
         sessionManager.login(clientCode, pin, totp);
+        goLive();
+    }
+
+    /** The session manager is logged in: look up today's contracts and open the price stream. */
+    public void goLive() {
         if (sessionManager.getFeedToken() == null)
             throw new RuntimeException("Login failed — feedToken is null. Check credentials.");
         log.info("✅ Login OK");

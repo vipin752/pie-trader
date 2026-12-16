@@ -334,6 +334,11 @@ click **Authorize**, and paste the `access_token` value from that file. Then run
 keeps Angel One's token and uses it for every later broker call. The PIN is not
 saved. `ANGELONE_API_KEY` must be set in the gateway's `.env`.
 
+To use an OTP instead, open the `loginPage` address from `GET /api/broker/status`,
+log in there by mobile number, client ID or TOTP, then send the whole address the
+browser ends on as `loginPageAddress` in `POST /api/broker/login`. It holds your
+session, so do not share it. The API key must be the one from that same app.
+
 `/api/risk` needs an approved amount. Save it in the UI, or:
 
 ```bash

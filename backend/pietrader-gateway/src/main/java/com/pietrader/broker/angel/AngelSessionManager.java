@@ -12,6 +12,9 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
+import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
+
 /**
  * Angel One Session Manager.
  *
@@ -82,6 +85,44 @@ public class AngelSessionManager {
             log.error("❌ Angel login failed: {}", e.getMessage());
             throw new RuntimeException("Angel One login failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Uses the tokens Angel One puts in the browser address after a login on its
+     * own page. Angel One is asked whose they are before anything is kept.
+     */
+    public synchronized void useLoginPage(String address) {
+        Map<String, String> sent = UriComponentsBuilder.fromUriString(address.trim()).build().getQueryParams().toSingleValueMap();
+        String jwt = decoded(sent.get("auth_token")).replaceFirst("(?i)^Bearer\\s+", "");
+        String feed = decoded(sent.get("feed_token"));
+        if (jwt.isEmpty() || feed.isEmpty())
+            throw new IllegalArgumentException("That address has no auth_token and feed_token. Copy the whole address shown after the login");
+        try {
+            HttpURLConnection conn = open("/rest/secure/angelbroking/user/v1/getProfile", "GET");
+            conn.setRequestProperty("Authorization", "Bearer " + jwt);
+            JsonNode root = mapper.readTree(readResponse(conn));
+            String code = root.path("data").path("clientcode").asText("");
+            if (!root.path("status").asBoolean() || code.isEmpty())
+                throw new IllegalStateException(root.path("message").asText("refused"));
+            jwtToken      = jwt;
+            feedToken     = feed;
+            refreshToken  = decoded(sent.get("refresh_token"));
+            clientId      = code;
+            lastLoginTime = System.currentTimeMillis();
+            log.info("✅ Angel login page accepted → clientId={}", code);
+        } catch (Exception e) {
+            throw new RuntimeException("Angel One did not accept this login: " + e.getMessage(), e);
+        }
+    }
+
+    /** Angel One's own page: mobile number, client ID or TOTP. */
+    public String getLoginPage() {
+        return apiKey == null || apiKey.isBlank() || apiKey.equals("NA") ? "Set ANGELONE_API_KEY in .env first"
+            : "https://smartapi.angelone.in/publisher-login?api_key=" + apiKey;
+    }
+
+    private static String decoded(String value) {
+        return value == null ? "" : UriUtils.decode(value, StandardCharsets.UTF_8).trim();
     }
 
     // ── REFRESH JWT ───────────────────────────────────────────────────────────
@@ -170,6 +211,19 @@ public class AngelSessionManager {
         }
 
         return readResponse(conn);
+    }
+
+    private HttpURLConnection open(String path, String method) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
+        conn.setRequestMethod(method);
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("X-PrivateKey", apiKey);
+        conn.setRequestProperty("X-UserType", "USER");
+        conn.setRequestProperty("X-SourceID", "WEB");
+        conn.setRequestProperty("X-ClientLocalIP", localIp);
+        conn.setRequestProperty("X-ClientPublicIP", publicIp);
+        conn.setRequestProperty("X-MACAddress", macAddress);
+        return conn;
     }
 
     private String readResponse(HttpURLConnection conn) throws Exception {
