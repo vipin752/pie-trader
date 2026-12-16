@@ -17,7 +17,6 @@ FIX: Added minimum strikes threshold (default 3) — previously required >= 5
 import logging
 from angel_feed.token_mapper import TokenMapper
 from market_data.live_option_chain import LiveOptionChain
-from market_data.atm_calculator import ATMCalculator
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +28,6 @@ class AngelOptionChainAdapter:
     def __init__(self, live_chain: LiveOptionChain, token_mapper: TokenMapper):
         self.live_chain           = live_chain
         self.token_mapper         = token_mapper
-        self.atm_calc             = ATMCalculator()
         self.market_state_consumer = None   # injected by app.py
 
     def set_market_state_consumer(self, consumer):
@@ -63,9 +61,6 @@ class AngelOptionChainAdapter:
         if spot <= 0:
             logger.warning(f"⚠️ [{symbol}] No spot price — LIVE chain not ready and no MarketState")
             return None
-
-        self.atm_calc.update_spot(symbol, spot)
-        atm = self.atm_calc.get_atm(symbol)
 
         # ── EXPIRY ────────────────────────────────────────────────────────────
         expiry = self.token_mapper.get_nearest_expiry(symbol)
@@ -125,6 +120,7 @@ class AngelOptionChainAdapter:
             return None
 
         strikes_list = sorted(strikes_map.values(), key=lambda x: x["strike"])
+        atm = min(strikes_map, key=lambda k: abs(k - spot))
 
         logger.debug(
             f"✅ [{symbol}] Chain built: spot={spot} atm={atm} "

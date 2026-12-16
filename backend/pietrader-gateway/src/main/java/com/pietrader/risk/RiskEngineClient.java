@@ -11,6 +11,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -34,6 +35,7 @@ public class RiskEngineClient {
     private final boolean configured;
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
+    private Clock clock = Clock.system(INDIA);
 
     public RiskEngineClient(@Value("${pie.risk.url}") String url, @Value("${pie.risk.key}") String key,
                             @Value("${pie.trading.client-id}") String clientId, StringRedisTemplate redis, ObjectMapper json) {
@@ -71,7 +73,7 @@ public class RiskEngineClient {
                 Map.entry("underlying", o.underlying()), Map.entry("symbol", o.strike()),
                 Map.entry("qty", o.quantity()), Map.entry("lotSize", o.lotSize()),
                 Map.entry("entryPremium", o.entry()), Map.entry("stopPremium", o.stop()), Map.entry("targetPremium", o.target()),
-                Map.entry("expiry", o.expiry().toString()), Map.entry("now", LocalDateTime.now(INDIA).toString())
+                Map.entry("expiry", o.expiry().toString()), Map.entry("now", LocalDateTime.now(clock).toString())
             )).retrieve().body(Decision.class);
             if (d != null && d.allowed()) return null;
             return d == null ? "The Risk Engine gave no answer." : String.join(" ", d.reasons());
@@ -87,7 +89,7 @@ public class RiskEngineClient {
     public void reportClose(String tradeId, double pnl) {
         try {
             redis.opsForHash().put(WAITING, tradeId, json.writeValueAsString(Map.of(
-                "pnlInr", BigDecimal.valueOf(Math.round(pnl * 100), 2), "closedAt", LocalDateTime.now(INDIA).toString())));
+                "pnlInr", BigDecimal.valueOf(Math.round(pnl * 100), 2), "closedAt", LocalDateTime.now(clock).toString())));
             sendWaitingCloses();
         } catch (Exception e) {
             log.error("❌ Could not store the result of trade {} (₹{}): {}", tradeId, pnl, e.getMessage());

@@ -46,6 +46,13 @@ public class SquareOffService {
         return resp;
     }
 
+    /** Here, and not outside, so that a price can never bring back a position that is being closed. @return false if it is closed */
+    public synchronized boolean updatePrice(String symbol, double price) {
+        if (!positionManager.hasActivePosition(symbol)) return false;
+        positionManager.updatePnl(symbol, price);
+        return true;
+    }
+
     /** Every step of this position's play, worked out from the lots it opened with. */
     public List<PlayBook.Step> stepsOf(TradeState p) {
         return PlayBook.steps(p.getPlay(), p.getInitialQuantity() / sizing.lotSize(p.getSymbol()));

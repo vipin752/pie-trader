@@ -1,11 +1,15 @@
 package com.pietrader.risk;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -25,10 +29,18 @@ public record RiskRules(
     @PositiveOrZero int cooldownMinutes,
     boolean noExpiryDayEntries,
     @Positive double minRiskReward,
+    @Positive BigDecimal maxStopPct,
+    @NotNull LocalTime firstEntry,
+    @NotNull LocalTime lastEntry,
     @Positive BigDecimal smallAmountBelow,
     @Positive BigDecimal smallAmountDailyLossPct,
     @Positive BigDecimal dailyLossPct
 ) {
+    public boolean canEnterAt(LocalDateTime now) {
+        LocalTime time = now.toLocalTime();
+        return now.getDayOfWeek().compareTo(DayOfWeek.SATURDAY) < 0 && !time.isBefore(firstEntry) && time.isBefore(lastEntry);
+    }
+
     /** Most a client may lose in a day, from the amount they approved and nothing else. */
     public BigDecimal dailyLossLimit(BigDecimal approvedInr) {
         BigDecimal pct = approvedInr.compareTo(smallAmountBelow) < 0 ? smallAmountDailyLossPct : dailyLossPct;

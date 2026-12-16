@@ -6,6 +6,8 @@ import com.pietrader.broker.angel.AngelInstrument;
 import com.pietrader.broker.angel.AngelTokenService;
 import com.pietrader.execution.*;
 import com.pietrader.kafka.*;
+import com.pietrader.broker.angel.AngelWebSocketClient;
+import com.pietrader.marketdata.LiveStrikes;
 import com.pietrader.marketdata.MarketStateBuilder;
 import com.pietrader.marketdata.WatchedIndices;
 import com.pietrader.marketdata.kafka.MarketStateKafkaProducer;
@@ -54,6 +56,10 @@ class FullPipelineTest {
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private HttpServer engine;
     private MarketStateBuilder prices;
+    private LiveStrikes strikes;
+    private AngelWebSocketClient feed;
+    private AlertProducer alerts;
+    private SquareOffService squareOff;
     private ModeManager mode;
     private TradingOrchestrator orchestrator;
     private PositionManager positions;
@@ -101,9 +107,17 @@ class FullPipelineTest {
         when(tokens.getTokenInfo("near")).thenReturn(contract(3));
         when(tokens.getTokenInfo("far")).thenReturn(contract(30));
         when(tokens.getTokenInfo("today")).thenReturn(contract(0));
-        prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens, new WatchedIndices(new MockEnvironment()
-            .withProperty("angel.watch.symbols", "NIFTY").withProperty("angel.index.symbol.NIFTY", "Nifty 50").withProperty("angel.strike.gap.NIFTY", "50")
-            .withProperty("angel.atm.range.NIFTY", "500").withProperty("trading.lot-size.NIFTY", "65")));
+        // 23000 PE is listed for every expiry, 23050 PE only for the nearest one
+        when(tokens.findOption("NIFTY", 23000, "PE", null)).thenReturn(Optional.of(contract(3)));
+        when(tokens.findOption("NIFTY", 23000, "PE", LocalDate.now(INDIA).plusDays(3))).thenReturn(Optional.of(contract(3)));
+        when(tokens.findOption("NIFTY", 23050, "PE", null)).thenReturn(Optional.of(listed("near2", 3)));
+        when(tokens.getTokenInfo("near2")).thenReturn(listed("near2", 3));
+        var indices = new WatchedIndices(new MockEnvironment().withProperty("angel.watch.symbols", "NIFTY").withProperty("trading.lot-size.NIFTY", "65"));
+        feed = mock(AngelWebSocketClient.class);
+        alerts = mock(AlertProducer.class);
+        prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens, indices);
+
+        strikes = new LiveStrikes(tokens, feed, prices, indices);
 
         var sizing = new PositionSizingEngine(6, new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
         mode = new ModeManager("PAPER");
@@ -111,18 +125,21 @@ class FullPipelineTest {
         var stateMachine = mock(TradeStateMachine.class);
         risk = new RiskEngineClient(url, key, client, redis, mapper);
         positions = new PositionManager(states, new PositionEventProducer(kafka, mapper), redis, mapper, stateMachine, risk);
-        var orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, prices, risk);
+        var orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, strikes, risk);
         ReflectionTestUtils.setField(orders, "maxRiskPercent", 10.0);
-        var squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), mock(AlertProducer.class),
+        squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), alerts,
             journal, sizing);
-        exits = new ExitEngine(positions, squareOff, prices);
+        exits = new ExitEngine(positions, squareOff, strikes, alerts);
         ReflectionTestUtils.setField(exits, "timeExit", "23:59:59");
         orchestrator = new TradingOrchestrator(mode, orders, positions, journal, stateMachine, squareOff);
         consumer = new TradePlanConsumer(orchestrator);
     }
 
-    private static AngelInstrument contract(int days) {
+    private static AngelInstrument contract(int days) { return listed("near", days); }
+
+    private static AngelInstrument listed(String token, int days) {
         var c = new AngelInstrument();
+        c.setToken(token);
         c.setExpiryDate(LocalDate.now(INDIA).plusDays(days));
         return c;
     }
@@ -285,6 +302,20 @@ class FullPipelineTest {
         price("near", 50);
         consumer.consume(plan(3, 50, 45, -1));
         consumer.consume(plan(3, 48, 44, 5));      // 50 is more than a quarter of the risk above 48
+        consumer.consume(plan(3, 51.3, 46.3, 5));  // … or below 51.30: that price is on its way to the stop
+        consumer.consume(plan(3, 50, 49.99, 5).replace("\"entry\":50.0", "\"entry\":55.0"));
+        consumer.consume(plan(3).replace("\"entry\":50.0", "\"entry\":\"NaN\""));
+        consumer.consume(plan(3).replace("\"stop\":45.0", "\"stop\":\"NaN\""));
+        consumer.consume(plan(3).replace("\"entry\":50.0", "\"entry\":\"Infinity\""));
+        consumer.consume(plan(3, 50, 0, 5));
+        consumer.consume(plan(3, 50, -5, 5));
+        consumer.consume(plan(3, 50, 50, 5));
+        consumer.consume(plan(3, 50, 55, 5));
+        consumer.consume(plan(3).replaceAll("\"expiry\":\"[^\"]*\",", ""));
+        consumer.consume(plan(3).replaceAll("\"validUntil\":\"[^\"]*\"", "\"validUntil\":null"));
+        consumer.consume(plan(3).replace("23000 PE", "23000"));
+        consumer.consume(plan(3).replace("23000 PE", "PE"));
+        consumer.consume(plan(3).replace("\"NIFTY\"", "\"BANKNIFTY\""));
         consumer.consume(plan(3, 50, 44.9, 5));    // 10.2% of the price
         consumer.consume(plan(4));
         consumer.consume(plan(3).replace("\"stop\":45.0,", ""));
@@ -326,6 +357,9 @@ class FullPipelineTest {
         price("near", 50);
         assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "SELL").getErrorMessage()).contains("only buys");
         assertThat(orchestrator.forceExecute("NIFTY", "23050 PE", "BUY").getErrorMessage()).contains("No live price");
+        assertThat(orchestrator.forceExecute("NIFTY", "23025 PE", "BUY").getErrorMessage()).contains("not a listed option");
+        assertThat(orchestrator.forceExecute("NIFTY", "junk", "BUY").getErrorMessage()).contains("not a listed option");
+        assertThat(orchestrator.forceExecute("DAX", "23000 PE", "BUY").getErrorMessage()).contains("not one of the followed");
         assertThat(prices.liveOption("NIFTY", "23000PE", null)).isEqualTo(prices.liveOption("NIFTY", "23000 PE", null)).isPresent();
         for (String live : List.of("MANUAL", "SEMI_AUTO", "AUTO")) {
             mode.setMode(live);
@@ -336,12 +370,135 @@ class FullPipelineTest {
         verifyNoInteractions(broker);
     }
 
+    @Test
+    void a_strike_nobody_followed_is_added_and_traded_at_its_first_price() {
+        when(feed.isConnected()).thenReturn(true);
+        doAnswer(i -> {
+            if (((List<?>) i.getArgument(0)).contains("near2"))
+                Thread.ofVirtual().start(() -> {
+                    try { Thread.sleep(200); } catch (InterruptedException ignored) { }
+                    prices.onTick(Map.of("token", "near2", "symbol", "NIFTY", "strike", 23050, "optionType", "PE", "ltp", 80));
+                });
+            return null;
+        }).when(feed).add(anyList());
+
+        var r = orchestrator.forceExecute("nifty", "23050PE", "BUY");
+        assertThat(r.getStatus()).isEqualTo("PAPER");
+        assertThat(r.getPrice()).isEqualTo(80);
+        assertThat(positions.getPosition("NIFTY").getSl()).isEqualTo(72);
+    }
+
+    @Test
+    void no_order_when_buy_and_sell_price_are_far_apart() {
+        prices.onTick(Map.of("token", "near", "symbol", "NIFTY", "strike", 23000, "optionType", "PE", "ltp", 50, "bid", 49, "ask", 51));
+        assertThat(force()).contains("too wide: 4.0%");
+        prices.onTick(Map.of("token", "near", "symbol", "NIFTY", "strike", 23000, "optionType", "PE", "ltp", 50, "bid", 49.5, "ask", 50.5));
+        assertThat(force()).isEqualTo("PAPER");
+    }
+
+    @Test
+    void a_second_entry_cannot_average_a_losing_one() {
+        price("near", 50);
+        assertThat(force()).isEqualTo("PAPER");
+        at(47);
+        assertThat(force()).contains("already open");
+        assertThat(orchestrator.forceExecute("NIFTY", "23050 PE", "BUY").getErrorMessage()).contains("already open");
+        assertThat(positions.getPosition("NIFTY").getQuantity()).isEqualTo(390);
+    }
+
+    @Test
+    void a_gap_through_the_stop_is_sold_at_the_real_price_and_a_gap_over_the_target_too() {
+        price("near", 50);
+        consumer.consume(plan(3));
+        at(30);
+        closedWith("STOP_LOSS", -20 * 390);
+        reset(journal);
+        price("near", 50);
+        consumer.consume(plan(10));
+        at(130);
+        closedWith("TARGET_1_TO_10", 80 * 390);
+    }
+
+    @Test
+    void a_position_left_from_an_earlier_day_is_closed_at_its_first_price() {
+        price("near", 50);
+        consumer.consume(plan(3));
+        TradeState p = positions.getPosition("NIFTY");
+        p.setEntryTime(System.currentTimeMillis() - Duration.ofDays(1).toMillis());
+        positions.save(p);
+        ReflectionTestUtils.setField(prices, "tickCache", new ConcurrentHashMap<>());
+        exits.runExitChecks();
+        assertThat(positions.hasActivePosition("NIFTY")).as("no price yet").isTrue();
+        verify(feed, atLeastOnce()).add(List.of("near")); // after a restart nobody else follows its strike
+        at(56);
+        closedWith("LEFT_FROM_EARLIER_DAY", 6 * 390);
+    }
+
+    @Test
+    void an_open_position_without_a_price_raises_an_alarm_once_a_minute() {
+        price("near", 50);
+        consumer.consume(plan(3));
+        ReflectionTestUtils.setField(prices, "tickCache", new ConcurrentHashMap<>());
+        exits.runExitChecks();
+        verifyNoInteractions(alerts);
+        @SuppressWarnings("unchecked")
+        var blind = (Map<String, Long>) ReflectionTestUtils.getField(exits, "blind");
+        ReflectionTestUtils.setField(exits, "marketOpen", java.time.LocalTime.MIN);
+        blind.put("NIFTY", System.currentTimeMillis() - 61_000);
+        exits.runExitChecks();
+        exits.runExitChecks();
+        verify(alerts, times(1)).critical(eq("NO_PRICE"), contains("23000 PE"));
+        assertThat(positions.hasActivePosition("NIFTY")).isTrue();
+    }
+
+    @Test
+    void prices_and_a_manual_close_at_the_same_moment_sell_it_once() throws Exception {
+        for (int round = 0; round < 60; round++) {
+            price("near", 50);
+            consumer.consume(plan(3));
+            var go = new java.util.concurrent.CountDownLatch(1);
+            var threads = new ArrayList<Thread>();
+            for (int n = 0; n < 3; n++)
+                threads.add(Thread.ofPlatform().start(() -> { await(go); for (int k = 0; k < 20; k++) exits.runExitChecks(); }));
+            for (int n = 0; n < 2; n++)
+                threads.add(Thread.ofPlatform().start(() -> { await(go); orchestrator.squareOff("NIFTY"); }));
+            go.countDown();
+            for (Thread t : threads) t.join();
+            assertThat(positions.hasActivePosition("NIFTY")).as("it must not come back").isFalse();
+        }
+        verify(journal, times(60)).recordExit(eq("NIFTY"), anyDouble(), eq("MANUAL_SQUAREOFF"), anyDouble());
+    }
+
+    private static void await(java.util.concurrent.CountDownLatch latch) {
+        try { latch.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+    }
+
+    /** The same file is checked by tests/test_live.py, so Java and Python cannot drift apart. */
+    @Test
+    void the_plays_are_the_ones_python_measures() throws Exception {
+        var file = mapper.readTree(java.nio.file.Path.of("../../contracts/plays.json").toFile());
+        for (int play : List.of(3, 6, 10)) {
+            var expected = file.path("plays").path(String.valueOf(play));
+            var steps = PlayBook.steps(play, file.path("lots").asInt());
+            assertThat(expected).hasSize(steps.size() + 1); // and the target
+            for (int i = 0; i < steps.size(); i++) {
+                assertThat(steps.get(i).atR()).isCloseTo(expected.get(i).get(0).asDouble(), org.assertj.core.data.Offset.offset(1e-9));
+                assertThat(steps.get(i).lots()).isEqualTo(expected.get(i).get(1).asInt());
+                assertThat(steps.get(i).stopR()).isEqualTo(expected.get(i).get(2).asInt());
+            }
+            assertThat(expected.get(steps.size()).get(0).asInt()).isEqualTo(play);
+        }
+    }
+
     /** Set PIE_TEST_RISK_URL and PIE_RISK_KEY to a running java/pie-risk-engine. */
     @Test
     @EnabledIfEnvironmentVariable(named = "PIE_TEST_RISK_URL", matches = ".+")
     void withTheRealRiskEngine() throws Exception {
         String url = System.getenv("PIE_TEST_RISK_URL"), key = System.getenv("PIE_RISK_KEY"), client = UUID.randomUUID().toString();
         wire(url, key, client);
+        var ten = LocalDateTime.of(LocalDate.now(INDIA), java.time.LocalTime.of(10, 0));
+        org.junit.jupiter.api.Assumptions.assumeTrue(ten.getDayOfWeek().getValue() < 6, "the engine refuses weekends");
+        clock(ten);
         price("near", 50);
         assertThat(force()).contains("has not approved");
         try (var http = HttpClient.newHttpClient()) {
@@ -357,5 +514,73 @@ class FullPipelineTest {
         assertThat(risk.today().realisedInr()).isEqualTo(-3120);
         price("near", 50);
         assertThat(force()).contains("Daily loss limit of ₹3000 reached");
+    }
+
+    private void clock(LocalDateTime at) {
+        ReflectionTestUtils.setField(risk, "clock", java.time.Clock.fixed(at.atZone(INDIA).toInstant(), INDIA));
+    }
+
+    /** Every refusal of the real engine, seen from the order path. */
+    @Test
+    @EnabledIfEnvironmentVariable(named = "PIE_TEST_RISK_URL", matches = ".+")
+    void theRealRiskEngineStopsEveryBadCase() throws Exception {
+        LocalDate day = LocalDate.now(INDIA);
+        while (day.getDayOfWeek().getValue() > 5) day = day.minusDays(1);
+        record Case(double approved, int hour, int minute, int dayOffset, double price, String why) {}
+        LocalDate saturday = day.with(java.time.DayOfWeek.SATURDAY);
+        for (Case c : List.of(
+            new Case(500_000, 9, 14, 0, 50, "New trades only"), new Case(500_000, 15, 0, 0, 50, "New trades only"), new Case(500_000, 15, 9, 0, 50, "New trades only"),
+            new Case(500_000, 10, 0, 1, 50, "New trades only"),
+            new Case(19_000, 10, 0, 0, 50, "of the approved amount is free"),
+            new Case(90_000, 10, 0, 0, 240, "of the approved amount is free"),
+            new Case(100_000, 10, 0, 0, 100, "limit is left"))) {   // ₹3,900 at risk, ₹2,000 a day allowed
+            approved(c.approved());
+            clock((c.dayOffset() == 0 ? day : saturday).atTime(c.hour(), c.minute()));
+            price("near", c.price());
+            assertThat(force()).as(c.toString()).contains(c.why());
+            assertThat(positions.getActiveSymbols()).isEmpty();
+        }
+        approved(500_000);
+        clock(day.atTime(14, 59));
+        price("near", 50);
+        assertThat(force()).as("the last minute of the last session").isEqualTo("PAPER");
+        at(44);
+        clock(day.atTime(14, 59, 30));
+        price("near", 50);
+        assertThat(force()).contains("Cooling down after a loss on NIFTY");
+
+        approved(500_000);
+        for (int n = 0; n < 2; n++) {
+            clock(day.atTime(10 + n, 0));
+            price("near", 50);
+            assertThat(force()).isEqualTo("PAPER");
+            at(44);
+        }
+        clock(day.atTime(13, 0));
+        price("near", 50);
+        assertThat(force()).contains("2 losses in a row");
+
+        approved(500_000);
+        for (int n = 0; n < 3; n++) {
+            clock(day.atTime(10 + n, 0));
+            price("near", 50);
+            assertThat(force()).isEqualTo("PAPER");
+            at(65);
+        }
+        clock(day.atTime(14, 0));
+        price("near", 50);
+        assertThat(force()).contains("3 trades already");
+    }
+
+    /** A new client of the real engine with this approved amount. */
+    private void approved(double amount) throws Exception {
+        String url = System.getenv("PIE_TEST_RISK_URL"), key = System.getenv("PIE_RISK_KEY"), client = UUID.randomUUID().toString();
+        store.clear();
+        wire(url, key, client);
+        try (var http = HttpClient.newHttpClient()) {
+            assertThat(http.send(HttpRequest.newBuilder(URI.create(url + "/api/risk/clients/" + client + "/approval")).header("X-Risk-Key", key)
+                .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString("{\"approvedInr\":" + (long) amount + "}")).build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+        }
     }
 }

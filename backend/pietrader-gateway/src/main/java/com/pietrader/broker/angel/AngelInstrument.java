@@ -16,4 +16,5 @@ public class AngelInstrument {
     private String optionType;
 
     private int strikePrice;
+    private String tradingSymbol;            // an index's name at Angel One, such as "Nifty Bank"
 }

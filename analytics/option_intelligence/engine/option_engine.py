@@ -27,7 +27,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-from option_intelligence.config.contract_config import get_contract
+from option_intelligence.config.contract_config import get_contract, strike_gap
 
 # ── CORE ────────────────────────────────────────────────────────────────────
 from option_intelligence.engine.atm_engine              import ATMEngine
@@ -92,8 +92,8 @@ from option_intelligence.engine.final_decision_engine import FinalDecisionEngine
 class OptionEngine:
 
     def __init__(self):
-        self.previous_spot = None
-        self.previous_rows = None
+        self.previous_spot = {}
+        self.previous_rows = {}  # by index: one must never be compared with another
 
         # CORE
         self.atm_engine              = ATMEngine()
@@ -176,7 +176,7 @@ class OptionEngine:
         if not rows or spot == 0:
             return {"error": "empty_chain", "symbol": symbol}
 
-        contract = get_contract(symbol)
+        contract = {**get_contract(symbol), "strike_gap": strike_gap([row["strike"] for row in rows], spot)}
 
         # ── CORE ─────────────────────────────────────────────────────────────
         atm, filtered = self.atm_engine.filter_atm_window(spot, rows, symbol)
@@ -194,22 +194,22 @@ class OptionEngine:
         dealer_inventory = self.dealer_inventory_engine.calculate(spot, gamma, gex, pressure) or {}
 
         # ── ADVANCED ─────────────────────────────────────────────────────────
-        flows       = self.oi_flow_engine.detect(rows, self.previous_rows) or []
+        flows       = self.oi_flow_engine.detect(rows, self.previous_rows.get(symbol)) or []
         spikes      = self.volume_spike_engine.detect(rows)                or []
         smart_money = self.smart_money_flow_engine.detect(rows, spot)      or {}
         sweep       = self.sweep_engine.detect(spot, ladder, gamma)        or {}
         historical  = self.historical_engine.calculate(pcr, spot, symbol)  or {}
-        self.previous_rows = rows
+        self.previous_rows[symbol] = rows
 
         # ── PRICE MEMORY ──────────────────────────────────────────────────────
-        prev_spot    = self.previous_spot if self.previous_spot is not None else spot
+        prev_spot    = self.previous_spot.get(symbol, spot)
         price_action = {"current": spot, "previous": prev_spot, "change": spot - prev_spot}
-        self.previous_spot = spot
+        self.previous_spot[symbol] = spot
 
         # ── LIQUIDITY LEVELS (safe fallback) ─────────────────────────────────
         liquidity_sr = liquidity or {
-            "support":    spot - contract.get("strike_gap", 50),
-            "resistance": spot + contract.get("strike_gap", 50),
+            "support":    spot - contract["strike_gap"],
+            "resistance": spot + contract["strike_gap"],
         }
 
         # ── SMC / ICT ENGINE (price action core) ─────────────────────────────

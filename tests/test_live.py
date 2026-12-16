@@ -531,3 +531,18 @@ def test_fii_dii_is_saved(store):
     store.save_fii_dii(dt.date(2026, 12, 15), -1200.5, 900)
     store.save_fii_dii(dt.date(2026, 12, 15), -1300, 950)
     assert store.fii_dii()[dt.date(2026, 12, 15)] == (-1300, 950)
+
+
+def test_the_plays_are_the_ones_the_java_gateway_trades():
+    import json
+    from pathlib import Path
+    from pie_trader.live.plays import LOTS, PLAYS
+    shared = json.loads((Path(__file__).parents[1] / "contracts/plays.json").read_text())
+    assert shared["lots"] == LOTS
+    for play, steps in PLAYS.items():
+        left, mine = LOTS, []
+        for at, share, stop in steps:
+            lots = left if stop is None else round(share * LOTS)
+            left -= lots
+            mine.append((pytest.approx(at), lots, stop))
+        assert [tuple(s) for s in shared["plays"][str(play)]] == mine and left == 0

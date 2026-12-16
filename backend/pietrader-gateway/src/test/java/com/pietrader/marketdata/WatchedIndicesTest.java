@@ -32,8 +32,7 @@ public class WatchedIndicesTest {
     }
 
     private static MockEnvironment one(String symbols) {
-        return new MockEnvironment().withProperty("angel.watch.symbols", symbols).withProperty("angel.index.symbol.NIFTY", "Nifty 50")
-            .withProperty("angel.strike.gap.NIFTY", "50").withProperty("angel.atm.range.NIFTY", "500").withProperty("trading.lot-size.NIFTY", "65");
+        return new MockEnvironment().withProperty("angel.watch.symbols", symbols).withProperty("trading.lot-size.NIFTY", "65");
     }
 
     @Test
@@ -42,10 +41,15 @@ public class WatchedIndicesTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"NIFTY,26137.4,26150,65", "BANKNIFTY,57651,57700,30", "FINNIFTY,26574.9,26550,60", "MIDCPNIFTY,13062.6,13075,120", "SENSEX,80149,80100,20"})
-    void every_index_has_its_own_strikes_and_lot(String symbol, double price, int atm, int lot) throws Exception {
-        assertThat(new WatchedIndices(shipped()).get(symbol).atm(price)).isEqualTo(atm);
+    @CsvSource({"NIFTY,65", "BANKNIFTY,30", "FINNIFTY,60", "MIDCPNIFTY,120", "SENSEX,20"})
+    void every_index_has_its_lot(String symbol, int lot) throws Exception {
         assertThat(new PositionSizingEngine(6, shipped()).lotSize(symbol)).isEqualTo(lot);
+    }
+
+    @Test
+    void no_strike_is_chosen_in_the_settings() throws Exception {
+        var text = new String(new org.springframework.core.io.ClassPathResource("application.properties").getInputStream().readAllBytes());
+        assertThat(text).doesNotContain("strike.gap", "atm.range", "default.atm", "spot.token");
     }
 
     @Test
@@ -53,35 +57,43 @@ public class WatchedIndicesTest {
         var indices = new WatchedIndices(one(" nifty , NIFTY,"));
         assertThat(indices.symbols()).containsExactly("NIFTY");
         assertThat(indices.contains("SENSEX")).isFalse();
-        assertThatThrownBy(() -> indices.get("SENSEX")).hasMessageContaining("not in angel.watch.symbols");
     }
 
     @Test
     void a_missing_or_wrong_setting_stops_the_start_and_names_itself() {
-        assertThatThrownBy(() -> new WatchedIndices(one("NIFTY,SENSEX"))).hasMessageContaining("angel.index.symbol.SENSEX");
+        assertThatThrownBy(() -> new WatchedIndices(one("NIFTY,SENSEX"))).hasMessageContaining("trading.lot-size.SENSEX");
         assertThatThrownBy(() -> new WatchedIndices(one(" , "))).hasMessageContaining("names no index");
-        for (String bad : List.of("0", "-50", "fifty", "50.5"))
-            assertThatThrownBy(() -> new WatchedIndices(one("NIFTY").withProperty("angel.strike.gap.NIFTY", bad))).hasMessageContaining("angel.strike.gap.NIFTY");
-        assertThatThrownBy(() -> new WatchedIndices(one("NIFTY").withProperty("trading.lot-size.NIFTY", ""))).hasMessageContaining("trading.lot-size.NIFTY");
+        for (String bad : List.of("", "0", "-65", "many", "6.5"))
+            assertThatThrownBy(() -> new WatchedIndices(one("NIFTY").withProperty("trading.lot-size.NIFTY", bad))).hasMessageContaining("trading.lot-size.NIFTY");
     }
 
-    /** MIDCPNIFTY used to get a gap of 50 here, so its nearest strike could be wrong. */
     @ParameterizedTest
-    @CsvSource({"MIDCPNIFTY,13062.6,13075", "SENSEX,80149,80100", "NIFTY,26137.4,26150"})
-    void the_market_state_for_python_has_the_right_nearest_strike(String symbol, double price, int atm) throws Exception {
+    @CsvSource({"MIDCPNIFTY,13062.6,13075,25", "SENSEX,80149,80100,100", "NIFTY,26137.4,26150,50"})
+    void the_market_state_for_python_uses_the_listed_strikes_of_one_expiry(String symbol, double price, int atm, int gap) throws Exception {
         var producer = mock(MarketStateKafkaProducer.class);
         var builder = new MarketStateBuilder(producer, mock(AngelTokenService.class), new WatchedIndices(shipped()));
         ReflectionTestUtils.setField(builder, "marketOpenStr", "00:00");
         ReflectionTestUtils.setField(builder, "marketCloseStr", "23:59:59");
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         builder.onTick(Map.of("token", "i", "symbol", symbol, "optionType", "SPOT", "ltp", price));
-        builder.onTick(Map.of("token", "c", "symbol", symbol, "optionType", "CE", "strike", atm, "ltp", 100, "oi", 5));
-        builder.onTick(Map.of("token", "x", "symbol", "BANKEX", "optionType", "CE", "strike", 1, "ltp", 100, "oi", 5));
+        for (int n = -30; n <= 30; n++)
+            builder.onTick(tick("c" + n, symbol, atm + n * gap, today.plusDays(3)));
+        builder.onTick(tick("later", symbol, atm + 1, today.plusDays(10)));  // asked for by hand: not in this chain
+        builder.onTick(tick("over", symbol, atm + 2, today));
+        builder.onTick(tick("x", "BANKEX", 1, today.plusDays(3)));
         builder.buildAndPublish();
 
         var sent = ArgumentCaptor.forClass(MarketStateDTO.class);
         verify(producer).publish(sent.capture());
         assertThat(sent.getValue().getSymbol()).isEqualTo(symbol);
         assertThat(sent.getValue().getAtm()).isEqualTo(atm);
-        assertThat(sent.getValue().getStrikes()).hasSize(1);
+        assertThat(sent.getValue().getStrikes()).hasSize(25);
+        assertThat(sent.getValue().getStrikes().getFirst().getStrike()).isEqualTo(atm - 12 * gap);
+        assertThat(builder.spot(symbol)).isEqualTo(price);
+        assertThat(builder.spot("BANKEX")).isZero();
+    }
+
+    private static Map<String, Object> tick(String token, String symbol, int strike, java.time.LocalDate expiry) {
+        return Map.of("token", token, "symbol", symbol, "optionType", "CE", "strike", strike, "ltp", 100, "oi", 5, "expiry", expiry.toString());
     }
 }

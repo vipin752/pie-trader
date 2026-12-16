@@ -197,6 +197,7 @@ public class AngelTokenService {
                 spot.setToken(token);
                 spot.setName(nameUpper);
                 spot.setSymbol(nameUpper);
+                spot.setTradingSymbol((String) item.get("symbol"));
                 spot.setOptionType("SPOT");    // Python LiveOptionChain checks optionType=="SPOT"
                 spot.setInstrumentType(instrument);
                 spot.setExchSeg(exchSeg.toUpperCase());
@@ -228,13 +229,24 @@ public class AngelTokenService {
                 .filter(d -> d.isAfter(today)).min(Comparator.naturalOrder());
     }
 
-    public List<String> getTokensForStrikeRange(String symbol, int atm, int range) {
+    /** Both options of the {@code eachSide} listed strikes below and above the one nearest to {@code price}, for the nearest expiry. */
+    public List<String> optionsAround(String symbol, double price, int eachSide) {
         LocalDate expiry = getNearestExpiry(symbol).orElse(null);
+        TreeMap<Integer, List<String>> byStrike = new TreeMap<>();
+        for (AngelInstrument o : getOptions(symbol))
+            if (o.getExpiryDate().equals(expiry)) byStrike.computeIfAbsent(o.getStrikePrice(), k -> new ArrayList<>()).add(o.getToken());
+        if (byStrike.isEmpty() || price <= 0) return List.of();
+        List<Integer> strikes = new ArrayList<>(byStrike.keySet());
+        int nearest = strikes.indexOf(Collections.min(strikes, Comparator.comparingDouble(k -> Math.abs(k - price))));
+        return strikes.subList(Math.max(0, nearest - eachSide), Math.min(strikes.size(), nearest + eachSide + 1)).stream()
+                .flatMap(k -> byStrike.get(k).stream()).toList();
+    }
+
+    /** Any listed option; with no expiry given, the nearest after today. */
+    public Optional<AngelInstrument> findOption(String symbol, int strike, String type, LocalDate expiry) {
+        LocalDate wanted = expiry != null ? expiry : getNearestExpiry(symbol).orElse(null);
         return getOptions(symbol).stream()
-                .filter(i -> i.getExpiryDate().equals(expiry))
-                .filter(i -> Math.abs(i.getStrikePrice() - atm) <= range)
-                .map(AngelInstrument::getToken)
-                .collect(Collectors.toList());
+                .filter(o -> o.getStrikePrice() == strike && type.equalsIgnoreCase(o.getOptionType()) && o.getExpiryDate().equals(wanted)).findFirst();
     }
 
     /** Angel One lists an index under two tokens; subscribing to both is harmless. */

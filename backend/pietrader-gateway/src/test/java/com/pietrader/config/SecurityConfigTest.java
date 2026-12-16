@@ -76,6 +76,7 @@ class SecurityConfigTest {
         @GetMapping("/api/broker/status") ResponseEntity<String> brokerStatus() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/broker/login") ResponseEntity<String> brokerLogin() { return ResponseEntity.ok("ok"); }
         @GetMapping("/api/broker/test/ltp") ResponseEntity<String> brokerTestLtp() { return ResponseEntity.ok("ok"); }
+        @GetMapping({"/api/broker/option", "/api/broker/strikes"}) ResponseEntity<String> brokerOption() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/broker/test/order") ResponseEntity<String> brokerTestOrder() { return ResponseEntity.ok("ok"); }
 
         @GetMapping("/api/dashboard") ResponseEntity<String> dashboard() { return ResponseEntity.ok("ok"); }
@@ -161,6 +162,8 @@ class SecurityConfigTest {
             Arguments.of(HttpMethod.POST, "/api/options/test-kafka/NIFTY", "PERM_trader.ops"),
             Arguments.of(HttpMethod.GET, "/api/broker/status", "PERM_trader.ops"),
             Arguments.of(HttpMethod.GET, "/api/broker/test/ltp", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/broker/option", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/broker/strikes", "PERM_trader.ops"),
             Arguments.of(HttpMethod.POST, "/api/broker/test/order", "PERM_trader.ops")
         );
     }

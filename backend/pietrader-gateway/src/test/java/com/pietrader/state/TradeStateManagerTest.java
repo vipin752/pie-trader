@@ -69,7 +69,7 @@ class TradeStateManagerTest {
         TradeState state = new TradeState();
         state.setSymbol(SYMBOL); state.setTradeActive(true); state.setStrike("23200 PE");
         manager.savePosition(SYMBOL, state);
-        verify(valueOps).set(eq(RedisKeys.position(SYMBOL)), argThat(json -> json.contains("23200 PE")), eq(Duration.ofDays(1)));
+        verify(valueOps).set(eq(RedisKeys.position(SYMBOL)), argThat(json -> json.contains("23200 PE")), eq(Duration.ofDays(10)));
     }
 
     @Test @DisplayName("getPosition: deserializes TradeState from Redis")

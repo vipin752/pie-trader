@@ -73,7 +73,7 @@ class AngelTokenServiceTest {
                 "expiry", today.plusDays(days).format(format).toUpperCase(), "instrumenttype", "OPTIDX", "exch_seg", "NFO"));
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "parseAndIndex", rows);
         assertThat(service.getNearestExpiry("NIFTY")).contains(today.plusDays(7));
-        assertThat(service.getTokensForStrikeRange("NIFTY", 26100, 500)).containsExactly("T7");
+        assertThat(service.optionsAround("NIFTY", 26100, 10)).containsExactly("T7");
         assertThat(service.getNearestExpiry("UNKNOWN_XYZ")).isEmpty();
     }
 

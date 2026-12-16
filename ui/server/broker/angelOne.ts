@@ -7,7 +7,7 @@ import type { IndexSymbol } from '../../src/types/pie';
 
 const gatewayUrl = () => (process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080').replace(/\/$/, '');
 
-// Names match angel.index.symbol.* in the gateway. SENSEX trades on BSE.
+// Names and tokens as in Angel One's contract list. SENSEX trades on BSE.
 const INDICES: { index: IndexSymbol; symbol: string; token: string; exchange?: 'BSE' }[] = [
   { index: 'NIFTY 50', symbol: 'Nifty 50', token: '26000' },
   { index: 'BANKNIFTY', symbol: 'Nifty Bank', token: '26009' },

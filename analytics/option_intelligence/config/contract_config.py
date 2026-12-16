@@ -6,7 +6,6 @@ Centralized configuration used by all option analytics engines.
 Parameters:
 - lot_size   : contract multiplier
 - tick_size  : minimum price movement
-- strike_gap : standard strike spacing
 - index_name : display name
 """
 
@@ -22,35 +21,30 @@ CONTRACT_CONFIG = {
     "NIFTY": {
         "lot_size": 65,
         "tick_size": 0.05,
-        "strike_gap": 50,
         "index_name": "NIFTY 50",
     },
 
     "BANKNIFTY": {
         "lot_size": 30,
         "tick_size": 0.05,
-        "strike_gap": 100,
         "index_name": "NIFTY BANK",
     },
 
     "FINNIFTY": {
         "lot_size": 60,
         "tick_size": 0.05,
-        "strike_gap": 50,
         "index_name": "NIFTY FIN SERVICE",
     },
 
     "MIDCPNIFTY": {
         "lot_size": 120,
         "tick_size": 0.05,
-        "strike_gap": 25,
         "index_name": "NIFTY MIDCAP SELECT",
     },
 
     "SENSEX": {  # trades on BSE, so NSE has no option chain for it
         "lot_size": 20,
         "tick_size": 0.05,
-        "strike_gap": 100,
         "index_name": "SENSEX",
         "exchange": "BSE",
     },
@@ -101,9 +95,10 @@ def get_tick_size(symbol: str) -> float:
     return get_contract(symbol)["tick_size"]
 
 
-def get_strike_gap(symbol: str) -> int:
-    """Return standard strike gap."""
-    return get_contract(symbol)["strike_gap"]
+def strike_gap(strikes, spot: float) -> int:
+    """Points between the listed strikes around the price, from the chain itself."""
+    near = sorted(sorted(set(strikes), key=lambda k: abs(k - spot))[:7])
+    return min((b - a for a, b in zip(near, near[1:])), default=0)
 
 
 def get_index_name(symbol: str) -> str:

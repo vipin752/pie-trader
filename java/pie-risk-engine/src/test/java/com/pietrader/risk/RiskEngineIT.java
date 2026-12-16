@@ -113,6 +113,30 @@ class RiskEngineIT {
     }
 
     @Test
+    void the_stop_may_risk_ten_percent_and_no_more() {
+        String id = client(500_000);
+        refused(trade(id, 6, 5.01, 15.03, TEN), "more than 10% of the option price");
+        assertThat(engine.approve(trade(id, 6, 5, 15, TEN)).allowed()).isTrue();
+    }
+
+    @Test
+    void entries_only_while_the_sessions_run() {
+        var day = TEN.toLocalDate(); // a Wednesday
+        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 14, 59), day.atTime(15, 0), day.atTime(15, 9), day.atTime(2, 0),
+            day.plusDays(3).atTime(10, 0), day.plusDays(4).atTime(10, 0)})
+            refused(good(client(200_000), at), "New trades only Monday to Friday, from 09:15 to 15:00");
+        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 15), day.atTime(14, 59, 59), day.plusDays(5).atTime(10, 0)})
+            assertThat(engine.approve(good(client(200_000), at)).allowed()).as(at.toString()).isTrue();
+    }
+
+    @Test
+    void every_reason_is_given_at_once() {
+        var c = new TradeCandidate("bad" + UUID.randomUUID(), client(1_000), "NIFTY", "26000 CE", 5 * LOT, LOT, inr(50), inr(30), inr(60),
+            TEN.toLocalDate(), TEN.withHour(16));
+        assertThat(engine.approve(c).reasons()).hasSize(7);
+    }
+
+    @Test
     void only_the_approved_amount_can_be_used() {
         String id = client(30_000);
         refused(new TradeCandidate("big" + UUID.randomUUID(), id, "NIFTY", "26000 CE", 6 * LOT, LOT, inr(80), inr(75), inr(95),

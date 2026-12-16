@@ -91,14 +91,30 @@ public class MarketStateBuilder {
     }
 
     /** An option's own last price. {@code strike} looks like "26000 CE". */
-    public record LiveOption(double ltp, LocalDate expiry) {}
+    public record LiveOption(double ltp, LocalDate expiry, double bid, double ask) {
+
+	/** The gap between buy and sell price, in percent of the price; 0 when it is not known. */
+	public double spreadPercent() { return bid > 0 && ask > 0 ? (ask - bid) / ltp * 100 : 0; }
+    }
+
+    /** "26000 CE" or "26000CE" → {"26000", "CE"} */
+    static String[] strikeAndType(String strike) {
+	return strike == null ? new String[0] : strike.trim().split("\\s+|(?<=\\d)(?=[A-Za-z])");
+    }
+
+    /** The index's last price, or 0 if none came in the last minute. */
+    public double spot(String symbol) {
+	long oldest = System.currentTimeMillis() - 60_000;
+	return tickCache.getOrDefault(symbol, Map.of()).values().stream()
+		.filter(t -> "SPOT".equals(t.get("optionType")) && (long) t.get("receivedAt") >= oldest)
+		.max(Comparator.comparingLong(t -> (long) t.get("receivedAt"))).map(t -> toDouble(t.get("ltp"))).orElse(0.0);
+    }
 
     private static final long MAX_PRICE_AGE_MS = 10_000;
 
     /** Empty unless the broker sent a price in the last 10 seconds. With no expiry given, the nearest after today wins. */
     public Optional<LiveOption> liveOption(String symbol, String strike, LocalDate expiry) {
-	// "26000 CE" or "26000CE"
-	String[] parts = strike == null ? new String[0] : strike.trim().split("\\s+|(?<=\\d)(?=[A-Za-z])");
+	String[] parts = strikeAndType(strike);
 	if (parts.length != 2) return Optional.empty();
 	long oldest = System.currentTimeMillis() - MAX_PRICE_AGE_MS;
 	LocalDate today = LocalDate.now(IST);
@@ -106,7 +122,7 @@ public class MarketStateBuilder {
 		.filter(e -> parts[1].equalsIgnoreCase(String.valueOf(e.getValue().get("optionType"))))
 		.filter(e -> parts[0].equals(String.valueOf(toInt(e.getValue().get("strike")))))
 		.filter(e -> (long) e.getValue().get("receivedAt") >= oldest && toDouble(e.getValue().get("ltp")) > 0)
-		.flatMap(e -> expiryOf(e.getKey()).map(x -> new LiveOption(toDouble(e.getValue().get("ltp")), x)).stream())
+		.flatMap(e -> expiryOf(e.getKey()).map(x -> new LiveOption(toDouble(e.getValue().get("ltp")), x, toDouble(e.getValue().get("bid")), toDouble(e.getValue().get("ask")))).stream())
 		.filter(o -> expiry == null ? o.expiry().isAfter(today) : o.expiry().equals(expiry))
 		.min(Comparator.comparing(LiveOption::expiry));
     }
@@ -149,6 +165,11 @@ public class MarketStateBuilder {
 	double atmIv     = 0.0;
 	int    atm       = 0;
 
+	// A strike asked for by hand may belong to another expiry; it is no part of this chain.
+	String today   = LocalDate.now(IST).toString();
+	String nearest = ticks.values().stream().map(t -> t.get("expiry")).filter(Objects::nonNull).map(Object::toString)
+		.filter(d -> d.compareTo(today) > 0).min(Comparator.naturalOrder()).orElse("");
+
 	// Option chain accumulator: strike → CE/PE data
 	Map<Integer, double[]> chain = new TreeMap<>();
 	// [0]=callOI [1]=putOI [2]=callVol [3]=putVol [4]=callIV [5]=putIV [6]=callLTP [7]=putLTP
@@ -166,6 +187,7 @@ public class MarketStateBuilder {
 		continue;
 	    }
 
+	    if (!nearest.equals(String.valueOf(tick.get("expiry")))) continue;
 	    chain.computeIfAbsent(strike, k -> new double[8]);
 	    double[] d = chain.get(strike);
 
@@ -182,19 +204,12 @@ public class MarketStateBuilder {
 
 	if (spot <= 0 || chain.isEmpty()) return null;
 
-	// ATM
-	int strikeGap = indices.get(symbol).strikeGap();
-	atm = indices.get(symbol).atm(spot);
+	// ATM: the listed strike nearest to the index
+	double index = spot;
+	atm = Collections.min(chain.keySet(), Comparator.comparingDouble(k -> Math.abs(k - index)));
 
 	// ATM IV
 	double[] atmRow = chain.get(atm);
-	if (atmRow == null) {
-	    // find nearest
-	    int finalAtm = atm;
-	    atmRow = chain.entrySet().stream()
-		    .min(Comparator.comparingInt(e -> Math.abs(e.getKey() - finalAtm)))
-		    .map(Map.Entry::getValue).orElse(null);
-	}
 	if (atmRow != null) {
 	    atmIv = (atmRow[4] + atmRow[5]) / 2.0;  // avg call/put IV
 	}
@@ -211,12 +226,12 @@ public class MarketStateBuilder {
 	int callWall = chain.entrySet().stream()
 		.filter(e -> e.getKey() >= finalAtm1)
 		.max(Comparator.comparingDouble(e -> e.getValue()[0]))
-		.map(Map.Entry::getKey).orElse(atm + strikeGap * 5);
+		.map(Map.Entry::getKey).orElse(atm);
 	int finalAtm2 = atm;
 	int putWall = chain.entrySet().stream()
 		.filter(e -> e.getKey() <= finalAtm2)
 		.max(Comparator.comparingDouble(e -> e.getValue()[1]))
-		.map(Map.Entry::getKey).orElse(atm - strikeGap * 5);
+		.map(Map.Entry::getKey).orElse(atm);
 
 	// Support / Resistance (highest OI levels)
 	int support    = putWall;
@@ -226,9 +241,9 @@ public class MarketStateBuilder {
 	double volumeDelta = totalCallVol - totalPutVol;
 
 	// Build strikes list
-	int finalAtm3 = atm;
+	int below = ((TreeMap<Integer, double[]>) chain).headMap(atm).size();
 	List<StrikeData> strikes = chain.entrySet().stream()
-		.filter(e -> Math.abs(e.getKey() - finalAtm3) <= strikeGap * 12)
+		.skip(Math.max(0, below - 12)).limit(Math.min(below, 12) + 13L) // 12 on each side
 		.map(e -> {
 		    double[] d = e.getValue();
 		    long cOI = (long) d[0], pOI = (long) d[1];

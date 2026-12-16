@@ -1,21 +1,18 @@
 from __future__ import annotations
 
+from collections import defaultdict, deque
+
 
 class HistoricalEngine:
 
     def __init__(self):
-        self.pcr_history = []
+        self.pcr_history = defaultdict(lambda: deque(maxlen=20))  # by index
 
     def calculate(self, pcr, spot, symbol):
 
-        pcr_val = pcr.get("pcr", 1.0)
-
-        self.pcr_history.append(pcr_val)
-
-        if len(self.pcr_history) > 20:
-            self.pcr_history.pop(0)
-
-        avg_pcr = sum(self.pcr_history) / len(self.pcr_history)
+        history = self.pcr_history[symbol]
+        history.append(pcr.get("pcr", 1.0))
+        avg_pcr = sum(history) / len(history)
 
         if avg_pcr > 1.2:
             regime = "BULLISH_POSITIONING"
@@ -30,6 +27,5 @@ class HistoricalEngine:
             "symbol": symbol,
             "avg_pcr": round(avg_pcr, 3),
             "regime": regime,
-            "samples": len(self.pcr_history)
+            "samples": len(history)
         }
-        

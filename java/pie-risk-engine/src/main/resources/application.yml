@@ -40,6 +40,9 @@ pie:
     cooldown-minutes: 15
     no-expiry-day-entries: true
     min-risk-reward: 3            # below 1:3 there is no trade
+    max-stop-pct: 10              # entry 100, stop no lower than 90
+    first-entry: "09:15"          # Monday to Friday
+    last-entry: "15:00"           # the last session ends; everything is closed at 15:10
     small-amount-below: 100000    # approved amount, not the broker balance
     small-amount-daily-loss-pct: 10
     daily-loss-pct: 2

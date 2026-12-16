@@ -320,7 +320,13 @@ match if you go that route.
 `angel.watch.symbols` in the gateway's `application.properties`: NIFTY,
 BANKNIFTY, FINNIFTY, MIDCPNIFTY and SENSEX (on BSE). To change the list on one
 computer, set `ANGEL_WATCH_SYMBOLS=NIFTY,SENSEX` in the gateway's `.env`. After a
-broker login `GET /api/broker/status` shows them under `watching`. Trade plans
+broker login `GET /api/broker/status` shows them under `watching`.
+
+No strike is set anywhere. The 20 strikes on each side of the live index price are
+followed and move with it; any other listed one is added when it is asked for:
+`GET /api/broker/strikes?symbol=SENSEX`, then
+`GET /api/broker/option?symbol=SENSEX&strike=80100CE`.
+ Trade plans
 still come only for the indices in Python's `PIE_INDICES`, which is `NIFTY`.
 
 ### Look into the database

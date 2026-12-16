@@ -65,9 +65,18 @@ public class RiskEngineService {
             why.add("No new positions in a contract on its expiry day.");
         }
 
+        if (!rules.canEnterAt(c.now())) {
+            why.add("New trades only Monday to Friday, from %s to %s.".formatted(rules.firstEntry(), rules.lastEntry()));
+        }
+
         if (c.risk().signum() <= 0) {
             why.add("The stop must be below the entry price.");
             return; // Nothing below means anything without a real stop.
+        }
+        // Half a paisa more, because prices are rounded.
+        BigDecimal widest = c.entryPremium().multiply(rules.maxStopPct()).movePointLeft(2).add(new BigDecimal("0.005"));
+        if (c.entryPremium().subtract(c.stopPremium()).compareTo(widest) > 0) {
+            why.add("The stop risks more than %s%% of the option price.".formatted(rules.maxStopPct().toPlainString()));
         }
         BigDecimal reward = c.targetPremium().subtract(c.entryPremium()).multiply(BigDecimal.valueOf(c.qty()));
         if (reward.compareTo(c.risk().multiply(BigDecimal.valueOf(rules.minRiskReward()))) < 0) {
