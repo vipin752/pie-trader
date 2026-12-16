@@ -192,3 +192,7 @@ pie-report.html
 # Java build output (java/pie-risk-engine)
 java/**/target/
 java/pie-risk-engine/.m2-cache/
+
+# The owner's trade files, statements and anything measured from them
+test-data/statements/
+private/

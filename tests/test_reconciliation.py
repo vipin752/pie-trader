@@ -12,11 +12,12 @@ Two checks, each honest about what it can and can't prove:
    two files sharing an account.
 
 2. Cross-file contract matching, which turned out NOT to be reconcilable:
-   the two files carry different client ids (MA2785481 vs V50426406).
+   the two files carry different client ids.
    The result is recorded as a finding, not silently discarded or forced
    into agreement (master prompt §14: "do not silently adjust internal
    values to force a match").
 """
+import json
 import re
 from pathlib import Path
 
@@ -30,9 +31,12 @@ from pie_trader.pnl import build_episodes
 STATEMENTS = Path(__file__).resolve().parent.parent / "test-data" / "statements"
 PL_FILE = STATEMENTS / "profit_loss_statement.xlsx"
 TH_FILE = STATEMENTS / "trade_history.xlsx"
+# The totals printed on the statement, kept beside it and never in this public repo:
+# {"fo_gross": 0, "fo_net": 0, "intraday_net": 0, "equity_net": 0}
+TOTALS_FILE = STATEMENTS / "printed_totals.json"
 
 pytestmark = pytest.mark.skipif(
-    not (PL_FILE.exists() and TH_FILE.exists()),
+    not (PL_FILE.exists() and TH_FILE.exists() and TOTALS_FILE.exists()),
     reason="real broker statement fixtures not present (private data, not committed)",
 )
 
@@ -41,12 +45,12 @@ def test_parsed_fo_rows_sum_to_the_statements_own_printed_total():
     rows = load_pnl_statement(PL_FILE)
     fo = [r for r in rows if r.segment == "FO"]
     assert len(fo) > 0
-    # Broker's own summary page: Total Gross PnL -340756.65, Net PnL -433494.03
-    # (F&O sheet, "Derivative P&L Summary"). Reconciliation tolerance is a
+    # Against the broker's own summary page (F&O sheet, "Derivative P&L
+    # Summary"). Reconciliation tolerance is a
     # few rupees for float/rounding noise across hundreds of rows, not a
     # license to paper over a real mismatch.
-    assert sum(r.gross for r in fo) == pytest.approx(-340756.65, abs=5)
-    assert sum(r.net for r in fo) == pytest.approx(-433494.03, abs=5)
+    assert sum(r.gross for r in fo) == pytest.approx(json.loads(TOTALS_FILE.read_text())["fo_gross"], abs=5)
+    assert sum(r.net for r in fo) == pytest.approx(json.loads(TOTALS_FILE.read_text())["fo_net"], abs=5)
 
 
 def test_parsed_equity_rows_sum_to_the_statements_own_printed_total():
@@ -54,10 +58,8 @@ def test_parsed_equity_rows_sum_to_the_statements_own_printed_total():
     delivery = [r for r in rows if r.segment == "EQ_DELIVERY"]
     intraday = [r for r in rows if r.segment == "EQ_INTRADAY"]
     assert delivery and intraday
-    # Broker's summary: Net PnL (delivery+intraday combined) -37514.29;
-    # Intraday Net PnL alone -13761.85.
-    assert sum(r.net for r in intraday) == pytest.approx(-13761.85, abs=5)
-    assert sum(r.net for r in delivery) + sum(r.net for r in intraday) == pytest.approx(-37514.29, abs=5)
+    assert sum(r.net for r in intraday) == pytest.approx(json.loads(TOTALS_FILE.read_text())["intraday_net"], abs=5)
+    assert sum(r.net for r in delivery) + sum(r.net for r in intraday) == pytest.approx(json.loads(TOTALS_FILE.read_text())["equity_net"], abs=5)
 
 
 def test_trade_history_and_pl_statement_are_different_accounts_not_reconcilable():
@@ -65,7 +67,7 @@ def test_trade_history_and_pl_statement_are_different_accounts_not_reconcilable(
     files carry different client ids, so contract-level reconciliation
     between them is not meaningful. Where a (underlying, expiry, strike,
     option) key happens to collide, the net P&L figures disagree by
-    thousands of rupees — exactly what you'd expect from two unrelated
+    a clear margin — exactly what you'd expect from two unrelated
     accounts coincidentally trading the same strike, not a reconciliation
     break in either file."""
     th_trades = load_trades(TH_FILE)
@@ -92,7 +94,7 @@ def test_trade_history_and_pl_statement_are_different_accounts_not_reconcilable(
 
     overlap = set(th_net) & set(pl_net)
     # Both files are the same person's trading, so SOME strike collisions
-    # across ~90 vs ~660 distinct contracts are expected by chance alone.
+    # are expected by chance alone.
     assert 0 < len(overlap) < 10, "overlap size outside the 'coincidence, not a shared account' range"
     for k in overlap:
         # If this were the SAME trade recorded twice, these would be close.
