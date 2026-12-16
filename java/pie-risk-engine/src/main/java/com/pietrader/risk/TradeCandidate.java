@@ -1,41 +1,33 @@
 package com.pietrader.risk;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/**
- * A candidate order, as it would reach the risk gate right before submission.
- *
- * <p>Either pass {@code riskInr} directly, or pass {@code entryPremium} and
- * {@code stopPremium} and let the engine derive and validate the risk from
- * them (QA Suite B: RISK-007 zero stop distance, RISK-008 stop not below
- * entry, RISK-009 negative premium). When both are given, the derived value
- * wins.
- */
+/** One option purchase, as it reaches the risk gate right before the order. */
 public record TradeCandidate(
-    @NotBlank String underlying,
-    @NotBlank String symbol,
+    @NotBlank @Size(max = 100) String tradeId,
+    @NotBlank @Size(max = 320) String clientId,
+    @NotBlank @Size(max = 32) String underlying,
+    @NotBlank @Size(max = 80) String symbol,
     @Positive int qty,
     @Positive int lotSize,
-    Double entryPremium,                 // nullable
-    Double stopPremium,                  // nullable
-    @PositiveOrZero double riskInr,      // ₹ lost if the stop is hit; used when premiums aren't given
-    LocalDate expiry,                    // null if not an option / not applicable
-    LocalDateTime now
+    @NotNull @Positive BigDecimal entryPremium,
+    @NotNull @Positive BigDecimal stopPremium,
+    @NotNull @Positive BigDecimal targetPremium,
+    @NotNull LocalDate expiry,
+    @NotNull LocalDateTime now
 ) {
-    public TradeCandidate(String underlying, String symbol, int qty, int lotSize, double riskInr,
-                          LocalDate expiry, LocalDateTime now) {
-        this(underlying, symbol, qty, lotSize, null, null, riskInr, expiry, now);
+    BigDecimal cost() {
+        return entryPremium.multiply(BigDecimal.valueOf(qty));
     }
 
-    boolean hasPremiums() {
-        return entryPremium != null && stopPremium != null;
-    }
-
-    double effectiveRisk() {
-        return hasPremiums() ? (entryPremium - stopPremium) * qty : riskInr;
+    /** Lost if the stop is hit. */
+    BigDecimal risk() {
+        return entryPremium.subtract(stopPremium).multiply(BigDecimal.valueOf(qty));
     }
 }

@@ -20,15 +20,6 @@ services:
       timeout: 5s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   risk-engine:
     build:
       context: ../../java/pie-risk-engine
@@ -38,11 +29,9 @@ services:
       PIE_DB_NAME: ${PIE_DB_NAME:-pie_trader}
       PIE_DB_USER: ${PIE_DB_USER:-pie}
       PIE_DB_PASSWORD: ${PIE_DB_PASSWORD:?Set PIE_DB_PASSWORD in your .env}
-      PIE_REDIS_HOST: redis
+      PIE_RISK_KEY: ${PIE_RISK_KEY:?Set PIE_RISK_KEY in your .env}
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     ports:
       - "${PIE_RISK_ENGINE_PORT:-8080}:8080"

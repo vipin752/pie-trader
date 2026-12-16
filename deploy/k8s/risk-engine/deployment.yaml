@@ -6,8 +6,8 @@ metadata:
   labels:
     app: pie-risk-engine
 spec:
-  replicas: 2   # >1 is exactly why PortfolioLock (Redis) exists — two pods must never
-                # both approve the same correlated signal; see Critical Safety #5/#7.
+  replicas: 2   # >1 is exactly why a client's row is locked in Postgres — two pods must
+                # never approve against the same money; see Critical Safety #5/#7.
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -26,7 +26,7 @@ spec:
         prometheus.io/path: "/actuator/prometheus"
         prometheus.io/port: "8080"
     spec:
-      # Stateless by design (spec Phase 2): all state lives in Postgres/Redis,
+      # Stateless by design (spec Phase 2): all state lives in Postgres,
       # never in pod memory or disk, so any pod can be killed and replaced
       # without losing anything the ledger needs.
       securityContext:

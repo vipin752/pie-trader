@@ -1,41 +1,28 @@
 # pie-risk-engine
 
-The first Java module of PIE Trader, built against the stack decided for
-production (spec §13 of `docs/ARCHITECTURE.md`): **Java 25 (LTS) + Spring
-Boot 4.1.2**. It is a straight port of the deterministic half of
-`pie_trader.rules.Guard` — the half the spec insists must stay Java no
-matter what the Python research side does:
+Decides on every order, paper or live. Nothing else in PIE Trader holds a loss limit.
 
-> "Java must remain responsible for deterministic execution and risk
-> enforcement. Python analytics must not bypass the Java risk approval
-> process." — spec §13
+- **Approved amount.** A client approves an amount in the UI. No approval, no trade.
+- **Daily loss limit.** 10% of the approved amount below ₹1 lakh, 2% from ₹1 lakh.
+  Open trades count with their full stop-loss, across all indices.
+- **Per trade.** At least 1:3 risk to reward, 6 to 10 lots, no entry on expiry day,
+  and the cost must fit in what is left of the approved amount.
+- **Per day.** 3 trades, 2 losses in a row, 15 minutes' pause on an index after a loss.
 
-## What's real here vs what's a stand-in
+The numbers are in `src/main/resources/application.yml`. Every decision is kept
+in `risk.risk_decision_log`. Callers need the `X-Risk-Key` header.
 
-**Real:** the build. `mvn test` and `mvn package` both run clean on Java
-25.0.5 in this environment — this is proof the toolchain choice works, not
-just a decision on paper. The risk rules themselves (daily loss limit,
-consecutive-loss stop, lot caps including the minimum-position rejection,
-expiry-day ban, per-trade risk ceiling, cooldown after a loss, day rollover)
-are the same logic as the Python `Guard`, with 8 passing tests.
+| Call | Purpose |
+|---|---|
+| `PUT /api/risk/clients/{id}/approval` | Set the approved amount |
+| `GET /api/risk/clients/{id}/today` | Limit, result and open risk today |
+| `POST /api/risk/decision` | Ask before an order; approval reserves its cost and risk |
+| `POST /api/risk/trades/{id}/close` | Report the result, once |
 
-**Stand-in, not yet production:** state is `ConcurrentHashMap`-backed and
-in-memory, single instance — the eventual version needs Postgres for the
-audit trail (spec §9) and Redis for shared state across instances (spec
-§13). There's no auth, no Kafka publish of `pie.risk.decisions`, and the
-two rule tables (`rules.toml` and `RiskRules.defaults()`) are kept in sync
-by hand, not from one source of truth yet.
+## Run and test
 
-## Run it
-
-```bash
-mvn spring-boot:run
-# in another shell:
-curl -X POST localhost:8080/api/risk/decision -H 'Content-Type: application/json' -d '{
-  "underlying": "NIFTY", "symbol": "NIFTY 24 NOV 2026 25000 CE",
-  "qty": 650, "lotSize": 65, "riskInr": 1500, "expiry": null, "now": "2026-11-16T10:00:00"
-}'
-```
+Run it with Docker as in `docs/LOCAL_SETUP.md`, Step 3. `mvn verify` runs the
+tests on a real Postgres: in Docker, or the one in `PIE_TEST_DB_URL`.
 
 ## Why Java 25, and the rest of the stack it anchors
 

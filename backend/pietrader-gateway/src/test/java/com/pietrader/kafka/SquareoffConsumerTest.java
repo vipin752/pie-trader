@@ -2,7 +2,6 @@ package com.pietrader.kafka;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.execution.PositionManager;
-import com.pietrader.state.TradeState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +29,7 @@ import static org.mockito.Mockito.*;
 class SquareoffConsumerTest {
 
     @Mock PositionManager positionManager;
+    @Mock com.pietrader.service.SquareOffService squareOffService;
     @Mock AlertProducer   alertProducer;
 
     @InjectMocks
@@ -47,48 +47,30 @@ class SquareoffConsumerTest {
         }
     }
 
-    @Test @DisplayName("SQUAREOFF single symbol → closePosition called once")
+    @Test @DisplayName("SQUAREOFF single symbol → closed through SquareOffService")
     void singleSymbol() {
-        when(positionManager.hasActivePosition("NIFTY")).thenReturn(true);
-        TradeState state = new TradeState();
-        state.setSymbol("NIFTY");
-        state.setCurrentPrice(200.0);
-        when(positionManager.getPosition("NIFTY")).thenReturn(state);
-
         consumer.consume("{\"symbol\":\"NIFTY\",\"action\":\"SQUAREOFF\",\"reason\":\"MAX_LOSS\"}");
-
-        verify(positionManager).closePosition(eq("NIFTY"), anyDouble(), contains("MAX_LOSS"), anyDouble());
+        verify(squareOffService).squareOff("NIFTY", "SQUAREOFF_MAX_LOSS");
     }
 
-    @Test @DisplayName("SQUAREOFF ALL → closes every active symbol")
+    @Test @DisplayName("SQUAREOFF ALL → closes every active symbol, even if one fails")
     void squareoffAll() {
         when(positionManager.getActiveSymbols()).thenReturn(List.of("NIFTY", "BANKNIFTY"));
-        when(positionManager.hasActivePosition(anyString())).thenReturn(true);
-        when(positionManager.getPosition(anyString())).thenReturn(new TradeState());
-
+        when(squareOffService.squareOff(eq("NIFTY"), any())).thenThrow(new RuntimeException("broker down"));
         consumer.consume("{\"symbol\":\"ALL\",\"action\":\"SQUAREOFF\",\"reason\":\"RISK_BREACH\"}");
-
-        verify(positionManager).closePosition(eq("NIFTY"),     anyDouble(), any(), anyDouble());
-        verify(positionManager).closePosition(eq("BANKNIFTY"), anyDouble(), any(), anyDouble());
+        verify(squareOffService).squareOff("BANKNIFTY", "SQUAREOFF_RISK_BREACH");
         verify(alertProducer).critical(eq("SQUAREOFF_ALL"), any());
-    }
-
-    @Test @DisplayName("No active position → closePosition NOT called")
-    void noActivePosition() {
-        when(positionManager.hasActivePosition("NIFTY")).thenReturn(false);
-        consumer.consume("{\"symbol\":\"NIFTY\",\"action\":\"SQUAREOFF\",\"reason\":\"TEST\"}");
-        verify(positionManager, never()).closePosition(any(), anyDouble(), any(), anyDouble());
     }
 
     @Test @DisplayName("Unknown action → ignored")
     void unknownAction() {
         consumer.consume("{\"symbol\":\"NIFTY\",\"action\":\"HOLD\",\"reason\":\"TEST\"}");
-        verifyNoInteractions(positionManager);
+        verifyNoInteractions(positionManager, squareOffService);
     }
 
     @Test @DisplayName("Malformed JSON → does not throw")
     void malformedJson() {
         consumer.consume("not-valid-json{{{");
-        verifyNoInteractions(positionManager);
+        verifyNoInteractions(positionManager, squareOffService);
     }
 }

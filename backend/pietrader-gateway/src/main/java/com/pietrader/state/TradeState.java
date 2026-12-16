@@ -22,6 +22,8 @@ public class TradeState {
     private double  target;
     private int     quantity;
     private String  orderId;
+    private String  tradeId;
+    private String  mode;            // the mode it was opened in; it must be closed the same way
     private boolean orderPending;
     private long    entryTime;
     private long    lastUpdateTime;

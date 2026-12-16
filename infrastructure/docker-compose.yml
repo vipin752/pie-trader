@@ -153,6 +153,30 @@ services:
     networks:
       - pietrader-net
 
+  # ── RISK ENGINE (Java 25) ──────────────────────────────────
+  # Decides on every order. Start it with: docker compose up -d --build risk-engine
+  risk-engine:
+    build:
+      context: ../java/pie-risk-engine
+    container_name: pietrader-risk-engine
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      PIE_RISK_KEY: ${PIE_RISK_KEY:-}   # scripts/setup-keycloak.sh creates it
+      PIE_DB_HOST: postgres
+      PIE_DB_NAME: pietrader
+      PIE_DB_USER: pietrader
+      PIE_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env}
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pietrader-net
+    profiles:
+      - app
+
   # ── API GATEWAY (Spring Boot) — profile: app ───────────────
   api-gateway:
     build:
@@ -170,6 +194,9 @@ services:
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in your .env}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       PYTHON_ANALYTICS_URL: http://python-analytics:8001
+      PIE_RISK_ENGINE_URL: http://risk-engine:8080
+      PIE_RISK_KEY: ${PIE_RISK_KEY:-}
+      PIE_TRADING_CLIENT: ${PIE_TRADING_CLIENT:-}
       ANGELONE_API_KEY: ${ANGELONE_API_KEY:?Set ANGELONE_API_KEY in your .env}
       ANGELONE_CLIENT_ID: ${ANGELONE_CLIENT_ID:?Set ANGELONE_CLIENT_ID in your .env}
       ANGELONE_TOTP_SECRET: ${ANGELONE_TOTP_SECRET:?Set ANGELONE_TOTP_SECRET in your .env}

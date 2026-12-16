@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Covers the computed risk fields (stop_loss_price/target_price/
  * risk_reward_ratio/max_loss_inr/potential_return_inr) the UI trade-card
  * contract needs: a real per-strike stop/target/potential-return, not just
- * the pre-existing descriptive strings ("RR 1:2", "1% capital").
+ * the pre-existing descriptive strings ("RR 1:3", "1% capital").
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("TradeCardMapper — computed risk levels")
@@ -36,14 +36,14 @@ class TradeCardMapperTest {
 
     private TradeCardMapper mapper;
 
-    private static final int    LOT_SIZE = 75;
+    private static final int    QUANTITY = 6 * 65;
     private static final double SL_PCT   = 25.0;
 
     @BeforeEach
     void setUp() {
-        mapper = new TradeCardMapper(stateMachine, triggerEngine);
-        ReflectionTestUtils.setField(mapper, "lotSize", LOT_SIZE);
-        ReflectionTestUtils.setField(mapper, "capital", 200000.0);
+        mapper = new TradeCardMapper(stateMachine, triggerEngine, new com.pietrader.execution.PositionSizingEngine(6,
+            new org.springframework.mock.env.MockEnvironment().withProperty("trading.lot-size.NIFTY", "65")));
+        ReflectionTestUtils.setField(mapper, "riskReward", 3);
         ReflectionTestUtils.setField(mapper, "slPct",   SL_PCT);
     }
 
@@ -62,7 +62,7 @@ class TradeCardMapperTest {
     }
 
     @Test
-    @DisplayName("Computes stop/target/RR/potential-return from the selected option's LTP, per the 1:2 rule")
+    @DisplayName("Computes stop/target/RR/potential-return from the selected option's LTP, per the 1:3 rule")
     void computesRealRiskLevelsFromLtp() {
         Map<String, Object> card = mapper.toTradeCard(dtoWithLtp(200.0));
 
@@ -71,14 +71,14 @@ class TradeCardMapperTest {
 
         // riskPerUnit = 200 * 0.25 = 50
         assertThat((Double) risk.get("stop_loss_price")).isEqualTo(150.0);   // 200 - 50
-        assertThat((Double) risk.get("target_price")).isEqualTo(300.0);     // 200 + 2*50
-        assertThat((Double) risk.get("risk_reward_ratio")).isEqualTo(2.0);
-        assertThat((Double) risk.get("max_loss_inr")).isEqualTo(50.0 * LOT_SIZE);
-        assertThat((Double) risk.get("potential_return_inr")).isEqualTo(100.0 * LOT_SIZE);
+        assertThat((Double) risk.get("target_price")).isEqualTo(350.0);     // 200 + 3*50
+        assertThat((Double) risk.get("risk_reward_ratio")).isEqualTo(3.0);
+        assertThat((Double) risk.get("max_loss_inr")).isEqualTo(50.0 * QUANTITY);
+        assertThat((Double) risk.get("potential_return_inr")).isEqualTo(150.0 * QUANTITY);
 
         // The pre-existing descriptive strings must still be present, unchanged.
         assertThat(risk.get("sl")).isEqualTo("Option SL 25%");
-        assertThat(risk.get("target")).isEqualTo("RR 1:2");
+        assertThat(risk.get("target")).isEqualTo("RR 1:3");
     }
 
     @Test
@@ -115,7 +115,7 @@ class TradeCardMapperTest {
         assertThat(ltp).isEqualTo(186.6);
         double riskPerUnit = ltp * (SL_PCT / 100.0);
         assertThat((Double) risk.get("stop_loss_price")).isEqualTo(ltp - riskPerUnit, org.assertj.core.data.Offset.offset(0.01));
-        assertThat((Double) risk.get("target_price")).isEqualTo(ltp + 2 * riskPerUnit, org.assertj.core.data.Offset.offset(0.01));
+        assertThat((Double) risk.get("target_price")).isEqualTo(ltp + 3 * riskPerUnit, org.assertj.core.data.Offset.offset(0.01));
     }
 
     @Test

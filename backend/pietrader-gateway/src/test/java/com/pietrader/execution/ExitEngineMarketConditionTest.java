@@ -11,7 +11,8 @@ import com.pietrader.dto.market.MarketStructureDTO;
 import com.pietrader.dto.volatility.VolatilityContextDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.execution.model.TradeMode;
-import com.pietrader.risk.RiskManager;
+import com.pietrader.broker.model.OrderResponse;
+import com.pietrader.marketdata.MarketStateBuilder;
 import com.pietrader.service.SquareOffService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,13 +45,15 @@ class ExitEngineMarketConditionTest {
 
     @Mock PositionManager    positionManager;
     @Mock SquareOffService   squareOffService;
-    @Mock RiskManager        riskManager;
+    @Mock MarketStateBuilder marketData;
     @Mock TradeJournalFacade journalService;
 
     @InjectMocks ExitEngine exitEngine;
 
     @BeforeEach
     void setUp() {
+        lenient().when(squareOffService.squareOff(any(), any()))
+            .thenReturn(OrderResponse.builder().status("PAPER").build());
         ReflectionTestUtils.setField(exitEngine, "trailingActivatePct", 20.0);
         ReflectionTestUtils.setField(exitEngine, "trailingLockPct",     10.0);
         ReflectionTestUtils.setField(exitEngine, "timeExitStr",         "23:59"); // disabled
@@ -174,6 +177,8 @@ class ExitEngineMarketConditionTest {
 
     private OptionAnalyticsDTO tickDto(String symbol, double ltp, String regime,
                                         String ivRegime, Double gamma) {
+        lenient().when(marketData.liveOption(eq(symbol), any())).thenReturn(java.util.Optional.of(
+            new MarketStateBuilder.LiveOption(ltp, java.time.LocalDate.now().plusDays(3))));
         // NOTE: MarketContextDTO has no `regime` field and VolatilityContextDTO
         // has no `ivRegime` field (see ExitEngine's own doc comments: the real
         // IV regime path is DealerInventoryModelDTO.volatilityRegime via

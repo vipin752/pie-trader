@@ -1,0 +1,229 @@
+package com.pietrader.risk;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/**
+ * Runs on a real Postgres with the rules from application.yml. It starts its own
+ * in Docker, or uses PIE_TEST_DB_URL (with PIE_TEST_DB_USER / _PASSWORD) if set.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "PIE_RISK_KEY=" + RiskEngineIT.KEY)
+class RiskEngineIT {
+    static final String KEY = "test-key-test-key-test-key-test-key";
+    private static final LocalDateTime TEN = LocalDateTime.of(2026, 12, 16, 10, 0);
+    private static final int LOT = 65;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry r) {
+        String url = System.getenv("PIE_TEST_DB_URL");
+        if (url != null) {
+            r.add("spring.datasource.url", () -> url);
+            r.add("spring.datasource.username", () -> System.getenv("PIE_TEST_DB_USER"));
+            r.add("spring.datasource.password", () -> System.getenv("PIE_TEST_DB_PASSWORD"));
+            return;
+        }
+        var postgres = new PostgreSQLContainer("postgres:16-alpine");
+        postgres.start();
+        r.add("spring.datasource.url", postgres::getJdbcUrl);
+        r.add("spring.datasource.username", postgres::getUsername);
+        r.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    @Autowired RiskEngineService engine;
+    @Autowired RiskDecisionLogRepository decisions;
+    @LocalServerPort int port;
+
+    private static BigDecimal inr(double v) { return BigDecimal.valueOf(v); }
+
+    private String client(double approved) {
+        String id = UUID.randomUUID() + "@example.com";
+        engine.setApproval(id, inr(approved), TEN);
+        return id;
+    }
+
+    /** Entry 50, stop and target in points from it; 6 lots unless said otherwise. */
+    private static TradeCandidate trade(String client, int lots, double stop, double target, LocalDateTime at) {
+        return new TradeCandidate(UUID.randomUUID().toString(), client, "NIFTY", "26000 CE", lots * LOT, LOT,
+            inr(50), inr(50 - stop), inr(50 + target), at.toLocalDate().plusDays(5), at);
+    }
+
+    private static TradeCandidate good(String client, LocalDateTime at) { return trade(client, 6, 5, 15, at); } // loses ₹1,950
+
+    private void refused(TradeCandidate c, String reason) {
+        RiskDecision d = engine.approve(c);
+        assertThat(d.allowed()).isFalse();
+        assertThat(d.reasons()).anyMatch(r -> r.contains(reason));
+    }
+
+    @Test
+    void a_client_who_approved_nothing_cannot_trade() {
+        refused(good("nobody@example.com", TEN), "has not approved");
+    }
+
+    @Test
+    void a_good_trade_passes_once_and_every_decision_is_logged() {
+        long before = decisions.count();
+        var c = good(client(200_000), TEN);
+        assertThat(engine.approve(c)).isEqualTo(new RiskDecision(true, java.util.List.of()));
+        refused(c, "already sent");
+        assertThat(decisions.count()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void below_one_to_three_there_is_no_trade() {
+        refused(trade(client(200_000), 6, 5, 14.95, TEN), "below 1:3");
+        assertThat(engine.approve(trade(client(200_000), 6, 5, 15, TEN)).allowed()).isTrue();
+    }
+
+    @Test
+    void lots_stay_between_six_and_ten() {
+        refused(trade(client(200_000), 5, 1, 3, TEN), "below the minimum of 6");
+        refused(trade(client(200_000), 11, 1, 3, TEN), "above the maximum of 10");
+        var c = trade(client(200_000), 6, 1, 3, TEN);
+        refused(new TradeCandidate("odd" + UUID.randomUUID(), c.clientId(), "NIFTY", "26000 CE", 400, LOT, c.entryPremium(),
+            c.stopPremium(), c.targetPremium(), c.expiry(), TEN), "whole multiple");
+    }
+
+    @Test
+    void no_entry_on_expiry_day_and_the_stop_must_be_below_entry() {
+        var c = good(client(200_000), TEN);
+        refused(new TradeCandidate("exp" + UUID.randomUUID(), c.clientId(), "NIFTY", "26000 CE", c.qty(), LOT, c.entryPremium(),
+            c.stopPremium(), c.targetPremium(), TEN.toLocalDate(), TEN), "expiry day");
+        refused(trade(c.clientId(), 6, 0, 15, TEN), "stop must be below");
+        refused(trade(c.clientId(), 6, -5, 15, TEN), "stop must be below");
+    }
+
+    @Test
+    void only_the_approved_amount_can_be_used() {
+        String id = client(30_000);
+        refused(new TradeCandidate("big" + UUID.randomUUID(), id, "NIFTY", "26000 CE", 6 * LOT, LOT, inr(80), inr(75), inr(95),
+            LocalDate.of(2026, 12, 22), TEN), "only ₹30000 of the approved amount");
+        assertThat(engine.approve(good(id, TEN)).allowed()).isTrue(); // costs 19,500
+        refused(trade(id, 6, 1, 3, TEN), "only ₹10500 of the approved amount");
+        assertThat(engine.setApproval(id, inr(19_000), TEN)).as("cannot drop below open trades").isNull();
+    }
+
+    @Test
+    void open_trades_and_losses_share_one_daily_limit_across_indices() {
+        String id = client(200_000); // 4,000 a day
+        var first = good(id, TEN);
+        assertThat(engine.approve(first).allowed()).isTrue();
+        assertThat(engine.approve(good(id, TEN)).allowed()).isTrue();
+        refused(good(id, TEN), "only ₹100 of today's ₹4000");
+
+        engine.close(first.tradeId(), inr(-4_100), TEN.plusMinutes(5)); // slipped past its stop
+        var other = new TradeCandidate(UUID.randomUUID().toString(), id, "BANKNIFTY", "55000 PE", 6 * 30, 30,
+            inr(50), inr(49), inr(53), LocalDate.of(2026, 12, 29), TEN.plusHours(1));
+        refused(other, "Daily loss limit of ₹4000 reached");
+        assertThat(engine.approve(good(client(200_000), TEN)).allowed()).as("another client is not affected").isTrue();
+    }
+
+    @Test
+    void a_profit_does_not_raise_what_may_be_lost() {
+        String id = client(200_000);
+        var win = good(id, TEN);
+        engine.approve(win);
+        engine.close(win.tradeId(), inr(9_000), TEN.plusMinutes(5));
+        refused(trade(id, 6, 11, 33, TEN.plusHours(1)), "only ₹4000 of today's ₹4000"); // would lose 4,290
+    }
+
+    @Test
+    void two_losses_or_three_trades_end_the_day_and_tomorrow_starts_fresh() {
+        String id = client(1_000_000);
+        for (int i = 0; i < 2; i++) {
+            var c = good(id, TEN.plusHours(i));
+            assertThat(engine.approve(c).allowed()).isTrue();
+            engine.close(c.tradeId(), inr(-500), TEN.plusHours(i).plusMinutes(10));
+            if (i == 0) refused(good(id, TEN.plusMinutes(20)), "5 min left");
+        }
+        var unfilled = good(client(200_000), TEN);
+        engine.approve(unfilled);
+        engine.close(unfilled.tradeId(), BigDecimal.ZERO, TEN);
+        refused(good(id, TEN.plusHours(3)), "2 losses in a row");
+        var today = engine.today(id, TEN.plusMinutes(75)).orElseThrow();
+        assertThat(today.realisedInr()).isEqualByComparingTo("-1000");
+        assertThat(today.coolingDownMinutes()).containsExactly(java.util.Map.entry("NIFTY", 10L));
+        assertThat(engine.today("nobody", TEN)).isEmpty();
+        LocalDateTime tomorrow = TEN.plusDays(1);
+        for (int i = 0; i < 3; i++) {
+            var c = good(id, tomorrow.plusHours(i));
+            assertThat(engine.approve(c).allowed()).isTrue();
+            engine.close(c.tradeId(), inr(100), tomorrow.plusHours(i).plusMinutes(10));
+        }
+        refused(good(id, tomorrow.plusHours(4)), "3 trades already");
+    }
+
+    @Test
+    void a_close_counts_once_and_on_its_own_day() {
+        String id = client(200_000);
+        var c = good(id, TEN);
+        engine.approve(c);
+        assertThat(engine.close(c.tradeId(), inr(-4_000), TEN.plusMinutes(1))).isEqualTo(RiskEngineService.CloseOutcome.APPLIED);
+        assertThat(engine.close(c.tradeId(), inr(-4_000), TEN.plusDays(1))).isEqualTo(RiskEngineService.CloseOutcome.ALREADY_CLOSED);
+        assertThat(engine.close("missing", inr(1), TEN)).isEqualTo(RiskEngineService.CloseOutcome.UNKNOWN_TRADE);
+        assertThat(engine.approve(good(id, TEN.plusDays(1))).allowed()).isTrue();
+    }
+
+    @Test
+    void orders_at_the_same_moment_cannot_share_the_same_money() throws Exception {
+        String id = client(200_000); // room for two trades of 1,950
+        try (var pool = Executors.newFixedThreadPool(8)) {
+            var results = pool.invokeAll(IntStream.range(0, 8)
+                .<Callable<RiskDecision>>mapToObj(i -> () -> engine.approve(good(id, TEN))).toList());
+            long passed = 0;
+            for (var r : results) if (r.get().allowed()) passed++;
+            assertThat(passed).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void over_http_the_key_is_required_and_bad_input_is_refused() throws Exception {
+        String id = UUID.randomUUID() + "+x@example.com";
+        String path = "/api/risk/clients/" + id.replace("+", "%2B").replace("@", "%40") + "/approval";
+        assertThat(send("PUT", path, "{\"approvedInr\":30000}", null).statusCode()).isEqualTo(401);
+        assertThat(send("PUT", path, "{\"approvedInr\":30000}", "wrong").statusCode()).isEqualTo(401);
+        assertThat(send("PUT", path, "{\"approvedInr\":-1}", KEY).statusCode()).isEqualTo(400);
+        assertThat(send("PUT", path, "{\"approvedInr\":30000}", KEY).body()).isEqualTo("{\"dailyLossLimitInr\":3000}");
+
+        String order = """
+            {"tradeId":"%s","clientId":"%s","underlying":"NIFTY","symbol":"26000 CE","qty":390,"lotSize":65,
+             "entryPremium":50,"stopPremium":45,"targetPremium":%s,"expiry":"2026-12-22","now":"2026-12-16T10:00:00"}""";
+        String tradeId = UUID.randomUUID().toString();
+        assertThat(send("POST", "/api/risk/decision", order.formatted(tradeId, id, "null"), KEY).statusCode()).isEqualTo(400);
+        assertThat(send("POST", "/api/risk/decision", order.formatted(tradeId, id, "65"), KEY).body())
+            .isEqualTo("{\"allowed\":true,\"reasons\":[]}");
+        String close = "{\"pnlInr\":-100,\"closedAt\":\"2026-12-16T10:05:00\"}";
+        assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close, KEY).body()).contains("APPLIED");
+        assertThat(send("POST", "/api/risk/trades/none/close", close, KEY).statusCode()).isEqualTo(404);
+        assertThat(send("GET", "/actuator/health", null, null).statusCode()).isEqualTo(200);
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, String key) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
+            .header("Content-Type", "application/json");
+        if (key != null) request.header("X-Risk-Key", key);
+        try (var http = HttpClient.newHttpClient()) {
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+}

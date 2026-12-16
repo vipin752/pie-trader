@@ -1,31 +1,37 @@
 package com.pietrader.risk;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 /**
- * Mirrors the deterministic fields of {@code pie_trader.rules.RuleSet}
- * (the Python side keeps the full research-only rule surface; this is only
- * the subset that must be enforced identically wherever orders are placed).
- *
- * <p>Bound from {@code pie.risk.*} — each Spring profile (dev/test/paper/
- * prod) can override these in its own {@code application-<profile>.yml}
- * without touching code. See the module README for what each profile sets.
+ * The rules every order passes, paper or live ({@code pie.risk.*} in
+ * application.yml). They are the same in every Spring profile on purpose: a
+ * paper result only means something if live runs under the same rules.
  */
+@Validated
 @ConfigurationProperties(prefix = "pie.risk")
 public record RiskRules(
-    double capital,
-    double maxDailyLoss,
-    double maxLossPerTrade,
-    int maxLots,
-    int minLots,
-    int maxConsecutiveLosses,
-    int cooldownMinutes,
-    boolean noExpiryDayEntries
+    @NotBlank @Size(min = 32) String apiKey,
+    @Positive int minLots,
+    @Positive int maxLots,
+    @Positive int maxTradesPerDay,
+    @Positive int maxConsecutiveLosses,
+    @PositiveOrZero int cooldownMinutes,
+    boolean noExpiryDayEntries,
+    @Positive double minRiskReward,
+    @Positive BigDecimal smallAmountBelow,
+    @Positive BigDecimal smallAmountDailyLossPct,
+    @Positive BigDecimal dailyLossPct
 ) {
-    public static RiskRules defaults() {
-        // Same numbers as rules.toml's [risk]/[behaviour] defaults as of this
-        // commit. Keep these two files in sync by hand until one system owns
-        // both — see the module README.
-        return new RiskRules(200_000, 20_000, 10_000, 10, 6, 2, 0, true);
+    /** Most a client may lose in a day, from the amount they approved and nothing else. */
+    public BigDecimal dailyLossLimit(BigDecimal approvedInr) {
+        BigDecimal pct = approvedInr.compareTo(smallAmountBelow) < 0 ? smallAmountDailyLossPct : dailyLossPct;
+        return approvedInr.multiply(pct).divide(BigDecimal.valueOf(100), 0, RoundingMode.FLOOR);
     }
 }

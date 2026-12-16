@@ -1,0 +1,36 @@
+/**
+ * Keeps the Java Risk Engine's copy of each client's approved amount the same
+ * as their profile. Without PIE_RISK_KEY the engine is not in use.
+ */
+export type ApprovalResult = 'saved' | 'in-use' | 'unreachable';
+
+export async function sendApproval(userId: string, approvedInr: number): Promise<ApprovalResult> {
+  const key = process.env.PIE_RISK_KEY?.trim();
+  if (!key) return 'saved';
+  const base = process.env.PIE_RISK_ENGINE_URL?.trim() || 'http://localhost:8081';
+  try {
+    const res = await fetch(`${base}/api/risk/clients/${encodeURIComponent(userId)}/approval`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Risk-Key': key },
+      body: JSON.stringify({ approvedInr }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) return 'saved';
+    if (res.status === 409) return 'in-use';
+    console.error(`Risk Engine refused an approved amount: HTTP ${res.status}`);
+  } catch (err) {
+    console.error(`Risk Engine not reachable: ${err instanceof Error ? err.message : err}`);
+  }
+  return 'unreachable';
+}
+
+/** Sends amounts approved before the engine was set up. Tries again until it has them all. */
+export async function syncApprovals(approvals: Map<string, number>): Promise<void> {
+  for (const [userId, amount] of approvals) {
+    const result = await sendApproval(userId, amount);
+    if (result === 'unreachable') break;
+    if (result === 'in-use') console.warn('An approved amount is below what open trades use; the Risk Engine keeps the old one.');
+    approvals.delete(userId);
+  }
+  if (approvals.size > 0) setTimeout(() => void syncApprovals(approvals), 30_000).unref();
+}

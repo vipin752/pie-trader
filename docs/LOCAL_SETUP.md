@@ -179,11 +179,28 @@ At this point a real login against this realm produces a JWT with
 what `PermissionsAuthoritiesConverter` expects (see
 `backend/pietrader-gateway/src/main/java/com/pietrader/config/`).
 
-## 3. Configure and run the Java gateway
+## 3. Start the Risk Engine, then the Java gateway
+
+The Risk Engine (Java 25) decides on every order, paper and live. Docker builds
+it, so you do not need Java 25 yourself. The script in Step 2 has already
+written its key into the three `.env` files.
+
+```bash
+cd infrastructure
+docker compose up -d --build risk-engine
+curl localhost:8081/actuator/health   # {"status":"UP"}
+```
+
+It uses the same Postgres, in its own `risk` schema. Its rules are in
+`java/pie-risk-engine/src/main/resources/application.yml`.
+
+The gateway trades with one client's approved amount: `PIE_TRADING_CLIENT`,
+their PIE Trader email. The script sets it when you pass the owner's email.
+That client must save their approved amount in the UI while the engine runs.
 
 ```bash
 cd backend/pietrader-gateway
-cp .env.example .env
+[ -f .env ] || cp .env.example .env
 ```
 
 Fill in `.env`:
@@ -207,7 +224,7 @@ mvn spring-boot:run
 
 ```powershell
 cd backend\pietrader-gateway
-Copy-Item .env.example .env   # then fill it in as above
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }   # then fill it in as above
 Get-Content .env | ForEach-Object { if ($_ -match '^\s*([A-Z_]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2].Trim() } }
 $env:JAVA_HOME = 'C:\path\to\jdk-21'
 .\mvnw.cmd spring-boot:run

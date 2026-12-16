@@ -2,7 +2,6 @@ package com.pietrader.controller;
 
 import com.pietrader.broker.model.OrderResponse;
 import com.pietrader.execution.ExecutionService;
-import com.pietrader.risk.RiskManager;
 import com.pietrader.state.TradeState;
 import com.pietrader.state.TradeStateManager;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,7 +26,6 @@ public class ExecutionController {
 
     private final ExecutionService  executionService;
     private final TradeStateManager stateManager;
-    private final RiskManager       riskManager;
 
     // ── FORCE EXECUTE ───────────────────────────────────────────────────────
     @PostMapping("/force")
@@ -78,8 +76,11 @@ public class ExecutionController {
     @PostMapping("/unlock/{symbol}")
     @Operation(summary = "Emergency unlock (use with caution)")
     public ResponseEntity<String> unlock(@PathVariable String symbol) {
+        // Close it properly first, so its result reaches the Risk Engine.
+        if ("FAILED".equals(executionService.squareOff(symbol).getStatus())) {
+            return ResponseEntity.status(409).body("The position could not be closed: " + symbol);
+        }
         stateManager.unlock(symbol);
-        stateManager.clearPosition(symbol);
         return ResponseEntity.ok("🔓 Unlocked: " + symbol);
     }
 

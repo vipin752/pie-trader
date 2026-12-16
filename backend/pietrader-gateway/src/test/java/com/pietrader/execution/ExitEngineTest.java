@@ -9,7 +9,7 @@ import com.pietrader.dto.dealer.DealerPositioningDTO;
 import com.pietrader.dto.market.MarketContextDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.execution.model.TradeMode;
-import com.pietrader.risk.RiskManager;
+import com.pietrader.marketdata.MarketStateBuilder;
 import com.pietrader.service.SquareOffService;
 import com.pietrader.dto.ConfidenceDTO;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +42,7 @@ import static org.mockito.Mockito.*;
 class ExitEngineTest {
 
     @Mock PositionManager    positionManager;
-    @Mock RiskManager        riskManager;
+    @Mock MarketStateBuilder marketData;
     @Mock TradeJournalFacade journalService;
     // ExitEngine routes every exit through SquareOffService.squareOff(symbol,
     // reason) now, not a direct positionManager.closePosition(...) call — this
@@ -54,6 +54,8 @@ class ExitEngineTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(squareOffService.squareOff(any(), any()))
+            .thenReturn(OrderResponse.builder().status("PAPER").build());
         // NOTE: ExitEngine has no `lotSize` field — lot size lives on the
         // Trade/TradeState objects registered with it, not on the engine
         // itself. The line that used to try to set one crashed every test
@@ -72,6 +74,8 @@ class ExitEngineTest {
     }
 
     private OptionAnalyticsDTO tickDto(String symbol, double ltp) {
+        lenient().when(marketData.liveOption(eq(symbol), any())).thenReturn(java.util.Optional.of(
+            new MarketStateBuilder.LiveOption(ltp, java.time.LocalDate.now().plusDays(3))));
         MarketContextDTO ctx = new MarketContextDTO();
         ctx.setSymbol(symbol);
         ctx.setSpot(ltp);
@@ -193,5 +197,26 @@ class ExitEngineTest {
         exitEngine.runExitChecks();
 
         verify(squareOffService, never()).squareOff(any(), any());
+    }
+
+    @Test @DisplayName("After a restart, the saved position is still protected by its stop")
+    void restoredAfterRestart() {
+        com.pietrader.state.TradeState saved = new com.pietrader.state.TradeState();
+        saved.setSymbol("NIFTY"); saved.setTradeActive(true); saved.setStrike("23200 CE");
+        saved.setEntryPrice(200.0); saved.setSl(160.0); saved.setTarget(320.0); saved.setQuantity(390);
+        when(positionManager.getActiveSymbols()).thenReturn(List.of("NIFTY"));
+        when(positionManager.getPosition("NIFTY")).thenReturn(saved);
+        tickDto("NIFTY", 155.0);
+        exitEngine.runExitChecks();
+        verify(squareOffService).squareOff("NIFTY", "STOP_LOSS");
+    }
+
+    @Test @DisplayName("No live option price → no exit on a made-up price")
+    void noPrice() {
+        exitEngine.register(paperTrade("NIFTY", 200.0, 160.0, 320.0), null);
+        when(positionManager.getActiveSymbols()).thenReturn(List.of("NIFTY"));
+        when(marketData.liveOption(any(), any())).thenReturn(java.util.Optional.empty());
+        exitEngine.runExitChecks();
+        verifyNoInteractions(squareOffService);
     }
 }

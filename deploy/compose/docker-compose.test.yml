@@ -14,10 +14,5 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: test
       PIE_DB_NAME: pie_trader_test
-      # Container-internal Redis port is always 6379 regardless of which
-      # host port this profile publishes it under (see PIE_REDIS_PORT's
-      # 6380 default in application-test.yml, meant for running the jar
-      # bare on a dev machine against a locally-remapped port).
-      PIE_REDIS_PORT: "6379"
     ports:
       - "18080:8080"

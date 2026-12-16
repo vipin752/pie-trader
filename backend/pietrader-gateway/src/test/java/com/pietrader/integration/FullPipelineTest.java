@@ -2,222 +2,247 @@ package com.pietrader.integration;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.pietrader.broker.model.OrderResponse;
-import com.pietrader.dto.OptionAnalyticsDTO;
-import com.pietrader.execution.impl.ExecutionServiceImpl;
-import com.pietrader.kafka.AnalyticsConsumer;
-import com.pietrader.kafka.PositionEventProducer;
-import com.pietrader.kafka.TradeEventProducer;
-import com.pietrader.risk.RiskManager;
-import com.pietrader.service.TradeSignalService;
-import com.pietrader.state.TradeState;
-import com.pietrader.state.TradeStateManager;
+import com.pietrader.broker.BrokerAdapter;
+import com.pietrader.broker.angel.AngelInstrument;
+import com.pietrader.broker.angel.AngelTokenService;
+import com.pietrader.execution.*;
+import com.pietrader.kafka.*;
+import com.pietrader.marketdata.MarketStateBuilder;
+import com.pietrader.marketdata.kafka.MarketStateKafkaProducer;
+import com.pietrader.risk.RiskEngineClient;
+import com.pietrader.service.*;
+import com.pietrader.state.*;
+import com.pietrader.stats.StatsService;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.data.redis.core.*;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import static org.assertj.core.api.Assertions.*;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * Full pipeline integration test.
- *
- * Simulates the complete end-to-end flow:
- *
- *   Python JSON published to pie.analytics.results
- *        ↓
- *   AnalyticsConsumer.consume(json)
- *        ↓
- *   TradeSignalService.process(dto)  [DB save — independent]
- *        ↓
- *   ExecutionServiceImpl.execute(dto) [5-gate check]
- *        ↓
- *   Paper order placed
- *        ↓
- *   Redis state saved (position, lock, cooldown)
- *        ↓
- *   pie.trade.events   [Java → audit]
- *   pie.position.events [Java → Python feedback]
+ * From a Python signal to a closed paper trade through the real gateway classes.
+ * Only the outside is replaced: Kafka, the broker, Redis (a map) and, except in
+ * {@link #withTheRealRiskEngine}, the Risk Engine (a small HTTP server).
  */
-@ExtendWith(MockitoExtension.class)
-@DisplayName("Full Pipeline Integration — Python Signal to Paper Order")
 class FullPipelineTest {
 
-    @Mock KafkaTemplate<String,String>          kafkaTemplate;
-    @Mock com.pietrader.broker.BrokerAdapter     brokerAdapter;
-    @Mock StringRedisTemplate                    redis;
-    @Mock ValueOperations<String,String>         valueOps;
-    @Mock TradeSignalService                     tradeSignalService;
-    // AnalyticsConsumer's constructor grew two dependencies (breakout-trigger
-    // mutation + state machine, see AnalyticsConsumer's own doc comment on its
-    // "six independent steps" design). Left unstubbed on purpose: step 2
-    // (breakout trigger) is wrapped in its own try-catch and is non-fatal, and
-    // none of these tests build their execution_ready/action state through
-    // it — they set it directly in the raw signal JSON (see execute()) — so a
-    // bare mock preserves every existing test's behaviour unchanged.
-    @Mock com.pietrader.execution.BreakoutTriggerEngine breakoutTriggerEngine;
-    @Mock com.pietrader.execution.TradeStateMachine     stateMachine;
+    private final ObjectMapper mapper = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private final BrokerAdapter broker = mock(BrokerAdapter.class);
+    private final Map<String, String> store = new ConcurrentHashMap<>();
+    private final Map<Object, Object> waiting = new ConcurrentHashMap<>();
+    private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+    private volatile String answer = "{\"allowed\":true,\"reasons\":[]}";
+    private volatile int closeStatus = 200;
 
-    private TradeStateManager     stateManager;
-    private RiskManager           riskManager;
-    private ExecutionServiceImpl  executionService;
-    private AnalyticsConsumer     consumer;
-
-    private final ObjectMapper mapper = new ObjectMapper()
-        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-        .configure(DeserializationFeature.ACCEPT_FLOAT_AS_INT, true);
+    private HttpServer engine;
+    private MarketStateBuilder prices;
+    private ModeManager mode;
+    private TradingOrchestrator orchestrator;
+    private PositionManager positions;
+    private RiskEngineClient risk;
+    private ExitEngine exits;
+    private AnalyticsConsumer consumer;
 
     @BeforeEach
     void setUp() throws Exception {
-        when(redis.opsForValue()).thenReturn(valueOps);
-        lenient().when(redis.hasKey(anyString())).thenReturn(false);
-        lenient().when(valueOps.increment(anyString())).thenReturn(1L);
-        lenient().when(valueOps.get(anyString())).thenReturn(null);
-
-        stateManager = new TradeStateManager(redis, mapper);
-        riskManager  = new RiskManager(stateManager);
-        ReflectionTestUtils.setField(riskManager, "maxTradesPerDay", 5);
-        ReflectionTestUtils.setField(riskManager, "maxDailyLoss",    2000.0);
-        ReflectionTestUtils.setField(riskManager, "minConfidence",   65);
-
-        TradeEventProducer    tradeProducer    = new TradeEventProducer(kafkaTemplate, mapper);
-        PositionEventProducer positionProducer = new PositionEventProducer(kafkaTemplate, mapper);
-
-        executionService = new ExecutionServiceImpl(
-            brokerAdapter, stateManager, riskManager, tradeProducer, positionProducer, mapper);
-        ReflectionTestUtils.setField(executionService, "tradingMode",     "PAPER");
-        ReflectionTestUtils.setField(executionService, "lotSize",         75);
-        ReflectionTestUtils.setField(executionService, "cooldownMinutes", 5);
-
-        consumer = new AnalyticsConsumer(executionService, tradeSignalService, stateManager, redis, mapper, breakoutTriggerEngine, stateMachine);
+        engine = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        engine.createContext("/", x -> {
+            calls.add(x.getRequestURI() + " " + x.getRequestHeaders().getFirst("X-Risk-Key") + " " + new String(x.getRequestBody().readAllBytes()));
+            boolean decision = x.getRequestURI().getPath().endsWith("decision");
+            byte[] body = (decision ? answer : "{}").getBytes();
+            x.getResponseHeaders().add("Content-Type", "application/json");
+            x.sendResponseHeaders(decision ? 200 : closeStatus, body.length);
+            x.getResponseBody().write(body);
+            x.close();
+        });
+        engine.start();
+        wire("http://127.0.0.1:" + engine.getAddress().getPort(), "key", "Owner@Example.com ");
     }
 
-    @Test @DisplayName("TEST 1 — EXECUTE signal triggers paper order + Redis + Kafka events")
-    void test1_fullExecuteFlow() {
-        consumer.consume(execute("NIFTY","23000 PE","DOWN",75,true,true));
+    @AfterEach
+    void stop() { engine.stop(0); }
 
-        verify(tradeSignalService).process(any(OptionAnalyticsDTO.class));
-        verify(valueOps).set(argThat(k->k.contains("position:NIFTY")), argThat(v->v.contains("23000 PE")), any());
-        verify(kafkaTemplate).send(eq("pie.trade.events"), anyString());
-        verify(kafkaTemplate).send(eq("pie.position.events"), eq("NIFTY"), argThat(v->v.contains("OPEN")));
-        System.out.println("✅ TEST 1 PASS — full pipeline verified");
+    @SuppressWarnings("unchecked")
+    private void wire(String url, String key, String client) {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(redis.opsForHash()).thenReturn(hashes);
+        when(values.get(anyString())).thenAnswer(i -> store.get((String) i.getArgument(0)));
+        doAnswer(i -> store.put(i.getArgument(0), i.getArgument(1))).when(values).set(anyString(), anyString());
+        doAnswer(i -> store.put(i.getArgument(0), i.getArgument(1))).when(values).set(anyString(), anyString(), any(Duration.class));
+        when(redis.delete(anyString())).thenAnswer(i -> store.remove((String) i.getArgument(0)) != null);
+        when(redis.keys("position:*")).thenAnswer(i -> new HashSet<>(store.keySet().stream().filter(k -> k.startsWith("position:")).toList()));
+        when(hashes.entries(anyString())).thenAnswer(i -> new HashMap<>(waiting));
+        doAnswer(i -> waiting.put(i.getArgument(1), i.getArgument(2))).when(hashes).put(anyString(), any(), any());
+        when(hashes.delete(anyString(), any())).thenAnswer(i -> waiting.remove(i.getArgument(1)) != null ? 1L : 0L);
+
+        KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+        AngelTokenService tokens = mock(AngelTokenService.class);
+        when(tokens.getTokenMap()).thenReturn(Map.of("near", contract(3), "far", contract(30), "old", contract(-1)));
+        prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens);
+
+        var sizing = new PositionSizingEngine(6, new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
+        mode = new ModeManager("PAPER");
+        var states = new TradeStateManager(redis, mapper);
+        var stateMachine = mock(TradeStateMachine.class);
+        risk = new RiskEngineClient(url, key, client, redis, mapper);
+        positions = new PositionManager(states, new PositionEventProducer(kafka, mapper), redis, mapper, stateMachine, risk);
+        var orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, prices, risk);
+        ReflectionTestUtils.setField(orders, "slPercent", 10.0);
+        ReflectionTestUtils.setField(orders, "riskReward", 3);
+        var squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), mock(AlertProducer.class));
+        exits = new ExitEngine(positions, squareOff, prices, mock(TradeJournalFacade.class));
+        ReflectionTestUtils.setField(exits, "timeExitStr", "23:59:59");
+        ReflectionTestUtils.setField(exits, "trailingActivatePct", 20.0);
+        ReflectionTestUtils.setField(exits, "trailingLockPct", 10.0);
+        orchestrator = new TradingOrchestrator(mode, new ExecutionGate(), orders, positions, exits,
+            mock(TradeJournalFacade.class), mock(StatsService.class), stateMachine, squareOff);
+        ReflectionTestUtils.setField(orchestrator, "minConfidence", 65);
+        consumer = new AnalyticsConsumer(orchestrator, mock(TradeSignalService.class), states, redis, mapper,
+            mock(BreakoutTriggerEngine.class), stateMachine);
     }
 
-    @Test @DisplayName("TEST 2 — WAIT signal: saved to DB, no order placed")
-    void test2_waitSignal() {
-        consumer.consume(wait("NIFTY",60));
-        verify(tradeSignalService).process(any());
-        verifyNoInteractions(brokerAdapter);
-        verify(kafkaTemplate, never()).send(eq("pie.position.events"), anyString(), anyString());
-        System.out.println("✅ TEST 2 PASS — WAIT not executed");
+    private static AngelInstrument contract(int days) {
+        var c = new AngelInstrument();
+        c.setExpiry(LocalDate.now().plusDays(days).format(DateTimeFormatter.ofPattern("ddMMMyyyy", Locale.ENGLISH)).toUpperCase());
+        return c;
     }
 
-    @Test @DisplayName("TEST 3 — Market closed (is_market=false): no execution")
-    void test3_marketClosed() {
-        consumer.consume(execute("NIFTY","23000 PE","DOWN",75,false,true));
-        verifyNoInteractions(brokerAdapter);
-        verify(kafkaTemplate, never()).send(eq("pie.position.events"), anyString(), anyString());
-        System.out.println("✅ TEST 3 PASS — market closed gate works");
+    private void price(String token, double ltp) {
+        prices.onTick(Map.of("token", token, "symbol", "NIFTY", "strike", 23000, "optionType", "PE", "ltp", ltp));
     }
 
-    @Test @DisplayName("TEST 4 — execution_ready=false: gate 2 blocks")
-    void test4_executionNotReady() {
-        consumer.consume(execute("NIFTY","23000 PE","DOWN",75,true,false));
-        verifyNoInteractions(brokerAdapter);
-        System.out.println("✅ TEST 4 PASS — execution_ready gate works");
+    private String force() {
+        var r = orchestrator.forceExecute("NIFTY", "23000 PE", "BUY");
+        return r.getErrorMessage() == null ? r.getStatus() : r.getErrorMessage();
     }
 
-    @Test @DisplayName("TEST 5 — Confidence 50 < 65: risk gate blocks")
-    void test5_lowConfidence() {
-        consumer.consume(execute("NIFTY","23000 PE","DOWN",50,true,true));
-        verifyNoInteractions(brokerAdapter);
-        verify(kafkaTemplate, never()).send(eq("pie.position.events"), anyString(), anyString());
-        System.out.println("✅ TEST 5 PASS — confidence gate works");
+    private static String signal(int confidence, boolean ready) {
+        return """
+            {"market_context":{"symbol":"NIFTY","spot":23114.5,"session":{"is_market":true,"session":"MARKET"}},
+             "auto_trade_decision":{"auto_trade_decision":{"action":"EXECUTE","option":"23000 PE","direction":"BUY_PE"}},
+             "execution_layer":{"final_execution":{"execution_ready":%s}},"execution_timing":{"entry_signal":"EXECUTE"},
+             "confidence":{"confidence_score":%d}}""".formatted(ready, confidence);
     }
 
-    @Test @DisplayName("TEST 6 — Active position: risk gate blocks duplicate")
-    void test6_activePosition_blocksDouble() throws Exception {
-        TradeState existing = new TradeState();
-        existing.setTradeActive(true); existing.setStrike("23000 PE");
-        when(valueOps.get(argThat((String k) -> k.startsWith("position:NIFTY"))))
-            .thenReturn(mapper.writeValueAsString(existing));
+    @Test
+    void a_signal_is_priced_from_the_option_checked_and_its_loss_is_reported() {
+        price("far", 120); price("old", 1); price("near", 50);
+        consumer.consume(signal(80, true));
 
-        consumer.consume(execute("NIFTY","23000 PE","DOWN",80,true,true));
-        verifyNoInteractions(brokerAdapter);
-        System.out.println("✅ TEST 6 PASS — active position blocks duplicate");
+        assertThat(calls).hasSize(1);
+        assertThat(calls.getFirst()).startsWith("/api/risk/decision key ")
+            .contains("\"clientId\":\"owner@example.com\"", "\"qty\":390", "\"lotSize\":65", "\"entryPremium\":50.00",
+                "\"stopPremium\":45.00", "\"targetPremium\":65.00", "\"expiry\":\"" + LocalDate.now().plusDays(3) + "\"");
+        TradeState p = positions.getPosition("NIFTY");
+        assertThat(p.getEntryPrice()).isEqualTo(50);
+        assertThat(p.getQuantity()).isEqualTo(390);
+
+        consumer.consume(signal(60, true)); // a second signal does not open a second position
+        assertThat(calls).hasSize(1);
+
+        price("near", 44);
+        exits.runExitChecks();
+        assertThat(positions.hasActivePosition("NIFTY")).isFalse();
+        assertThat(calls.getLast()).contains("/trades/" + p.getTradeId() + "/close").contains("\"pnlInr\":-2340.00");
+        assertThat(waiting).isEmpty();
+        verifyNoInteractions(broker);
     }
 
-    @Test @DisplayName("TEST 7 — squareOff: clears Redis + publishes CLOSED event")
-    void test7_squareOff() throws Exception {
-        TradeState active = new TradeState();
-        active.setTradeActive(true); active.setStrike("23000 PE");
-        when(valueOps.get(argThat((String k) -> k.startsWith("position:NIFTY"))))
-            .thenReturn(mapper.writeValueAsString(active));
-        when(brokerAdapter.squareOff("NIFTY","23000 PE",75))
-            .thenReturn(OrderResponse.builder().status("SUCCESS").orderId("SQ1").build());
-
-        OrderResponse resp = executionService.squareOff("NIFTY");
-        assertThat(resp.getStatus()).isEqualTo("SUCCESS");
-        verify(redis).delete(argThat((String k) -> k.startsWith("position:NIFTY")));
-        verify(kafkaTemplate).send(eq("pie.position.events"), eq("NIFTY"), argThat(v->v.contains("CLOSED")));
-        System.out.println("✅ TEST 7 PASS — square off flow verified");
+    @Test
+    void the_target_is_three_times_the_risk() {
+        price("near", 50);
+        consumer.consume(signal(70, true));
+        price("near", 59.9); // the trailing stop starts at +20%
+        exits.runExitChecks();
+        assertThat(positions.hasActivePosition("NIFTY")).isTrue();
+        assertThat(force()).contains("already open");
+        price("near", 65);
+        exits.runExitChecks();
+        assertThat(calls.getLast()).contains("\"pnlInr\":5850.00");
     }
 
-    @Test @DisplayName("TEST 8 — DB failure does NOT block execution (independent try-catch)")
-    void test8_dbFailureDoesNotBlockExecution() {
-        doThrow(new RuntimeException("DB down")).when(tradeSignalService).process(any());
-        consumer.consume(execute("NIFTY","23000 PE","DOWN",75,true,true));
-        verify(kafkaTemplate).send(eq("pie.position.events"), eq("NIFTY"), anyString());
-        System.out.println("✅ TEST 8 PASS — DB failure independent of execution");
+    @Test
+    void nothing_opens_when_the_engine_refuses_is_down_or_is_not_set_up() {
+        price("near", 50);
+        answer = "{\"allowed\":false,\"reasons\":[\"Daily loss limit reached.\"]}";
+        assertThat(force()).isEqualTo("Daily loss limit reached.");
+        engine.stop(0);
+        assertThat(force()).contains("could not be reached");
+        assertThat(waiting).as("what a lost approval reserved is freed later").hasSize(1);
+        wire("http://127.0.0.1:1", "", "");
+        price("near", 50);
+        assertThat(force()).contains("not set up");
+        assertThat(positions.getActiveSymbols()).isEmpty();
     }
 
-    @Test @DisplayName("TEST 9 — forceExecute bypasses all gates")
-    void test9_forceExecute() {
-        OrderResponse resp = executionService.forceExecute("BANKNIFTY","52000 CE","UP");
-        assertThat(resp.getStatus()).isEqualTo("PAPER");
-        assertThat(resp.getSymbol()).isEqualTo("BANKNIFTY");
-        System.out.println("✅ TEST 9 PASS — force execute works");
+    @Test
+    void an_unreported_result_blocks_new_trades_until_the_engine_has_it() {
+        price("near", 50);
+        assertThat(force()).isEqualTo("PAPER");
+        closeStatus = 500;
+        assertThat(orchestrator.squareOff("NIFTY").getStatus()).isEqualTo("PAPER");
+        assertThat(waiting).hasSize(1);
+        assertThat(force()).contains("has not reached");
+        closeStatus = 200;
+        assertThat(force()).isEqualTo("PAPER");
+        assertThat(waiting).isEmpty();
     }
 
-    @Test @DisplayName("TEST 10 — gamma_flip=23150.0 float deserializes, DTO not null")
-    void test10_gammaFlipFloat() {
-        String json = "{"
-            + "\"market_context\":{\"symbol\":\"NIFTY\",\"spot\":23114.5,"
-            +   "\"session\":{\"is_market\":true,\"session\":\"MARKET\"}},"
-            + "\"dealer_positioning\":{"
-            +   "\"dealer_inventory_model\":{\"gamma_flip\":23150.0,\"net_gamma\":-58.27}"
-            + "},"
-            + "\"auto_trade_decision\":{\"auto_trade_decision\":{\"action\":\"WAIT\"}},"
-            + "\"confidence\":{\"confidence_score\":60}"
-            + "}";
-        consumer.consume(json);
-        verify(tradeSignalService).process(argThat(dto ->
-            dto.getDealerPositioning() != null &&
-            dto.getDealerPositioning().getDealerInventoryModel() != null &&
-            dto.getDealerPositioning().getDealerInventoryModel().getGammaFlip() != null
-        ));
-        System.out.println("✅ TEST 10 PASS — gamma_flip float handled correctly");
+    @Test
+    void no_order_without_a_live_price_a_good_signal_or_in_a_live_mode() {
+        consumer.consume(signal(80, true));
+        price("near", 50);
+        consumer.consume(signal(80, false));
+        consumer.consume(signal(60, true));
+        assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "SELL").getErrorMessage()).contains("only buys");
+        assertThat(orchestrator.forceExecute("NIFTY", "23050 PE", "BUY").getErrorMessage()).contains("No live price");
+        for (String live : List.of("MANUAL", "SEMI_AUTO", "AUTO")) {
+            mode.setMode(live);
+            consumer.consume(signal(80, true));
+            assertThat(force()).contains("locked");
+        }
+        assertThat(calls).isEmpty();
+        verifyNoInteractions(broker);
     }
 
-    // ── HELPERS ───────────────────────────────────────────────────────────────
-    private String execute(String sym, String opt, String dir, int conf, boolean mkt, boolean ready) {
-        return "{\"market_context\":{\"symbol\":\""+sym+"\",\"spot\":23114.5,\"atm\":23100,"
-            + "\"session\":{\"is_market\":"+mkt+",\"session\":\"MARKET\"}},"
-            + "\"auto_trade_decision\":{\"auto_trade_decision\":{"
-            +   "\"action\":\"EXECUTE\",\"option\":\""+opt+"\",\"direction\":\""+dir+"\"}},"
-            + "\"execution_layer\":{\"final_execution\":{\"execution_ready\":"+ready+",\"reason\":\"OK\"}},"
-            + "\"execution_timing\":{\"entry_signal\":\"ENTER_SHORT\"},"
-            + "\"confidence\":{\"confidence_score\":"+conf+"}}";
-    }
-    private String wait(String sym, int conf) {
-        return "{\"market_context\":{\"symbol\":\""+sym+"\",\"spot\":23114.5,"
-            + "\"session\":{\"is_market\":true,\"session\":\"MARKET\"}},"
-            + "\"auto_trade_decision\":{\"auto_trade_decision\":{\"action\":\"WAIT\"}},"
-            + "\"confidence\":{\"confidence_score\":"+conf+"}}";
+    /** Set PIE_TEST_RISK_URL and PIE_RISK_KEY to a running java/pie-risk-engine. */
+    @Test
+    @EnabledIfEnvironmentVariable(named = "PIE_TEST_RISK_URL", matches = ".+")
+    void withTheRealRiskEngine() throws Exception {
+        String url = System.getenv("PIE_TEST_RISK_URL"), key = System.getenv("PIE_RISK_KEY"), client = UUID.randomUUID().toString();
+        wire(url, key, client);
+        price("near", 50);
+        assertThat(force()).contains("has not approved");
+        try (var http = HttpClient.newHttpClient()) {
+            http.send(HttpRequest.newBuilder(URI.create(url + "/api/risk/clients/" + client + "/approval")).header("X-Risk-Key", key)
+                .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString("{\"approvedInr\":30000}")).build(),
+                HttpResponse.BodyHandlers.discarding());
+        }
+        consumer.consume(signal(80, true));
+        assertThat(positions.hasActivePosition("NIFTY")).isTrue();
+        assertThat(risk.today().openRiskInr()).isEqualTo(1950);
+        price("near", 42); // falls through the 45 stop: 3,120 lost, past the 3,000 limit
+        exits.runExitChecks();
+        assertThat(risk.today().realisedInr()).isEqualTo(-3120);
+        price("near", 50);
+        assertThat(force()).contains("Daily loss limit of ₹3000 reached");
     }
 }

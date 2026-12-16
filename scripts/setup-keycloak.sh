@@ -22,12 +22,12 @@ fail() { printf '\nSTOPPED: %s\n' "$1" >&2; exit 1; }
 kc() { docker exec -i "$KEYCLOAK" /opt/keycloak/bin/kcadm.sh "$@" | tr -d '\r'; }
 client_id() { kc get clients -r "$REALM" -q "clientId=$1" --fields id --format csv --noquotes; }
 
-# set_env FILE KEY VALUE: replaces the line, or adds it
+# set_env FILE KEY VALUE [QUOTE]: replaces the line, or adds it
 set_env() {
   local tmp
   tmp="$(mktemp)"
   tr -d '\r' <"$1" | grep -v "^$2=" >"$tmp" || true
-  printf '%s="%s"\n' "$2" "$3" >>"$tmp"
+  printf '%s=%s%s%s\n' "$2" "${4-\"}" "$3" "${4-\"}" >>"$tmp"
   cat "$tmp" >"$1"
   rm -f "$tmp"
 }
@@ -168,6 +168,19 @@ set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_ID pie-registrar
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_SECRET "$REGISTRAR_SECRET"
 if ! tr -d '\r' <"$UI_ENV" | grep -Eq '^PIE_VAULT_KEY="?[0-9a-fA-F]{64}"?$'; then
   set_env "$UI_ENV" PIE_VAULT_KEY "$(openssl rand -hex 32)"
+fi
+# One shared key for the Risk Engine, the gateway and the UI.
+INFRA_ENV="$ROOT/infrastructure/.env"
+GATEWAY_ENV="$ROOT/backend/pietrader-gateway/.env"
+[ -f "$GATEWAY_ENV" ] || cp "$GATEWAY_ENV.example" "$GATEWAY_ENV"
+RISK_KEY="$(tr -d '\r' <"$UI_ENV" | sed -nE 's/^PIE_RISK_KEY="?([0-9a-f]{64})"?$/\1/p')"
+[ -n "$RISK_KEY" ] || RISK_KEY="$(openssl rand -hex 32)"
+set_env "$UI_ENV" PIE_RISK_KEY "$RISK_KEY"
+set_env "$GATEWAY_ENV" PIE_RISK_KEY "$RISK_KEY" ''
+set_env "$INFRA_ENV" PIE_RISK_KEY "$RISK_KEY" ''
+if [ -n "${OWNER_ID:-}" ]; then
+  OWNER_EMAIL="$(kc get "users/$OWNER_ID" -r "$REALM" --fields email --format csv --noquotes)"
+  set_env "$GATEWAY_ENV" PIE_TRADING_CLIENT "$OWNER_EMAIL" ''
 fi
 if [ -d "$(dirname "$GENAI_ENV")" ]; then
   [ -f "$GENAI_ENV" ] || cp "$(dirname "$GENAI_ENV")/.env.example" "$GENAI_ENV"

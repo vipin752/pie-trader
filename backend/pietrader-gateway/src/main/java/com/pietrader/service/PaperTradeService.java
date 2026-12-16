@@ -9,13 +9,13 @@ import org.springframework.stereotype.Service;
 @Slf4j
 public class PaperTradeService {
 
-    public OrderResponse placeOrder(String symbol, String strike, String direction, int quantity) {
+    public OrderResponse placeOrder(String symbol, String strike, String direction, int quantity, double price) {
         String orderId = "PAPER_" + System.currentTimeMillis();
         log.info("📄 PAPER TRADE → {} {} {} qty={} orderId={}", symbol, strike, direction, quantity, orderId);
         return OrderResponse.builder()
             .status("PAPER").orderId(orderId)
             .symbol(symbol).strike(strike).direction(direction)
-            .quantity(quantity).price(0.0)
+            .quantity(quantity).price(price)
             .timestamp(System.currentTimeMillis()).build();
     }
 

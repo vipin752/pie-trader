@@ -8,16 +8,15 @@ import com.pietrader.execution.model.TradeMode;
 import com.pietrader.stats.StatsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Primary;
+import com.pietrader.service.SquareOffService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
 import java.util.UUID;
 
 /**
  * PIE TRADER — TradingOrchestrator
  *
- * @Primary bean — replaces ExecutionServiceImpl for all execution wiring.
  *
  * Full 10-step flow:
  *   AnalyticsResult → ModeManager → ExecutionGate → RiskManager →
@@ -34,21 +33,21 @@ import java.util.UUID;
  *   forever even after a trade is placed and closed.
  */
 @Service
-@Primary
 @RequiredArgsConstructor
 @Slf4j
 public class TradingOrchestrator implements ExecutionService {
 
     private final ModeManager          modeManager;
     private final ExecutionGate        executionGate;
-    private final RiskManagerFacade    riskManager;
-    private final PositionSizingEngine sizingEngine;
     private final OrderManager         orderManager;
     private final PositionManager      positionManager;
     private final ExitEngine           exitEngine;
     private final TradeJournalFacade   journalService;
     private final StatsService         statsService;
-    private final TradeStateMachine    stateMachine;    // NEW — state machine hook
+    private final TradeStateMachine    stateMachine;
+    private final SquareOffService     squareOffService;
+
+    @Value("${trading.min.confidence}") private int minConfidence;
 
     // ── ExecutionService.execute (called by AnalyticsConsumer) ───────────────
 
@@ -61,6 +60,9 @@ public class TradingOrchestrator implements ExecutionService {
 
         log.info("🔔 Orchestrator → symbol={} confidence={} phase={}",
                 symbol, confidence, stateMachine.getPhase(symbol));
+
+        // First, because the returns below must not stop an open trade from being watched.
+        exitEngine.onAnalyticsTick(symbol, dto);
 
         try {
             // Step 1: Mode guard
@@ -78,10 +80,9 @@ public class TradingOrchestrator implements ExecutionService {
                 return;
             }
 
-            // Step 3: Risk
-            RiskManagerFacade.RiskResult risk = riskManager.check(symbol, confidence);
-            if (!risk.isAllowed()) {
-                log.warn("⛔ [{}] Risk BLOCKED: {}", symbol, risk.getReason());
+            // Step 3: Signal quality. Money limits belong to the Risk Engine, which OrderManager asks.
+            if (confidence < minConfidence) {
+                log.info("⛔ [{}] Confidence {} is below {}", symbol, confidence, minConfidence);
                 return;
             }
 
@@ -92,64 +93,39 @@ public class TradingOrchestrator implements ExecutionService {
                 return;
             }
 
-            // Step 5: Position sizing
-            int lots = sizingEngine.calculate(symbol, confidence, dto);
-            if (lots <= 0) {
-                log.warn("⛔ [{}] 0 lots — skipping", symbol);
-                return;
-            }
+            // Steps 5-6: Price, Risk Engine, order
+            if (!open(symbol, action.getOption(), action.getDirection(), confidence, dto).isSuccess()) return;
 
-            log.info("✅ [{}] ALL GATES PASSED → strike={} dir={} lots={} mode={}",
-                    symbol, action.getOption(), action.getDirection(), lots, modeManager.currentMode());
-
-            // Step 6: Place order
-            Trade trade = orderManager.execute(OrderManager.TradeRequest.builder()
-                    .tradeId(UUID.randomUUID().toString())
-                    .symbol(symbol)
-                    .strike(action.getOption())
-                    .direction(action.getDirection())
-                    .lots(lots)
-                    .confidence(confidence)
-                    .mode(modeManager.currentMode())
-                    .dto(dto)
-                    .requestedAt(Instant.now().toEpochMilli())
-                    .build());
-
-            if (trade == null || !trade.isSuccess()) {
-                log.error("❌ [{}] Order failed: {}",
-                        symbol, trade != null ? trade.getFailureReason() : "null");
-                return;
-            }
-
-            // Step 7: Save position
-            positionManager.openPosition(trade, dto);
-
-            // Step 7b: Transition state machine → MANAGE
-            // Must happen AFTER openPosition so the position exists in Redis
-            stateMachine.onTradePlaced(symbol);
-
-            // Step 8: Register exit engine
-            exitEngine.register(trade, dto);
-
-            // Step 9: Journal
-            journalService.record(trade, dto);
-
-            // Step 10: Stats
-            try {
-                statsService.onTradeClosed(symbol, 0.0, "OPENED");
-            } catch (Exception e) {
-                log.error("❌ StatsService error: {}", e.getMessage());
-            }
-
-            log.info("🎯 [{}] TRADE COMPLETE → orderId={} phase={}",
-                    symbol, trade.getOrderId(), stateMachine.getPhase(symbol));
+            log.info("🎯 [{}] TRADE COMPLETE → phase={}",
+                    symbol, stateMachine.getPhase(symbol));
 
         } catch (Exception e) {
             log.error("❌ [{}] Orchestrator error: {}", symbol, e.getMessage(), e);
         }
+    }
 
-        // Feed ExitEngine with latest market tick
-        exitEngine.onAnalyticsTick(symbol, dto);
+    /** One open position per index; a second would overwrite the first in Redis. */
+    private synchronized Trade open(String symbol, String strike, String direction, int confidence, OptionAnalyticsDTO dto) {
+        if (positionManager.hasActivePosition(symbol)) {
+            return Trade.builder().symbol(symbol).strike(strike).direction(direction)
+                    .success(false).failureReason("A position in " + symbol + " is already open.").build();
+        }
+        Trade trade = orderManager.execute(OrderManager.TradeRequest.builder()
+                .tradeId(UUID.randomUUID().toString())
+                .symbol(symbol).strike(strike).direction(direction)
+                .confidence(confidence).mode(modeManager.currentMode()).dto(dto).build());
+        if (!trade.isSuccess()) return trade;
+
+        positionManager.openPosition(trade, dto);
+        stateMachine.onTradePlaced(symbol);   // after openPosition, so the position exists
+        exitEngine.register(trade, dto);
+        journalService.record(trade, dto);
+        try {
+            statsService.onTradeClosed(symbol, 0.0, "OPENED");
+        } catch (Exception e) {
+            log.error("❌ StatsService error: {}", e.getMessage());
+        }
+        return trade;
     }
 
     // ── ExecutionService.forceExecute (called by ExecutionController) ─────────
@@ -158,12 +134,7 @@ public class TradingOrchestrator implements ExecutionService {
     public OrderResponse forceExecute(String symbol, String strike, String direction) {
         log.warn("⚡ FORCE EXECUTE → {} {} {}", symbol, strike, direction);
 
-        Trade trade = orderManager.forceExecute(
-                symbol.toUpperCase(), strike.toUpperCase(), direction.toUpperCase());
-
-        if (trade.isSuccess()) {
-            stateMachine.onTradePlaced(symbol.toUpperCase());   // STATE → MANAGE
-        }
+        Trade trade = open(symbol.toUpperCase(), strike.toUpperCase(), direction.toUpperCase(), 0, null);
 
         return trade.isSuccess()
                 ? OrderResponse.builder()
@@ -178,6 +149,7 @@ public class TradingOrchestrator implements ExecutionService {
                 .build()
                 : OrderResponse.builder()
                 .status("FAILED")
+                .symbol(trade.getSymbol()).strike(trade.getStrike()).direction(trade.getDirection())
                 .errorMessage(trade.getFailureReason())
                 .build();
     }
@@ -186,30 +158,7 @@ public class TradingOrchestrator implements ExecutionService {
 
     @Override
     public OrderResponse squareOff(String symbol) {
-        com.pietrader.state.TradeState state = positionManager.getPosition(symbol);
-
-        if (state == null || !state.isTradeActive()) {
-            return OrderResponse.builder()
-                    .status("NO_POSITION")
-                    .symbol(symbol)
-                    .build();
-        }
-
-        positionManager.closePosition(
-                symbol,
-                state.getCurrentPrice(),
-                "MANUAL_SQUAREOFF",
-                state.getPnl()
-        );
-
-        // Transition state machine → NO_TRADE
-        stateMachine.onPositionClosed(symbol);
-
-        return OrderResponse.builder()
-                .status("SUCCESS")
-                .symbol(symbol)
-                .timestamp(System.currentTimeMillis())
-                .build();
+        return squareOffService.squareOff(symbol.toUpperCase(), "MANUAL_SQUAREOFF");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

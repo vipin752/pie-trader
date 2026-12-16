@@ -43,6 +43,11 @@ public class AngelBrokerAdapter implements BrokerAdapter {
     // ── PLACE ORDER ─────────────────────────────────────────────────────────
     @Override
     public OrderResponse placeOrder(OrderRequest req) {
+        return send(req, "BUY");
+    }
+
+    /** {@code side} is set by the caller. It used to come from the market direction, which turned option purchases into sales. */
+    private OrderResponse send(OrderRequest req, String side) {
         try {
             log.info("📡 placeOrder → {} {} {}", req.getSymbol(), req.getStrike(), req.getDirection());
 
@@ -66,7 +71,7 @@ public class AngelBrokerAdapter implements BrokerAdapter {
             body.put("variety",         "NORMAL");
             body.put("tradingsymbol",   tradingSymbol);
             body.put("symboltoken",     symbolToken);
-            body.put("transactiontype", "UP".equalsIgnoreCase(req.getDirection()) ? "BUY" : "SELL");
+            body.put("transactiontype", side);
             body.put("exchange",        "NFO");
             body.put("ordertype",       req.getOrderType() != null ? req.getOrderType() : "MARKET");
             body.put("producttype",     req.getProductType() != null ? req.getProductType() : "INTRADAY");
@@ -81,7 +86,7 @@ public class AngelBrokerAdapter implements BrokerAdapter {
             Map<String, Object> rb = resp.getBody();
             log.info("📊 Angel Response: {}", rb);
 
-            if (rb != null && "success".equalsIgnoreCase((String) rb.get("status"))) {
+            if (succeeded(rb)) {
                 Map data = (Map) rb.get("data");
                 return OrderResponse.builder()
                     .status("SUCCESS")
@@ -136,7 +141,7 @@ public class AngelBrokerAdapter implements BrokerAdapter {
                 baseUrl + "/rest/secure/angelbroking/order/v1/getPosition",
                 HttpMethod.GET, new HttpEntity<>(headers), Map.class);
             Map<String, Object> rb = resp.getBody();
-            if (rb == null || !"success".equalsIgnoreCase((String) rb.get("status"))) return List.of();
+            if (!succeeded(rb)) return List.of();
 
             List<Map<String, Object>> data = (List<Map<String, Object>>) rb.get("data");
             List<ActivePosition> positions = new ArrayList<>();
@@ -161,11 +166,17 @@ public class AngelBrokerAdapter implements BrokerAdapter {
     // ── SQUARE OFF ──────────────────────────────────────────────────────────
     @Override
     public OrderResponse squareOff(String symbol, String strike, int quantity) {
-        return placeOrder(OrderRequest.builder()
+        return send(OrderRequest.builder()
             .symbol(symbol).strike(strike)
             .direction("DOWN").quantity(quantity)
             .orderType("MARKET").productType("INTRADAY")
-            .build());
+            .build(), "SELL");
+    }
+
+    /** Angel One sends a boolean; casting it to a String made every accepted order look failed. */
+    private static boolean succeeded(Map<String, Object> body) {
+        return body != null && ("true".equalsIgnoreCase(String.valueOf(body.get("status")))
+            || "success".equalsIgnoreCase(String.valueOf(body.get("status"))));
     }
 
     private HttpHeaders buildHeaders(String jwtToken) {

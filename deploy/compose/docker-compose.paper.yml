@@ -1,14 +1,12 @@
 # Paper trading: same risk numbers as production (see application-paper.yml)
 # so a validated paper session actually proves the rules that would run
 # live. Named volumes persist — a paper session's ledger should survive a
-# restart exactly like a real one would. No port published on Postgres/Redis:
+# restart exactly like a real one would. No port published on Postgres:
 # only risk-engine is reachable from outside the compose network.
 services:
   postgres:
     environment:
       POSTGRES_DB: pie_trader_paper
-    ports: []
-  redis:
     ports: []
   risk-engine:
     environment:

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.kafka.PositionEventProducer;
+import com.pietrader.risk.RiskEngineClient;
 import com.pietrader.state.TradeState;
 import com.pietrader.state.TradeStateManager;
 import lombok.RequiredArgsConstructor;
@@ -26,9 +27,7 @@ import java.util.Set;
  *
  * WHY:
  *   closePosition() is the single exit point called by:
- *     - TradingOrchestrator.squareOff()
- *     - SquareOffServiceImpl.squareOff()
- *     - ExitEngine.doExit() → squareOffService.squareOff() → closePosition()
+ *     - SquareOffService.squareOff(), which every exit goes through
  *   Hooking here guarantees state resets to NO_TRADE from ALL exit paths,
  *   without modifying any of those callers.
  */
@@ -41,7 +40,8 @@ public class PositionManager {
     private final PositionEventProducer positionEventProducer;
     private final StringRedisTemplate   redis;
     private final ObjectMapper          objectMapper;
-    private final TradeStateMachine     stateMachine;  // NEW — state machine hook
+    private final TradeStateMachine     stateMachine;
+    private final RiskEngineClient      riskEngine;
 
     // ── openPosition (unchanged) ──────────────────────────────────────────────
 
@@ -58,6 +58,9 @@ public class PositionManager {
         state.setTarget(trade.getTarget());
         state.setQuantity(trade.getQuantity());
         state.setOrderId(trade.getOrderId());
+        state.setTradeId(trade.getTradeId());
+        state.setMode(trade.getMode().name());
+        state.setCurrentPrice(trade.getEntryPrice());
         state.setEntryTime(trade.getEntryTime());
         state.setLastExecutionTime(System.currentTimeMillis());
         state.setLastUpdateTime(System.currentTimeMillis());
@@ -66,6 +69,7 @@ public class PositionManager {
 
         stateManager.savePosition(trade.getSymbol(), state);
         stateManager.lock(trade.getSymbol(), Duration.ofHours(8));
+        stateManager.incrementTradeCount(trade.getSymbol());
 
         positionEventProducer.publishOpen(
                 trade.getSymbol(), trade.getStrike(),
@@ -109,6 +113,7 @@ public class PositionManager {
             state.setLastUpdateTime(System.currentTimeMillis());
             stateManager.savePosition(symbol, state);
         }
+        if (state != null && state.getTradeId() != null) riskEngine.reportClose(state.getTradeId(), pnl);
         stateManager.clearPosition(symbol);
         stateManager.unlock(symbol);
         stateManager.updateDailyPnl(symbol, pnl);
@@ -116,9 +121,6 @@ public class PositionManager {
 
         // STATE MACHINE → NO_TRADE
         // Called here (not in squareOff callers) so ALL exit paths reset state:
-        //   TradingOrchestrator.squareOff() → this method
-        //   SquareOffServiceImpl.squareOff() → this method
-        //   ExitEngine → squareOffService → SquareOffServiceImpl → this method
         try {
             stateMachine.onPositionClosed(symbol);
         } catch (Exception e) {

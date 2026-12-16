@@ -3,7 +3,8 @@ package com.pietrader.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.ModeManager;
-import com.pietrader.execution.OrderManager;
+import com.pietrader.execution.ExecutionService;
+import com.pietrader.risk.RiskEngineClient;
 import com.pietrader.execution.PositionManager;
 import com.pietrader.journal.TradeJournalService;
 import com.pietrader.journal.entity.TradeJournalEntity;
@@ -45,7 +46,8 @@ public class DashboardController {
     private final PositionManager     positionManager;
     private final TradeStateManager   stateManager;
     private final ModeManager         modeManager;
-    private final OrderManager        orderManager;
+    private final ExecutionService    executionService;
+    private final RiskEngineClient    riskEngine;
     private final SquareOffService    squareOffService;
     private final TradeJournalService journalService;
     private final StatsService        statsService;
@@ -186,19 +188,27 @@ public class DashboardController {
     @GetMapping("/risk")
     @Operation(summary = "Risk state per symbol — PnL, loss %, trade count, locks")
     public ResponseEntity<List<Map<String, Object>>> riskState() {
+        RiskEngineClient.Today today;
+        try {
+            today = riskEngine.today();
+        } catch (Exception e) {
+            log.error("❌ Risk Engine state not available: {}", e.getMessage());
+            return ResponseEntity.status(503).build(); // Never show limits we cannot confirm.
+        }
         List<Map<String, Object>> result = new ArrayList<>();
         for (String s : SYMBOLS) {
             result.add(Map.ofEntries(
                     Map.entry("symbol",             s),
                     Map.entry("dailyPnl",           stateManager.getDailyPnl(s)),
                     Map.entry("dailyTradeCount",    stateManager.getDailyTradeCount(s)),
-                    Map.entry("currentLossPercent", stateManager.getCurrentLossPercent(s)),
-                    Map.entry("isMaxLossBreached",  stateManager.isMaxLossBreached(s)),
+                    Map.entry("currentLossPercent", Math.max(0, -stateManager.getDailyPnl(s)) / today.approvedInr() * 100),
+                    Map.entry("isMaxLossBreached",  today.realisedInr() <= -today.dailyLossLimitInr()),
                     Map.entry("isLocked",           stateManager.isLocked(s)),
-                    Map.entry("isInCooldown",       stateManager.isInCooldown(s)),
+                    Map.entry("isInCooldown",       today.coolingDownMinutes().containsKey(s)),
                     Map.entry("hasActivePosition",  positionManager.hasActivePosition(s)),
-                    Map.entry("capital",            stateManager.getCapital()),
-                    Map.entry("maxTrades",          stateManager.getMaxTrades()),
+                    Map.entry("capital",            today.approvedInr()),
+                    Map.entry("dailyLossLimit",     today.dailyLossLimitInr()),
+                    Map.entry("maxTrades",          today.maxTrades()),
                     Map.entry("tradingMode",        stateManager.getMode())
             ));
         }
@@ -274,14 +284,16 @@ public class DashboardController {
         if (symbol.isEmpty() || strike.isEmpty())
             return ResponseEntity.badRequest()
                     .body(Map.of("status", "ERROR", "message", "symbol and strike required"));
-        com.pietrader.execution.model.Trade trade = orderManager.forceExecute(symbol, strike, direction);
+        var order = executionService.forceExecute(symbol, strike, direction);
+        boolean placed = !"FAILED".equals(order.getStatus());
         return ResponseEntity.ok(Map.of(
-                "status",     trade.isSuccess() ? "OK" : "FAILED",
-                "orderId",    trade.getOrderId()    != null ? trade.getOrderId()    : "",
-                "symbol",     trade.getSymbol(),
-                "strike",     trade.getStrike()     != null ? trade.getStrike()     : "",
-                "direction",  trade.getDirection()  != null ? trade.getDirection()  : "",
-                "entryPrice", trade.getEntryPrice(),
+                "status",     placed ? "OK" : "FAILED",
+                "message",    placed ? "" : order.getErrorMessage(),
+                "orderId",    placed ? order.getOrderId() : "",
+                "symbol",     symbol,
+                "strike",     strike,
+                "direction",  direction,
+                "entryPrice", order.getPrice(),
                 "mode",       modeManager.currentMode().name(),
                 "timestamp",  System.currentTimeMillis()
         ));

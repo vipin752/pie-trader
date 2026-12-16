@@ -4,10 +4,8 @@ import com.pietrader.broker.model.OrderResponse;
 import com.pietrader.execution.PositionManager;
 import com.pietrader.kafka.AlertProducer;
 import com.pietrader.state.TradeState;
-import com.pietrader.state.TradeStateManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -21,11 +19,7 @@ public class SquareOffService {
     private final PositionManager    positionManager;
     private final BrokerOrderService brokerOrderService;
     private final PaperTradeService  paperTradeService;
-    private final TradeStateManager  stateManager;
     private final AlertProducer      alertProducer;
-
-    @Value("${trading.mode:PAPER}") private String tradingMode;
-    @Value("${trading.lot.size:75}") private int   lotSize;
 
     public OrderResponse squareOff(String symbol, String reason) {
         TradeState state = positionManager.getPosition(symbol);
@@ -34,11 +28,11 @@ public class SquareOffService {
             return OrderResponse.builder().status("NO_POSITION").symbol(symbol).build();
         }
         String strike   = state.getStrike();
-        int    quantity = state.getQuantity() > 0 ? state.getQuantity() : lotSize;
+        int    quantity = state.getQuantity();
         double ltp      = state.getCurrentPrice();
 
         log.warn("🚪 SQUAREOFF → {} {} qty={} reason={}", symbol, strike, quantity, reason);
-        OrderResponse resp = "PAPER".equalsIgnoreCase(tradingMode)
+        OrderResponse resp = state.getMode() == null || "PAPER".equals(state.getMode())
             ? paperTradeService.squareOff(symbol, strike, quantity, ltp)
             : brokerOrderService.squareOff(symbol, strike, quantity);
 
@@ -65,7 +59,7 @@ public class SquareOffService {
     private double computePnl(TradeState state, double exitPrice) {
         double diff = "SELL".equalsIgnoreCase(state.getDirection())
             ? state.getEntryPrice() - exitPrice : exitPrice - state.getEntryPrice();
-        int qty = state.getQuantity() > 0 ? state.getQuantity() : lotSize;
+        int qty = state.getQuantity();
         return diff * qty;
     }
 }

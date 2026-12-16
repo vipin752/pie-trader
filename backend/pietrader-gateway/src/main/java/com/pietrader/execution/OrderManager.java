@@ -5,6 +5,9 @@ import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.execution.model.TradeMode;
 import com.pietrader.service.BrokerOrderService;
+import com.pietrader.marketdata.MarketStateBuilder;
+import com.pietrader.marketdata.MarketStateBuilder.LiveOption;
+import com.pietrader.risk.RiskEngineClient;
 import com.pietrader.service.PaperTradeService;
 import lombok.Builder;
 import lombok.Getter;
@@ -13,16 +16,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 /**
- * PIE TRADER — OrderManager
- * Delegates to BrokerOrderService (live) or PaperTradeService (paper).
- *
- * DTO field usage — all verified:
- *  - regime:   HistoricalContextDTO.regime  (MarketContextDTO has NO regime)
- *  - strategy: TradeSignalDTO.strategy      (TradeSignalDTO has NO tradeType)
- *  - spot:     MarketContextDTO.spot        (used as entry price proxy for paper)
+ * The only way to open a position. Automatic, manual and forced orders all end
+ * here, and each one is priced from the option itself and passed by the Risk
+ * Engine before anything is placed.
  */
 @Service
 @RequiredArgsConstructor
@@ -31,58 +31,48 @@ public class OrderManager {
 
     private final BrokerOrderService brokerOrderService;
     private final PaperTradeService  paperTradeService;
-    private final ModeManager        modeManager;
+    private final PositionSizingEngine sizing;
+    private final MarketStateBuilder marketData;
+    private final RiskEngineClient   riskEngine;
 
-    @Value("${trading.lot.size:75}")        private int    lotSize;
-    @Value("${trading.sl.percent:30.0}")    private double slPercent;
-    @Value("${trading.target.percent:60.0}") private double targetPercent;
+    @Value("${trading.live.enabled}") private boolean liveEnabled;
+    @Value("${trading.sl.percent}")   private double  slPercent;
+    @Value("${trading.risk.reward}")  private int     riskReward;
 
-    public Trade execute(TradeRequest request) {
-        log.info("📋 OrderManager.execute → {} {} {} lots={} mode={}",
-            request.getSymbol(), request.getStrike(), request.getDirection(),
-            request.getLots(), request.getMode());
+    public Trade execute(TradeRequest req) {
+        log.info("📋 OrderManager.execute → {} {} {} mode={}", req.getSymbol(), req.getStrike(), req.getDirection(), req.getMode());
+        boolean paper = req.getMode() == TradeMode.PAPER;
+        if (!paper && !liveEnabled) return refused(req, "Live orders are locked. Switch to PAPER.");
+        if (req.getDirection().startsWith("SELL")) return refused(req, "PIE Trader only buys options.");
 
-        int quantity = request.getLots() * lotSize;
+        LiveOption option = marketData.liveOption(req.getSymbol(), req.getStrike()).orElse(null);
+        if (option == null) return refused(req, "No live price for " + req.getSymbol() + " " + req.getStrike() + ".");
 
-        OrderResponse resp = request.getMode() == TradeMode.PAPER
-            ? paperTradeService.placeOrder(request.getSymbol(), request.getStrike(), request.getDirection(), quantity)
-            : brokerOrderService.placeOrder(request.getSymbol(), request.getStrike(), request.getDirection(), quantity);
+        int lotSize  = sizing.lotSize(req.getSymbol());
+        int quantity = sizing.getLots() * lotSize;
+        BigDecimal entry  = BigDecimal.valueOf(option.ltp()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal stop   = entry.multiply(BigDecimal.valueOf(1 - slPercent / 100)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal target = entry.add(entry.subtract(stop).multiply(BigDecimal.valueOf(riskReward)));
 
-        return buildTrade(request, quantity, resp);
-    }
+        String refusal = riskEngine.refusal(new RiskEngineClient.Order(
+            req.getTradeId(), req.getSymbol(), req.getStrike(), quantity, lotSize, entry, stop, target, option.expiry()));
+        if (refusal != null) return refused(req, refusal);
 
-    public Trade forceExecute(String symbol, String strike, String direction) {
-        return execute(TradeRequest.builder()
-            .tradeId("FORCE_" + System.currentTimeMillis())
-            .symbol(symbol).strike(strike).direction(direction)
-            .lots(1).confidence(0).mode(modeManager.currentMode())
-            .requestedAt(Instant.now().toEpochMilli()).build());
-    }
-
-    private Trade buildTrade(TradeRequest req, int quantity, OrderResponse resp) {
+        OrderResponse resp = paper
+            ? paperTradeService.placeOrder(req.getSymbol(), req.getStrike(), req.getDirection(), quantity, entry.doubleValue())
+            : brokerOrderService.placeOrder(req.getSymbol(), req.getStrike(), req.getDirection(), quantity);
         if (!"SUCCESS".equals(resp.getStatus()) && !"PAPER".equals(resp.getStatus())) {
-            log.error("❌ Order rejected → {}", resp.getErrorMessage());
-            return Trade.builder()
-                .tradeId(req.getTradeId()).symbol(req.getSymbol())
-                .strike(req.getStrike()).direction(req.getDirection())
-                .lots(req.getLots()).quantity(quantity)
-                .mode(req.getMode()).confidence(req.getConfidence())
-                .entryTime(System.currentTimeMillis())
-                .success(false).failureReason(resp.getErrorMessage()).build();
+            // The engine keeps the reservation: a failed answer does not prove the broker has no order.
+            return refused(req, resp.getErrorMessage());
         }
 
-        double entry  = resp.getPrice() > 0 ? resp.getPrice() : estimateEntry(req.getDto());
-        double sl     = Math.max(1.0, entry * (1.0 - slPercent / 100.0));
-        double target = entry * (1.0 + targetPercent / 100.0);
-
-        log.info("✅ Order placed → orderId={} entry={} sl={} target={}",
-            resp.getOrderId(), entry, sl, target);
-
+        log.info("✅ Order placed → orderId={} entry={} sl={} target={}", resp.getOrderId(), entry, stop, target);
         return Trade.builder()
             .tradeId(req.getTradeId()).orderId(resp.getOrderId())
             .symbol(req.getSymbol()).strike(req.getStrike()).direction(req.getDirection())
-            .lots(req.getLots()).quantity(quantity)
-            .entryPrice(entry).sl(sl).target(target)
+            .lots(sizing.getLots()).quantity(quantity)
+            .entryPrice(resp.getPrice() > 0 ? resp.getPrice() : entry.doubleValue())
+            .sl(stop.doubleValue()).target(target.doubleValue())
             .entryTime(System.currentTimeMillis())
             .mode(req.getMode()).confidence(req.getConfidence())
             .regime(resolveRegime(req.getDto()))
@@ -91,15 +81,12 @@ public class OrderManager {
             .success(true).build();
     }
 
-    /** MarketContextDTO.spot — verified field */
-    private double estimateEntry(OptionAnalyticsDTO dto) {
-        try {
-            if (dto != null && dto.getMarketContext() != null) {
-                Double spot = dto.getMarketContext().getSpot();
-                if (spot != null && spot > 0) return spot;
-            }
-        } catch (Exception ignored) {}
-        return 0.0;
+    private Trade refused(TradeRequest req, String reason) {
+        log.warn("⛔ [{}] No trade: {}", req.getSymbol(), reason);
+        return Trade.builder()
+            .tradeId(req.getTradeId()).symbol(req.getSymbol()).strike(req.getStrike()).direction(req.getDirection())
+            .mode(req.getMode()).confidence(req.getConfidence())
+            .success(false).failureReason(reason).build();
     }
 
     /** HistoricalContextDTO.regime — MarketContextDTO has NO regime field */
@@ -130,10 +117,8 @@ public class OrderManager {
         private String             symbol;
         private String             strike;
         private String             direction;
-        private int                lots;
         private int                confidence;
         private TradeMode          mode;
         private OptionAnalyticsDTO dto;
-        private long               requestedAt;
     }
 }

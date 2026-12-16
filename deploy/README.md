@@ -36,8 +36,8 @@ using them:
    `deployment.yaml` — never `:latest` in production).
 2. Replace `secret.example.yaml` with real secrets from your actual secret
    manager, never a committed file.
-3. Point `PIE_DB_HOST`/`PIE_REDIS_HOST` in `configmap.yaml` at your real
-   managed Postgres/Redis (or your own in-cluster services).
+3. Point `PIE_DB_HOST` in `configmap.yaml` at your real
+   managed Postgres (or your own in-cluster service).
 4. `kubectl apply -f k8s/risk-engine/` and watch the rollout — the first
    real cluster test these manifests get.
 

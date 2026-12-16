@@ -11,8 +11,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -76,12 +79,45 @@ public class MarketStateBuilder {
 	    if (symbol.isEmpty() || token.isEmpty()) return;
 	    if (!SUPPORTED.contains(symbol) && !"SPOT".equals(optionType)) return;
 
+	    Map<String, Object> received = new HashMap<>(tickMap);
+	    received.put("receivedAt", System.currentTimeMillis());
+
 	    tickCache
 		    .computeIfAbsent(symbol, s -> new ConcurrentHashMap<>())
-		    .put(token, tickMap);
+		    .put(token, received);
 
 	} catch (Exception e) {
 	    log.debug("Tick cache error: {}", e.getMessage());
+	}
+    }
+
+    /** An option's own last price. {@code strike} looks like "26000 CE". */
+    public record LiveOption(double ltp, LocalDate expiry) {}
+
+    private static final long MAX_PRICE_AGE_MS = 10_000;
+    private static final DateTimeFormatter ANGEL_EXPIRY = new DateTimeFormatterBuilder()
+	    .parseCaseInsensitive().appendPattern("ddMMMyyyy").toFormatter(Locale.ENGLISH);
+
+    /** Empty unless the broker sent a price in the last 10 seconds. The nearest expiry wins. */
+    public Optional<LiveOption> liveOption(String symbol, String strike) {
+	String[] parts = strike == null ? new String[0] : strike.trim().split("\\s+");
+	if (parts.length != 2) return Optional.empty();
+	long oldest = System.currentTimeMillis() - MAX_PRICE_AGE_MS;
+	LocalDate today = LocalDate.now(IST);
+	return tickCache.getOrDefault(symbol, Map.of()).entrySet().stream()
+		.filter(e -> parts[1].equalsIgnoreCase(String.valueOf(e.getValue().get("optionType"))))
+		.filter(e -> parts[0].equals(String.valueOf(toInt(e.getValue().get("strike")))))
+		.filter(e -> (long) e.getValue().get("receivedAt") >= oldest && toDouble(e.getValue().get("ltp")) > 0)
+		.flatMap(e -> expiryOf(e.getKey()).map(x -> new LiveOption(toDouble(e.getValue().get("ltp")), x)).stream())
+		.filter(o -> !o.expiry().isBefore(today))
+		.min(Comparator.comparing(LiveOption::expiry));
+    }
+
+    private Optional<LocalDate> expiryOf(String token) {
+	try {
+	    return Optional.of(LocalDate.parse(tokenService.getTokenMap().get(token).getExpiry(), ANGEL_EXPIRY));
+	} catch (Exception unknownContract) {
+	    return Optional.empty();
 	}
     }
 

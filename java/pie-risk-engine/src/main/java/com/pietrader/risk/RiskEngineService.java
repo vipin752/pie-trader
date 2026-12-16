@@ -6,143 +6,160 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Deterministic pre-trade approval — the Java equivalent of
- * {@code pie_trader.rules.Guard.check}. Postgres (via the two repositories)
- * is the durable source of truth for the day ledger and the audit trail, so
- * a restart recovers the real state instead of trusting memory (Critical
- * Safety #4/#8). A short-lived Redis lock, scoped to the index's
- * correlation group, stops two replicas from deciding on the same group at
- * once (Critical Safety #5/#7) — it protects the DECISION step only; full
- * open-position tracking across a trade's lifetime needs a Position
- * Management service, which does not exist yet (see qa/ for the honest
- * status of that gap).
+ * The one place that decides whether an order may go ahead, paper or live.
+ * Every limit is per client and comes from the amount that client approved.
  */
 @Service
 public class RiskEngineService {
 
-    // Mirrors pie_trader.auto.instruments.CORRELATION_GROUPS — keep in sync by hand.
-    static final Map<String, String> CORRELATION_GROUPS = Map.of(
-        "NIFTY", "india_equity_index", "BANKNIFTY", "india_equity_index",
-        "FINNIFTY", "india_equity_index", "MIDCPNIFTY", "india_equity_index",
-        "SENSEX", "india_equity_index"
-    );
-
     private final RiskRules rules;
-    private final DayLedgerRepository ledgers;
+    private final ClientApprovalRepository approvals;
+    private final RiskTradeRepository trades;
     private final RiskDecisionLogRepository decisions;
-    private final CloseEventRepository closeEvents;
-    private final PortfolioLock lock;
 
-    public RiskEngineService(RiskRules rules, DayLedgerRepository ledgers,
-                             RiskDecisionLogRepository decisions, CloseEventRepository closeEvents,
-                             PortfolioLock lock) {
+    public RiskEngineService(RiskRules rules, ClientApprovalRepository approvals, RiskTradeRepository trades,
+                             RiskDecisionLogRepository decisions) {
         this.rules = rules;
-        this.ledgers = ledgers;
+        this.approvals = approvals;
+        this.trades = trades;
         this.decisions = decisions;
-        this.closeEvents = closeEvents;
-        this.lock = lock;
     }
 
+    /** Approving also reserves the trade's cost and risk, until it is closed. */
     @Transactional
     public RiskDecision approve(TradeCandidate c) {
-        String group = CORRELATION_GROUPS.getOrDefault(c.underlying(), c.underlying());
-        String token = lock.tryAcquire(group, Duration.ofSeconds(5));
-        if (token == null) {
-            return audit(c, RiskDecision.reject(
-                "Another decision is already in flight for this correlation group (%s). Retry.".formatted(group)));
+        List<String> why = new ArrayList<>();
+        approvals.lock(c.clientId()).ifPresentOrElse(
+            approval -> check(c, approval.getApprovedInr(), why),
+            () -> why.add("This client has not approved an amount for PIE Trader to use."));
+        if (why.isEmpty()) {
+            trades.save(new RiskTradeEntity(c));
         }
-        try {
-            return audit(c, decide(c));
-        } finally {
-            lock.release(group, token);
-        }
+        decisions.save(new RiskDecisionLogEntity(c, why));
+        return new RiskDecision(why.isEmpty(), why);
     }
 
-    private RiskDecision decide(TradeCandidate c) {
-        List<String> why = new ArrayList<>();
-
-        if (c.hasPremiums()) {
-            if (c.entryPremium() <= 0) why.add("Entry premium must be positive.");
-            if (c.stopPremium() < 0) why.add("Stop premium cannot be negative.");
-            if (c.entryPremium() > 0 && c.stopPremium() >= 0 && c.entryPremium() - c.stopPremium() <= 0) {
-                why.add("Stop must be below entry for a long option; zero or inverted distance.");
-            }
+    private void check(TradeCandidate c, BigDecimal approved, List<String> why) {
+        if (trades.existsById(c.tradeId())) {
+            why.add("This trade was already sent once.");
+            return;
         }
         if (c.qty() % c.lotSize() != 0) {
             why.add("Quantity %d is not a whole multiple of the lot size %d.".formatted(c.qty(), c.lotSize()));
         }
-        if (!why.isEmpty()) {
-            return new RiskDecision(false, why);  // malformed candidate — never touch the ledger
-        }
-
-        DayLedgerEntity ledger = ledgers.findById(new DayLedgerEntity.Key(c.underlying(), c.now().toLocalDate()))
-            .orElseGet(() -> new DayLedgerEntity(c.underlying(), c.now().toLocalDate()));
-
-        if (ledger.getRealisedPnl().doubleValue() <= -rules.maxDailyLoss()) {
-            why.add("Daily loss limit reached (₹%.0f). Done for today.".formatted(ledger.getRealisedPnl().doubleValue()));
-        }
-        if (ledger.getConsecutiveLosses() >= rules.maxConsecutiveLosses()) {
-            why.add("%d losses in a row. Done for today.".formatted(ledger.getConsecutiveLosses()));
-        }
         int lots = c.qty() / c.lotSize();
-        if (lots > rules.maxLots()) {
-            why.add("Size %d exceeds the cap of %d lots.".formatted(lots, rules.maxLots()));
-        }
         if (lots < rules.minLots()) {
-            why.add("Size %d is below the minimum position of %d lots — it would not fit the risk budget."
-                    .formatted(lots, rules.minLots()));
+            why.add("%d lots is below the minimum of %d.".formatted(lots, rules.minLots()));
         }
-        if (rules.noExpiryDayEntries() && c.expiry() != null && c.expiry().isEqual(c.now().toLocalDate())) {
+        if (lots > rules.maxLots()) {
+            why.add("%d lots is above the maximum of %d.".formatted(lots, rules.maxLots()));
+        }
+        if (rules.noExpiryDayEntries() && !c.expiry().isAfter(c.now().toLocalDate())) {
             why.add("No new positions in a contract on its expiry day.");
         }
-        double risk = c.effectiveRisk();
-        if (risk > rules.maxLossPerTrade()) {
-            why.add("Risk at the stop is ₹%.0f, above the per-trade limit of ₹%.0f."
-                    .formatted(risk, rules.maxLossPerTrade()));
+
+        if (c.risk().signum() <= 0) {
+            why.add("The stop must be below the entry price.");
+            return; // Nothing below means anything without a real stop.
         }
-        if (rules.cooldownMinutes() > 0 && ledger.getLastLossAt() != null) {
-            long elapsed = Duration.between(ledger.getLastLossAt(), c.now()).toMinutes();
-            if (elapsed < rules.cooldownMinutes()) {
-                why.add("Cooldown after a loss on %s: %d min left."
-                        .formatted(c.underlying(), rules.cooldownMinutes() - elapsed));
+        BigDecimal reward = c.targetPremium().subtract(c.entryPremium()).multiply(BigDecimal.valueOf(c.qty()));
+        if (reward.compareTo(c.risk().multiply(BigDecimal.valueOf(rules.minRiskReward()))) < 0) {
+            why.add("Risk to reward is below 1:%.0f.".formatted(rules.minRiskReward()));
+        }
+
+        LocalDateTime dayStart = c.now().toLocalDate().atStartOfDay();
+        LocalDateTime dayEnd = dayStart.plusDays(1);
+        List<RiskTradeEntity> open = trades.findByClientIdAndClosedAtIsNull(c.clientId());
+        List<RiskTradeEntity> closedToday = trades
+            .findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(c.clientId(), dayStart, dayEnd);
+
+        BigDecimal free = approved.subtract(sum(open, RiskTradeEntity::getCostInr));
+        if (c.cost().compareTo(free) > 0) {
+            why.add("This trade costs ₹%.0f, but only ₹%.0f of the approved amount is free.".formatted(c.cost(), free.max(BigDecimal.ZERO)));
+        }
+
+        BigDecimal limit = rules.dailyLossLimit(approved);
+        BigDecimal realised = sum(closedToday, RiskTradeEntity::getPnlInr);
+        if (realised.compareTo(limit.negate()) <= 0) {
+            why.add("Daily loss limit of ₹%.0f reached. No more trades today.".formatted(limit));
+        } else {
+            // A profit is not added to what may be lost.
+            BigDecimal left = limit.add(realised.min(BigDecimal.ZERO)).subtract(sum(open, RiskTradeEntity::getRiskInr));
+            if (c.risk().compareTo(left) > 0) {
+                why.add("This trade could lose ₹%.0f, but only ₹%.0f of today's ₹%.0f limit is left."
+                    .formatted(c.risk(), left.max(BigDecimal.ZERO), limit));
             }
         }
-        return why.isEmpty() ? RiskDecision.approve() : new RiskDecision(false, why);
+
+        if (trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.clientId(), dayStart, dayEnd) >= rules.maxTradesPerDay()) {
+            why.add("%d trades already taken today.".formatted(rules.maxTradesPerDay()));
+        }
+        long lossesInARow = closedToday.stream().filter(t -> t.getPnlInr().signum() != 0).takeWhile(t -> t.getPnlInr().signum() < 0).count();
+        if (lossesInARow >= rules.maxConsecutiveLosses()) {
+            why.add("%d losses in a row. No more trades today.".formatted(lossesInARow));
+        }
+        Optional.ofNullable(coolingDown(closedToday, c.now()).get(c.underlying()))
+            .ifPresent(minutes -> why.add("Cooling down after a loss on %s: %d min left.".formatted(c.underlying(), minutes)));
     }
 
-    private RiskDecision audit(TradeCandidate c, RiskDecision d) {
-        decisions.save(new RiskDecisionLogEntity(c.underlying(), c.symbol(), c.qty(),
-            BigDecimal.valueOf(c.effectiveRisk()), d.allowed(), String.join("; ", d.reasons()), c.now()));
-        return d;
+    /** Minutes left per index after a loss on it. */
+    private Map<String, Long> coolingDown(List<RiskTradeEntity> closedToday, LocalDateTime now) {
+        Map<String, Long> left = new TreeMap<>();
+        for (RiskTradeEntity t : closedToday) {
+            long minutes = rules.cooldownMinutes() - Duration.between(t.getClosedAt(), now).toMinutes();
+            if (t.getPnlInr().signum() < 0 && minutes > 0) left.merge(t.getUnderlying(), minutes, Math::max);
+        }
+        return left;
     }
 
-    /**
-     * Idempotent close: {@code eventId} must be the broker fill/event's own
-     * id, so a replayed Kafka message (Critical Safety #3) moves the ledger
-     * exactly once (Suite N Scenario 7). Returns false if this event was
-     * already applied.
-     */
+    public record Today(BigDecimal approvedInr, BigDecimal dailyLossLimitInr, BigDecimal realisedInr, BigDecimal openRiskInr,
+                        int trades, int maxTrades, Map<String, Long> coolingDownMinutes) {}
+
+    @Transactional(readOnly = true)
+    public Optional<Today> today(String clientId, LocalDateTime now) {
+        return approvals.findById(clientId).map(a -> {
+            LocalDateTime start = now.toLocalDate().atStartOfDay();
+            var closed = trades.findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(
+                clientId, start, start.plusDays(1));
+            return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getPnlInr),
+                sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
+                trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
+                rules.maxTradesPerDay(), coolingDown(closed, now));
+        });
+    }
+
+    private static BigDecimal sum(List<RiskTradeEntity> trades, Function<RiskTradeEntity, BigDecimal> value) {
+        return trades.stream().map(value).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    public enum CloseOutcome { APPLIED, ALREADY_CLOSED, UNKNOWN_TRADE }
+
+    /** {@code closedAt} is when it really closed: a late report belongs to that day, once. */
     @Transactional
-    public boolean onClose(String eventId, String underlying, double pnl, LocalDateTime now) {
-        if (closeEvents.existsById(eventId)) {
-            return false;  // already applied — classic duplicate-fill protection
-        }
-        closeEvents.save(new CloseEventEntity(eventId, underlying, BigDecimal.valueOf(pnl), now));
+    public CloseOutcome close(String tradeId, BigDecimal pnl, LocalDateTime closedAt) {
+        RiskTradeEntity trade = trades.findById(tradeId).orElse(null);
+        if (trade == null) return CloseOutcome.UNKNOWN_TRADE;
+        approvals.lock(trade.getClientId());
+        if (trade.getClosedAt() != null) return CloseOutcome.ALREADY_CLOSED;
+        trade.close(pnl, closedAt);
+        return CloseOutcome.APPLIED;
+    }
 
-        DayLedgerEntity ledger = ledgers.findById(new DayLedgerEntity.Key(underlying, now.toLocalDate()))
-            .orElseGet(() -> new DayLedgerEntity(underlying, now.toLocalDate()));
-        ledger.setRealisedPnl(ledger.getRealisedPnl().add(BigDecimal.valueOf(pnl)));
-        if (pnl < 0) {
-            ledger.setConsecutiveLosses(ledger.getConsecutiveLosses() + 1);
-            ledger.setLastLossAt(now);
-        } else {
-            ledger.setConsecutiveLosses(0);
+    /** @return the new daily loss limit, or null if open trades already use more than this amount. */
+    @Transactional
+    public BigDecimal setApproval(String clientId, BigDecimal approvedInr, LocalDateTime now) {
+        approvals.lock(clientId);
+        if (sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getCostInr).compareTo(approvedInr) > 0) {
+            return null;
         }
-        ledgers.save(ledger);
-        return true;
+        approvals.save(new ClientApprovalEntity(clientId, approvedInr, now));
+        return rules.dailyLossLimit(approvedInr);
     }
 }

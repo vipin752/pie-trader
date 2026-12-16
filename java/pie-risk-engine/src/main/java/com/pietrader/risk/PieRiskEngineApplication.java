@@ -16,12 +16,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
  * deterministic half ({@code pie_trader.rules.Guard}) onto the stack the
  * production system is meant to run on.
  *
- * <p>Postgres holds the durable day ledger and the decision/close audit
- * trail (Critical Safety #4/#8); a short-lived Redis lock keeps two
- * replicas from deciding on the same correlated signal at once (#5/#7).
- * What's still a stand-in: no Kafka wiring, no real broker reconciliation,
- * no Position Management service — see docs/ARCHITECTURE.md and qa/ for the
- * honest status of each.
+ * <p>Postgres holds every approval, trade and decision, and its row lock keeps
+ * two orders for one client from being measured against the same money.
  */
 @SpringBootApplication
 @EnableConfigurationProperties(RiskRules.class)

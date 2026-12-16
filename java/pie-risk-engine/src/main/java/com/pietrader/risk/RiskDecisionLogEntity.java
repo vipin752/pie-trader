@@ -8,6 +8,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /** Append-only audit row for every decision — approved or rejected
  * (spec §9, §14.10: every decision must be explainable and auditable). */
@@ -18,6 +19,8 @@ public class RiskDecisionLogEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "client_id") private String clientId;
+    @Column(name = "trade_id") private String tradeId;
     @Column(nullable = false) private String underlying;
     @Column(nullable = false) private String symbol;
     @Column(nullable = false) private int qty;
@@ -28,14 +31,17 @@ public class RiskDecisionLogEntity {
 
     protected RiskDecisionLogEntity() {}
 
-    public RiskDecisionLogEntity(String underlying, String symbol, int qty, BigDecimal riskInr,
-                                 boolean allowed, String reasons, LocalDateTime decidedAt) {
-        this.underlying = underlying;
-        this.symbol = symbol;
-        this.qty = qty;
-        this.riskInr = riskInr;
-        this.allowed = allowed;
-        this.reasons = reasons;
-        this.decidedAt = decidedAt;
+    public RiskDecisionLogEntity(TradeCandidate c, List<String> reasons) {
+        this.clientId = c.clientId();
+        this.tradeId = c.tradeId();
+        this.underlying = c.underlying();
+        this.symbol = c.symbol();
+        this.qty = c.qty();
+        this.riskInr = c.risk();
+        this.allowed = reasons.isEmpty();
+        this.reasons = String.join("; ", reasons);
+        this.decidedAt = c.now();
     }
+
+    public String getReasons() { return reasons; }
 }

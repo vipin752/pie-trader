@@ -3,7 +3,8 @@ package com.pietrader.execution;
 import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.execution.model.TradeMode;
-import com.pietrader.risk.RiskManager;
+import com.pietrader.marketdata.MarketStateBuilder;
+import com.pietrader.state.TradeState;
 import com.pietrader.service.SquareOffService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *  netGamma:          GammaDTO.netGamma
  *  volatilityRegime:  DealerInventoryModelDTO.volatilityRegime (NOT VolatilityContextDTO.ivRegime)
  *  compression:       MarketStructureDTO.CompressionDTO.compressionDetected (Boolean)
- *  spot/ltp:          MarketContextDTO.spot
+ *  ltp:               the option's own live price, never the index
  *  direction:         AutoTradeActionDTO.direction
  */
 @Service
@@ -35,7 +36,7 @@ public class ExitEngine {
 
     private final PositionManager    positionManager;
     private final SquareOffService   squareOffService;
-    private final RiskManager        riskManager;
+    private final MarketStateBuilder marketData;
     private final TradeJournalFacade journalService;
 
     @Value("${trading.trailing.sl.activate.pct:20.0}") private double trailingActivatePct;
@@ -69,13 +70,16 @@ public class ExitEngine {
 
     @Scheduled(fixedDelay = 1000)
     public void runExitChecks() {
-        if (rulesMap.isEmpty()) return;
         for (String symbol : positionManager.getActiveSymbols()) {
-            ExitRules rules = rulesMap.get(symbol);
-            if (rules == null) continue;
             try {
-                double ltp = resolveLtp(symbol);
-                if (ltp <= 0) continue;
+                ExitRules rules = rulesMap.computeIfAbsent(symbol, this::restore);
+                if (rules == null) continue;
+                double ltp = marketData.liveOption(symbol, rules.getStrike()).map(MarketStateBuilder.LiveOption::ltp).orElse(0.0);
+                if (ltp <= 0) {
+                    // No price is no reason to stay in past the end of the day.
+                    if (isTimeExit()) doExit(symbol, rules, positionManager.getPosition(symbol).getCurrentPrice(), "TIME_EXIT_1510");
+                    continue;
+                }
                 positionManager.updatePnl(symbol, ltp);
                 String reason = evaluate(symbol, rules, ltp);
                 if (reason != null) {
@@ -88,6 +92,16 @@ public class ExitEngine {
                 log.error("❌ ExitEngine error {}: {}", symbol, e.getMessage(), e);
             }
         }
+    }
+
+    /** After a restart the rules are rebuilt from the saved position. */
+    private ExitRules restore(String symbol) {
+        TradeState s = positionManager.getPosition(symbol);
+        if (s == null || !s.isTradeActive() || s.getEntryPrice() == null) return null;
+        return ExitRules.builder().symbol(symbol).strike(s.getStrike()).direction(s.getDirection())
+            .entryPrice(s.getEntryPrice()).sl(s.getSl()).target(s.getTarget())
+            .trailingSl(s.getTrailingSl()).trailingActive(s.getTrailingSl() > 0)
+            .quantity(s.getQuantity()).entryTime(s.getEntryTime()).build();
     }
 
     // ── 13 rules ──────────────────────────────────────────────────────────────
@@ -130,9 +144,9 @@ public class ExitEngine {
 
     private void doExit(String symbol, ExitRules rules, double ltp, String reason) {
         try {
-            squareOffService.squareOff(symbol, reason);
+            String status = squareOffService.squareOff(symbol, reason).getStatus();
+            if ("FAILED".equals(status)) return; // Still open: tried again on the next pass.
             double pnl = computePnl(rules, ltp);
-            riskManager.onTradeClosed(symbol, pnl);
             journalService.recordExit(symbol, ltp, reason, pnl);
             rulesMap.remove(symbol);
             ticks.remove(symbol);
@@ -215,18 +229,6 @@ public class ExitEngine {
                 return newDir;
         } catch (Exception ignored) {}
         return null;
-    }
-
-    /** MarketContextDTO.spot ✅ */
-    private double resolveLtp(String symbol) {
-        try {
-            OptionAnalyticsDTO dto = ticks.get(symbol);
-            if (dto != null && dto.getMarketContext() != null) {
-                Double spot = dto.getMarketContext().getSpot();
-                if (spot != null) return spot;
-            }
-        } catch (Exception ignored) {}
-        return 0.0;
     }
 
     private boolean isInProfit(ExitRules rules, double ltp) {

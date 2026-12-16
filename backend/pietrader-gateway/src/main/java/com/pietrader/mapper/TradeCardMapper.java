@@ -13,6 +13,7 @@ import com.pietrader.dto.signal.StrikeCandidateDTO;
 import com.pietrader.dto.signal.StrikeSelectionDTO;
 import com.pietrader.dto.volatility.VolatilityEngineDTO;
 import com.pietrader.execution.BreakoutTriggerEngine;
+import com.pietrader.execution.PositionSizingEngine;
 import com.pietrader.execution.TradeStateMachine;
 import com.pietrader.execution.model.TriggerResult;
 import lombok.RequiredArgsConstructor;
@@ -49,8 +50,9 @@ public class TradeCardMapper {
     private final TradeStateMachine      stateMachine;
     private final BreakoutTriggerEngine  triggerEngine;
 
-    @Value("${trading.lot.size:75}")     private int    lotSize;
-    @Value("${trading.capital:200000}")  private double capital;
+    private final PositionSizingEngine   sizing;
+
+    @Value("${trading.risk.reward:3}")   private int    riskReward;
     @Value("${trading.sl.percent:25.0}") private double slPct;
 
     /**
@@ -308,27 +310,27 @@ public class TradeCardMapper {
     private Map<String, Object> buildRisk(OptionAnalyticsDTO dto) {
 	Map<String, Object> risk = new LinkedHashMap<>();
 
-	// Position sizing (1 lot baseline)
-	risk.put("position_size", "1 lot (" + lotSize + " qty)");
+	String symbol = dto.getMarketContext() != null && dto.getMarketContext().getSymbol() != null
+		? dto.getMarketContext().getSymbol().toUpperCase() : "NIFTY";
+	int quantity = sizing.getLots() * sizing.lotSize(symbol);
+	risk.put("position_size", sizing.getLots() + " lots (" + quantity + " qty)");
 	risk.put("sl",            "Option SL " + (int)slPct + "%");
-	risk.put("target",        "RR 1:2");
-	risk.put("max_loss",      "1% capital (₹" + (int)(capital * 0.01) + ")");
-	risk.put("capital",       capital);
+	risk.put("target",        "RR 1:" + riskReward);
 
 	// Computed per-trade levels from the selected option's own LTP — the UI's
 	// trade card needs a real strike/stop/target/potential-return it can show,
 	// not just the descriptive strings above. Target follows this project's
-	// own 1:2 minimum net-RR rule (spec §7); 1 lot, matching position_size.
+	// own minimum; quantity matches position_size.
 	double selectedLtp = resolveSelectedLtp(dto);
 	if (selectedLtp > 0) {
 	    double riskPerUnit   = selectedLtp * (slPct / 100.0);
 	    double stopLossPrice = selectedLtp - riskPerUnit;
-	    double targetPrice   = selectedLtp + 2 * riskPerUnit;
+	    double targetPrice   = selectedLtp + riskReward * riskPerUnit;
 	    risk.put("stop_loss_price",      round2(stopLossPrice));
 	    risk.put("target_price",         round2(targetPrice));
-	    risk.put("risk_reward_ratio",    2.0);
-	    risk.put("max_loss_inr",         round2(riskPerUnit * lotSize));
-	    risk.put("potential_return_inr", round2(riskPerUnit * 2 * lotSize));
+	    risk.put("risk_reward_ratio",    (double) riskReward);
+	    risk.put("max_loss_inr",         round2(riskPerUnit * quantity));
+	    risk.put("potential_return_inr", round2(riskPerUnit * riskReward * quantity));
 	} else {
 	    risk.put("stop_loss_price",      0.0);
 	    risk.put("target_price",         0.0);
@@ -554,7 +556,7 @@ public class TradeCardMapper {
 	pb.put("above_" + longTrigger,  "BUY CE — breakout up confirmed");
 	pb.put("below_" + shortTrigger, "BUY PE — breakdown confirmed");
 	pb.put("between",               "NO TRADE — wait in " + shortTrigger + "–" + longTrigger + " range");
-	pb.put("after_entry",           "Trail SL at 10% profit, target RR 1:2");
+	pb.put("after_entry",           "Trail SL at 10% profit, target RR 1:" + riskReward);
 	pb.put("expiry_day",            "Take quick profit, don't hold overnight");
 	return pb;
     }

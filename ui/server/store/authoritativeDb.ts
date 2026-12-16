@@ -222,6 +222,15 @@ class AuthoritativeDb {
     fs.renameSync(tmpPath, STORE_PATH);
   }
 
+  approvedAmounts(): Map<string, number> {
+    return new Map(
+      Object.entries(this.load().onboarding).flatMap(([email, o]) => {
+        const amount = o.profiles.at(-1)?.approvedCapitalInr;
+        return amount ? [[email, amount] as const] : [];
+      })
+    );
+  }
+
   public getOnboarding(email: string): OnboardingRecord {
     return this.load().onboarding[email] ?? { profiles: [], brokerStepDone: false };
   }

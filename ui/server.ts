@@ -60,6 +60,7 @@ import {
 } from './server/broker/connections';
 import { IdentityServiceError, isRegistrationConfigured, registerUser } from './server/identity/keycloakAdmin';
 import { dailyLossLimitInr } from './src/engine/approvedCapital';
+import { sendApproval, syncApprovals } from './server/risk/riskEngine';
 import { applyToLimits, parseProfile } from './server/profile/traderProfile';
 import { PLANS } from './server/subscription/plans';
 import { paymentsEnabled, publicKeyId, webhookSignatureMatches } from './server/subscription/razorpay';
@@ -416,7 +417,7 @@ app.get('/api/profile', (req: Request, res: Response) => {
   res.json({ profile: profiles.at(-1) ?? null });
 });
 
-app.post('/api/profile', (req: Request, res: Response) => {
+app.post('/api/profile', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const approvedBefore = authoritativeDb.getOnboarding(userId).profiles.at(-1)?.approvedCapitalInr;
   const parsed = parseProfile(req.body, approvedBefore);
@@ -427,6 +428,17 @@ app.post('/api/profile', (req: Request, res: Response) => {
   const { ledger } = authoritativeDb.getOrCreateUserDesk(userId);
   if (parsed.value.approvedCapitalInr < ledger.deployedCapitalInr + ledger.reservedCapitalInr) {
     res.status(409).json({ error: 'Open trades already use more than this amount. Close them first, then lower it.' });
+    return;
+  }
+  // The Risk Engine first: it decides on orders, so it must never be behind the profile.
+  const sent = await sendApproval(userId, parsed.value.approvedCapitalInr);
+  if (sent !== 'saved') {
+    res.status(sent === 'in-use' ? 409 : 503).json({
+      error:
+        sent === 'in-use'
+          ? 'Open trades already use more than this amount. Close them first, then lower it.'
+          : 'The Risk Engine is not reachable, so nothing was saved. Try again in a minute.',
+    });
     return;
   }
   const profile = authoritativeDb.addProfileVersion(userId, parsed.value);
@@ -1865,6 +1877,7 @@ async function startServer() {
     });
   }
 
+  void syncApprovals(authoritativeDb.approvedAmounts());
   void revokeExpired();
   setInterval(() => void revokeExpired(), 60 * 60 * 1000).unref();
 

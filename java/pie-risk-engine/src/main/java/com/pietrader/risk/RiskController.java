@@ -1,16 +1,27 @@
 package com.pietrader.risk;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import org.springframework.format.annotation.DateTimeFormat;
+import java.time.ZoneId;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Spec §10 shape: every response is a deterministic, explainable decision. */
+/** Called by PIE Trader's own services only; see {@link ApiKeyFilter}. */
 @RestController
 public class RiskController {
+
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
     private final RiskEngineService engine;
 
@@ -23,22 +34,29 @@ public class RiskController {
         return engine.approve(candidate);
     }
 
-    /**
-     * eventId must be the broker/Kafka event's own id (idempotency —
-     * Critical Safety #3). {@code occurredAt} is the EVENT's own time, not
-     * when this endpoint happens to be called — a delayed or replayed fill
-     * must book against the trading day it actually happened on, never the
-     * server's wall clock (see qa/defect-register DEF-004: a fill processed
-     * even a few minutes after midnight used to silently land on the wrong
-     * day's ledger).
-     */
-    @PostMapping("/api/risk/close")
-    public CloseResult close(@RequestParam String eventId, @RequestParam String underlying,
-                             @RequestParam double pnl,
-                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime occurredAt) {
-        boolean applied = engine.onClose(eventId, underlying, pnl, occurredAt);
-        return new CloseResult(applied);
+    public record Close(@NotNull BigDecimal pnlInr, @NotNull LocalDateTime closedAt) {}
+
+    @PostMapping("/api/risk/trades/{tradeId}/close")
+    public ResponseEntity<Map<String, Object>> close(@PathVariable String tradeId, @Valid @RequestBody Close body) {
+        var outcome = engine.close(tradeId, body.pnlInr(), body.closedAt());
+        var status = outcome == RiskEngineService.CloseOutcome.UNKNOWN_TRADE ? HttpStatus.NOT_FOUND : HttpStatus.OK;
+        return ResponseEntity.status(status).body(Map.of("outcome", outcome));
     }
 
-    public record CloseResult(boolean applied) {}
+    public record Approval(@NotNull @Positive @Digits(integer = 12, fraction = 2) BigDecimal approvedInr) {}
+
+    @PutMapping("/api/risk/clients/{clientId}/approval")
+    public ResponseEntity<Map<String, Object>> approval(@PathVariable String clientId, @Valid @RequestBody Approval body) {
+        BigDecimal limit = engine.setApproval(clientId, body.approvedInr(), LocalDateTime.now(INDIA));
+        if (limit == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Map.of("error", "Open trades already use more than this amount."));
+        }
+        return ResponseEntity.ok(Map.of("dailyLossLimitInr", limit));
+    }
+
+    @GetMapping("/api/risk/clients/{clientId}/today")
+    public ResponseEntity<RiskEngineService.Today> today(@PathVariable String clientId) {
+        return ResponseEntity.of(engine.today(clientId, LocalDateTime.now(INDIA)));
+    }
 }

@@ -20,6 +20,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'test-session-secret-0123456789abcdef';
 const serverFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server.ts');
 
+const RISK_KEY = 'risk-key-for-tests-0123456789abcdef';
+const risk = { status: 200, approvals: [] as { path: string; key: unknown; body: string }[] };
 const idp = {
   permissions: ['trader.read'] as string[],
   emailVerified: true as boolean | undefined,
@@ -59,6 +61,10 @@ before(async () => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(json));
       };
+      if (req.url?.startsWith('/api/risk/')) {
+        risk.approvals.push({ path: req.url, key: req.headers['x-risk-key'], body });
+        return send(risk.status, {});
+      }
       const url = req.url ?? '';
       if (url.startsWith('/rest/secure/')) {
         const angel = idp.angel;
@@ -143,6 +149,8 @@ before(async () => {
       PIE_REGISTRAR_CLIENT_ID: 'pie-registrar',
       PIE_REGISTRAR_CLIENT_SECRET: 's',
       PIE_GATEWAY_URL: standIn,
+      PIE_RISK_ENGINE_URL: standIn,
+      PIE_RISK_KEY: RISK_KEY,
       PIE_PAYMENTS_ENABLED: '',
       CUSTOM_OIDC_CLIENT_ID: 'pie-trader-web',
       CUSTOM_OIDC_CLIENT_SECRET: 's',
@@ -489,6 +497,23 @@ test('APPROVAL-1: nothing can go past the amount the client approved', async () 
   assert.equal(after.deploymentConfig.dailyLossLimitInr, 3000);
   assert.equal(after.limits.dailyLossLimitInr, 3000);
   assert.ok(after.strategies.reduce((sum, s) => sum + s.allocatedInr, 0) <= 30000);
+});
+
+test('APPROVAL-2: the Risk Engine gets the amount first, and nothing is saved without it', async () => {
+  resetIdp();
+  const token = await login();
+  const save = (approvedCapitalInr: number) => call('/api/profile', token, 'POST', { ...profile, approvedCapitalInr });
+  const saved = async () => ((await (await call('/api/profile', token)).json()) as { profile: { approvedCapitalInr: number } }).profile.approvedCapitalInr;
+  assert.equal((await save(200000)).status, 200);
+  assert.match(risk.approvals.at(-1)!.path, /^\/api\/risk\/clients\/[^/@]+%40[^/]+\/approval$/);
+  assert.deepEqual({ ...risk.approvals.at(-1), path: '' }, { path: '', key: RISK_KEY, body: '{"approvedInr":200000}' });
+  for (const [status, expected] of [[500, 503], [401, 503], [409, 409]]) {
+    risk.status = status;
+    assert.equal((await save(30000)).status, expected);
+    assert.equal(await saved(), 200000);
+  }
+  risk.status = 200;
+  assert.equal((await save(30000)).status, 200);
 });
 
 async function connectAngel(session: string, query = 'auth_token=angel-token&feed_token=f') {
