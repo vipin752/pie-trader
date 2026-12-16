@@ -39,6 +39,8 @@ public class OptionServiceImpl implements OptionService {
                 log.warn("⚠️ Empty response from analytics engine");
                 return "{\"status\":\"EMPTY_RESPONSE\"}";
             }
+            // "No data" is an answer for the caller, not a signal to keep.
+            if (objectMapper.readTree(response).has("error")) return response;
 
             stateManager.cacheSignal(symbol, response);
             return response;
@@ -66,6 +68,8 @@ public class OptionServiceImpl implements OptionService {
                 log.warn("⚠️ Empty response from analytics engine");
                 return "{\"status\":\"EMPTY_RESPONSE\"}";
             }
+            // "No data" is an answer for the caller, not a signal to keep.
+            if (objectMapper.readTree(response).has("error")) return response;
 
             stateManager.cacheSignal(symbol, response);
 

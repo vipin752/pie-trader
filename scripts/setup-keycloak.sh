@@ -2,7 +2,11 @@
 # Sets up the local Keycloak for PIE Trader. Safe to run again: it keeps
 # existing users, roles and client secrets.
 #
-#   bash scripts/setup-keycloak.sh [username-or-email of the platform owner]
+#   bash scripts/setup-keycloak.sh [--postman] [username-or-email of the platform owner]
+#
+# --postman adds a login for Postman with every gateway role, for this computer
+# only, and writes postman/pie-trader-local.postman_environment.json to import.
+# Its token lasts 8 hours; run this again for a new one. Never use it on a server.
 #
 # The owner gets the broker roles (trader.ops, trader.admin) on top of
 # trader.read. Give them to nobody else.
@@ -11,6 +15,8 @@ export MSYS_NO_PATHCONV=1 # Git Bash would rewrite the /opt/... paths
 
 KEYCLOAK=pie-trader-keycloak
 REALM=pie-trader
+POSTMAN=
+[ "${1:-}" != --postman ] || { POSTMAN=1; shift; }
 OWNER="${1:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UI_ENV="$ROOT/ui/.env"
@@ -138,6 +144,17 @@ kc update "clients/$REGISTRAR" -r "$REALM" -s publicClient=false -s serviceAccou
 kc add-roles -r "$REALM" --uusername service-account-pie-registrar --cclientid realm-management \
   --rolename manage-users --rolename view-users --rolename view-clients
 
+if [ -n "$POSTMAN" ]; then
+  say "Postman client (this computer only)"
+  [ -n "$(client_id pie-trader-postman)" ] || kc create clients -r "$REALM" -s clientId=pie-trader-postman
+  PM="$(client_id pie-trader-postman)"
+  kc update "clients/$PM" -r "$REALM" -s publicClient=false -s serviceAccountsEnabled=true \
+    -s standardFlowEnabled=false -s directAccessGrantsEnabled=false -s 'attributes."access.token.lifespan"=28800'
+  add_mappers "$PM"
+  kc add-roles -r "$REALM" --uusername service-account-pie-trader-postman --cclientid pie-trader-api --rolename trader.read \
+    --rolename trader.execute --rolename trader.ops --rolename trader.admin --rolename trader.manual --rolename trader.squareoff
+fi
+
 if [ -n "$OWNER" ]; then
   say "Owner roles for $OWNER"
   kc add-roles -r "$REALM" --uusername "$OWNER" --cclientid pie-trader-api \
@@ -181,6 +198,31 @@ set_env "$INFRA_ENV" PIE_RISK_KEY "$RISK_KEY" ''
 if [ -n "${OWNER_ID:-}" ]; then
   OWNER_EMAIL="$(kc get "users/$OWNER_ID" -r "$REALM" --fields email --format csv --noquotes)"
   set_env "$GATEWAY_ENV" PIE_TRADING_CLIENT "$OWNER_EMAIL" ''
+fi
+if [ -n "$POSTMAN" ]; then
+  CLIENT="$(tr -d '\r' <"$GATEWAY_ENV" | sed -n 's/^PIE_TRADING_CLIENT=//p')"
+  if [ -z "$CLIENT" ]; then
+    CLIENT=postman@test.local
+    set_env "$GATEWAY_ENV" PIE_TRADING_CLIENT "$CLIENT" ''
+  fi
+  PM_SECRET="$(secret "$PM")"
+  TOKEN="$(curl -fsS "$OIDC/token" -d grant_type=client_credentials -d client_id=pie-trader-postman \
+    --data-urlencode "client_secret=$PM_SECRET" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+  [ -n "$TOKEN" ] || fail "Keycloak gave no token for Postman."
+  mkdir -p "$ROOT/postman"
+  PM_ENV="$ROOT/postman/pie-trader-local.postman_environment.json"
+  {
+    printf '{ "name": "PIE Trader local", "values": ['
+    sep=
+    for pair in "gateway_base_url=http://localhost:8080" "ui_base_url=http://localhost:3000" "genai_base_url=http://localhost:8010" \
+      "keycloak_auth_url=$OIDC/auth" "keycloak_token_url=$OIDC/token" "keycloak_client_id=pie-trader-postman" \
+      "keycloak_client_secret=$PM_SECRET" "access_token=$TOKEN"; do
+      printf '%s\n  { "key": "%s", "value": "%s", "enabled": true }' "$sep" "${pair%%=*}" "${pair#*=}"
+      sep=,
+    done
+    printf '\n] }\n'
+  } >"$PM_ENV"
+  echo "Import into Postman: postman/pie-trader-local.postman_environment.json. It holds secrets; Git ignores it."
 fi
 if [ -d "$(dirname "$GENAI_ENV")" ]; then
   [ -f "$GENAI_ENV" ] || cp "$(dirname "$GENAI_ENV")/.env.example" "$GENAI_ENV"

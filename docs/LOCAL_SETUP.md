@@ -315,6 +315,28 @@ there (`infrastructure/docker-compose.yml`) — set
 `PYTHON_ANALYTICS_URL=http://localhost:8001` in the gateway's `.env` to
 match if you go that route.
 
+### Test the backend with Postman
+
+Run this in Git Bash after Step 2, then restart the gateway:
+
+```bash
+bash scripts/setup-keycloak.sh --postman
+```
+
+Import the two PIE Trader collections and
+`postman/pie-trader-local.postman_environment.json`, and pick the environment
+**PIE Trader local**. It sets the local addresses, so the collections need no
+editing, and a login that lasts 8 hours. Run the line again for a new one.
+
+`/api/risk` needs an approved amount. Save it in the UI, or:
+
+```bash
+KEY=$(sed -n 's/^PIE_RISK_KEY=//p' infrastructure/.env)
+WHO=$(sed -n 's/^PIE_TRADING_CLIENT=//p' backend/pietrader-gateway/.env)
+curl -X PUT "localhost:8081/api/risk/clients/$WHO/approval" -H "X-Risk-Key: $KEY" \
+  -H "Content-Type: application/json" -d '{"approvedInr":200000}'
+```
+
 ## 5. Configure and run `ui/`
 
 ```bash

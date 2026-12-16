@@ -323,6 +323,7 @@ class FullPipelineTest {
         price("near", 50);
         assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "SELL").getErrorMessage()).contains("only buys");
         assertThat(orchestrator.forceExecute("NIFTY", "23050 PE", "BUY").getErrorMessage()).contains("No live price");
+        assertThat(prices.liveOption("NIFTY", "23000PE", null)).isEqualTo(prices.liveOption("NIFTY", "23000 PE", null)).isPresent();
         for (String live : List.of("MANUAL", "SEMI_AUTO", "AUTO")) {
             mode.setMode(live);
             consumer.consume(plan(3));

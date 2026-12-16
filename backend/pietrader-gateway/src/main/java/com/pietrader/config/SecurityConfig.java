@@ -1,5 +1,6 @@
 package com.pietrader.config;
 
+import jakarta.servlet.DispatcherType;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -66,6 +67,8 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                // Otherwise every failure inside an allowed request shows up as an empty 403.
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 
                 // ── Public ────────────────────────────────────────────────
                 .requestMatchers(HttpMethod.GET, "/", "/health", "/actuator/health").permitAll()

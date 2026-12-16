@@ -97,7 +97,8 @@ public class MarketStateBuilder {
 
     /** Empty unless the broker sent a price in the last 10 seconds. With no expiry given, the nearest after today wins. */
     public Optional<LiveOption> liveOption(String symbol, String strike, LocalDate expiry) {
-	String[] parts = strike == null ? new String[0] : strike.trim().split("\\s+");
+	// "26000 CE" or "26000CE"
+	String[] parts = strike == null ? new String[0] : strike.trim().split("\\s+|(?<=\\d)(?=[A-Za-z])");
 	if (parts.length != 2) return Optional.empty();
 	long oldest = System.currentTimeMillis() - MAX_PRICE_AGE_MS;
 	LocalDate today = LocalDate.now(IST);

@@ -56,6 +56,18 @@ class OptionServiceImplTest {
     }
 
     @Test
+    @DisplayName("\"No data\" from Python is passed on, but never kept as a signal")
+    void noDataIsNotASignal() {
+        String none = "{\"error\":\"No option chain data\",\"symbol\":\"NIFTY\"}";
+        when(client.getOptionSummary(SYMBOL)).thenReturn(none);
+
+        assertThat(service.getOptionSummary(SYMBOL)).isEqualTo(none);
+        assertThat(service.triggerAnalyticsCycle(SYMBOL)).isEqualTo(none);
+        verify(stateManager, never()).cacheSignal(any(), any());
+        verifyNoInteractions(tradeSignalService);
+    }
+
+    @Test
     @DisplayName("getOptionSummary: never calls ExecutionService, even repeatedly")
     void getOptionSummary_neverTriggersExecution() {
         when(client.getOptionSummary(SYMBOL)).thenReturn(ANALYTICS_JSON);

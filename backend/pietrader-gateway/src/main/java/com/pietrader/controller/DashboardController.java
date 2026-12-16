@@ -288,12 +288,12 @@ public class DashboardController {
         boolean placed = !"FAILED".equals(order.getStatus());
         return ResponseEntity.ok(Map.of(
                 "status",     placed ? "OK" : "FAILED",
-                "message",    placed ? "" : order.getErrorMessage(),
+                "message",    placed || order.getErrorMessage() == null ? "" : order.getErrorMessage(),
                 "orderId",    placed ? order.getOrderId() : "",
                 "symbol",     symbol,
                 "strike",     strike,
                 "direction",  direction,
-                "entryPrice", order.getPrice(),
+                "entryPrice", order.getPrice() == null ? 0.0 : order.getPrice(),
                 "mode",       modeManager.currentMode().name(),
                 "timestamp",  System.currentTimeMillis()
         ));
