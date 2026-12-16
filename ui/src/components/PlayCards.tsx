@@ -7,12 +7,15 @@ const EVIDENCE: [string, string][] = [
   ['confirmation', 'Break of structure'],
   ['volume_spread', 'Volume agrees'],
   ['liquidity_sweep', 'Liquidity sweep'],
+  ['bias', 'Day, week and month bias'],
+  ['session_flow', 'Session flow'],
   ['daily_trend', 'Daily trend'],
   ['weekly_trend', 'Weekly trend'],
   ['discount_or_premium', 'Good side of the range'],
   ['fair_value_gap', 'Unfilled fair value gap'],
   ['fii_dii', 'FII and DII'],
 ];
+const BIAS: Record<string, string> = { CE: 'up', PE: 'down' };
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const time = (iso: string) => iso.slice(11, 16);
 
@@ -105,6 +108,13 @@ const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
           );
         })}
       </div>
+      {detail.context && (
+        <p className="text-xs">
+          {detail.context.session ? `Session ${detail.context.session}` : 'Between sessions'} · Bias:{' '}
+          {(['day', 'week', 'month'] as const).map((k) => `${k} ${BIAS[detail.context?.bias[k] ?? ''] ?? 'not clear'}`).join(', ')} · India VIX{' '}
+          {detail.context.vix == null ? 'not known' : `${detail.context.vix.toFixed(2)} (${detail.context.mood})`}
+        </p>
+      )}
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {EVIDENCE.map(([key, label]) => {
           const v = detail.evidence[key];

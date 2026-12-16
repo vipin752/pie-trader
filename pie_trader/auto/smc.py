@@ -42,9 +42,11 @@ class Zone:
 class SMC:
     structure: Structure
     max_zones: int = 12
+    gap_required: bool = False  # an order block counts only with a fair value gap right after it
     fvgs: list = field(default_factory=list)
     obs: list = field(default_factory=list)
     _i: int = -1
+    _waiting: list = field(default_factory=list)  # breaks whose gap may still form on the next candle
 
     # ── per-candle update; call AFTER structure.update(c) ──
     def update(self, c: Candle, events: list) -> None:
@@ -63,6 +65,12 @@ class SMC:
             if ev.kind not in ("BOS", "CHOCH"):
                 continue
             rng = range(i - 1, max(i - 15, 0), -1)
+            if self.gap_required:
+                up = ev.direction == "up"
+                j = next((k for k in rng if (cs[k].close < cs[k].open if up else cs[k].close > cs[k].open)), None)
+                if j is not None:
+                    self._waiting.append((i, j, ev.direction))
+                continue
             if ev.direction == "up":
                 j = next((k for k in rng if cs[k].close < cs[k].open), None)
                 if j is not None:
@@ -71,6 +79,7 @@ class SMC:
                 j = next((k for k in rng if cs[k].close > cs[k].open), None)
                 if j is not None:
                     self._add(self.obs, Zone("OB", "down", cs[j].high, cs[j].low, j))
+        self._with_gap(cs, i)
         # zone lifecycle
         for z in self.fvgs + self.obs:
             if z.invalidated or z.created_idx == i:
@@ -89,6 +98,18 @@ class SMC:
                     z.invalidated = True
                 elif c.high >= z.bottom:
                     z.mitigated = True
+
+    def _with_gap(self, cs, i) -> None:
+        """Without a gap after the last opposite candle, the next candle that has one takes its place."""
+        still = []
+        for at, j, direction in self._waiting:
+            k = next((k for k in range(j, min(at, i - 1)) if
+                      (cs[k].high < cs[k + 2].low if direction == "up" else cs[k].low > cs[k + 2].high)), None)
+            if k is not None:
+                self._add(self.obs, Zone("OB", direction, cs[k].high, cs[k].low, k))
+            elif i == at:
+                still.append((at, j, direction))
+        self._waiting = still
 
     def _add(self, lst, z: Zone):
         lst.append(z)

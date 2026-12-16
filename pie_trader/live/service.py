@@ -7,6 +7,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 from ..auto.candles import Candle
+from .context import Vix
 from .finder import Finder, Setup
 from .options import OptionBook
 from .plays import Outcome, choose_play, probabilities
@@ -15,6 +16,7 @@ log = logging.getLogger(__name__)
 INDIA = ZoneInfo("Asia/Kolkata")
 OPEN, CLOSE = dt.time(9, 15), dt.time(15, 30)
 WARM_UP = dt.timedelta(days=120)   # enough weeks for the weekly trend
+VIX = "INDIA VIX"
 VALID_FOR = dt.timedelta(minutes=5)
 
 
@@ -22,9 +24,9 @@ def now_india() -> dt.datetime:
     return dt.datetime.now(INDIA).replace(tzinfo=None)
 
 
-def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
+def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None, vix: Vix | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
     """Every setup the finder would have taken over these candles, with its outcome."""
-    finder, running, finished = Finder(symbol, fii_dii=fii_dii), [], []
+    finder, running, finished = Finder(symbol, fii_dii=fii_dii, vix=vix), [], []
     for c in candles:
         new, still = finder.on_candle(c), []
         for o in running:
@@ -47,6 +49,7 @@ class Intelligence:
         self.counted: tuple[dt.datetime, float] | None = None  # … and up to which minute it is in our candles
         self.book = OptionBook()
         self.lock = threading.RLock()
+        self.vix: tuple[dt.datetime, float] | None = None
         self.minute: Candle | None = None
         self.running: list[Outcome] = []
         self.rebuild()
@@ -54,10 +57,10 @@ class Intelligence:
     def rebuild(self) -> None:
         """Start again from the stored candles; used at start and after a backfill."""
         with self.lock:
-            fii_dii = self.store.fii_dii()
-            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii)
+            fii_dii, vix = self.store.fii_dii(), Vix(self.store.candles(VIX))
+            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii, vix)
             self.store.replace_history(self.symbol, finished)
-            self.finder = Finder(self.symbol, fii_dii=fii_dii)
+            self.finder = Finder(self.symbol, fii_dii=fii_dii, vix=vix)
             recent = self.store.candles(self.symbol, self.clock() - WARM_UP)
             for c in recent:
                 self.finder.on_candle(c)
@@ -96,6 +99,11 @@ class Intelligence:
         with self.lock:
             self.book.on_tick(self.symbol, expiry, strike, opt, ltp, bid, ask, at)
 
+    def on_vix(self, value: float, at: dt.datetime) -> None:
+        if value > 0:
+            with self.lock:
+                self.vix = at, value
+
     def on_future_volume(self, total_today: float, at: dt.datetime) -> None:
         with self.lock:
             self.traded = at.date(), total_today
@@ -111,6 +119,9 @@ class Intelligence:
     def _close_minute(self) -> None:
         c, self.minute = self.minute, None
         c.volume = self._volume(c.ts)
+        if self.vix and self.vix[0] >= c.ts:
+            self.finder.vix.add(c.ts, self.vix[1])
+            self.store.save_candles(VIX, [Candle(c.ts, *[self.vix[1]] * 4)])
         if self.last and c.ts <= self.last:
             return  # already known from the backfill
         self.store.save_candles(self.symbol, [c])

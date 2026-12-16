@@ -270,9 +270,13 @@ It creates its own tables in the `intelligence` schema.
 
 1. Each Angel One login sends 180 days of one-minute NIFTY candles to Python,
    then live prices.
-2. `pie_trader/live/finder.py` looks for a fresh 15-minute order block that price
-   comes back to, and a 3 or 5-minute break of structure away from it. The stop
+2. `pie_trader/live/finder.py` looks for a fresh 15-minute order block, with a
+   fair value gap right after it, that price comes back to, and a 3 or 5-minute break of structure away from it. The stop
    goes beyond the block, and the next level must be at least three times as far.
+   `pie_trader/live/context.py` adds the day, week and month bias, the session
+   (9:15–10:30, 11:30–13:00, 13:30–15:00) and India VIX (normal below 16,
+   aggressive from 16). Bias and session count in the score. VIX is only shown
+   and stored.
 3. `pie_trader/live/options.py` checks the option's own chart and picks a strike
    whose stop risks at most 10% of its price.
    Volume comes from the near-month NIFTY future, because the index has none.

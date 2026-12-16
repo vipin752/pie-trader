@@ -77,7 +77,9 @@ export interface PlayCard {
   side: 'CE' | 'PE';
   found_at: string;
   score: number;
-  detail: { plays: number[]; evidence: Record<string, boolean | null> };
+  detail: { plays: number[]; evidence: Record<string, boolean | null>;
+    context?: { bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>; session: number | null; vix: number | null; mood: string | null } | null;
+  };
   card: {
     traded: boolean;
     reason: string;

@@ -12,6 +12,7 @@ from pie_trader.auto.candles import Candle
 from pie_trader.auto.smc import SMC
 from pie_trader.auto.structure import Structure
 from pie_trader.auto.options import OptionContract, bs_price
+from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
 from pie_trader.live.options import OptionBook, implied_volatility
 from pie_trader.live.plays import MIN_HISTORY, Outcome, choose_play, probabilities
@@ -168,6 +169,73 @@ def test_a_gap_is_ignored_once_filled(low, close, filled):
         assert gap.direction == ("down" if flip else "up") and gap.filled is filled
 
 
+@pytest.mark.parametrize("candles,expected", [
+    # (open, high, low, close); the break is at the last candle or the one before
+    ([(100, 110, 99, 108), (108, 109, 104, 105), (105, 108, 104.5, 107.5), (109.5, 115, 109.4, 114)], (109, 104)),         # gap right after it
+    ([(100, 110, 99, 108), (108, 109, 104, 105), (105, 106, 104.5, 105.5), (107, 112, 106, 111.5), (112, 118, 111, 117)], (106, 104.5)),  # shifted
+    ([(100, 110, 99, 108), (108, 109, 104, 105), (105, 109, 104.5, 108.5), (108.5, 112, 108, 111.5), (111, 112, 108.5, 110)], None),       # no gap at all
+])
+def test_an_order_block_needs_a_gap(candles, expected):
+    for flip in (False, True):
+        st = Structure(1, 1)
+        smc, i = SMC(st, gap_required=True), 0
+        for o, h, l, c in [(100, 105, 98, 101)] + candles:
+            if flip:
+                o, h, l, c = 300 - o, 300 - l, 300 - h, 300 - c
+            bar = Candle(T + dt.timedelta(minutes=15 * i), o, h, l, c)
+            smc.update(bar, st.update(bar))
+            i += 1
+        want = None if expected is None else tuple(sorted((300 - expected[0], 300 - expected[1]), reverse=True)) if flip else expected
+        assert (smc.obs and (smc.obs[0].top, smc.obs[0].bottom) or None) == want
+
+
+# ── bias, sessions and VIX ──
+def test_candle_bias_follows_a_close_and_turns_after_a_sweep():
+    c = lambda h, l, close: Candle(T, close, h, l, close)
+    day = c(110, 100, 105)
+    assert [candle_bias(day, x) for x in (c(115, 104, 112), c(115, 104, 108), c(108, 95, 98), c(108, 95, 103), c(108, 102, 104), c(115, 95, 105))] \
+        == ["CE", "PE", "PE", "CE", None, None]
+    f = Flow()
+    for d, (h, l, close) in ((14, (110, 100, 105)), (15, (115, 104, 112)), (16, (1, 1, 1))):
+        f.update(Candle(dt.datetime(2026, 12, d, 9, 15), close, h, l, close))
+    assert f.bias == {"day": "CE", "week": None, "month": None} and f.supports("CE") and not f.supports("PE")
+
+
+def test_sessions_and_vix():
+    assert [session(dt.time(*t)) for t in ((9, 15), (10, 30), (10, 31), (12, 0), (13, 15), (14, 0), (15, 1))] == [1, 1, None, 2, None, 3, None]
+    assert [mood(v) for v in (None, 15.9, 16.0, 21)] == [None, "normal", "aggressive", "aggressive"]
+    v = Vix([Candle(T, 14, 14, 14, 14)])
+    v.add(T + dt.timedelta(minutes=5), 17)
+    assert (v.at(T - dt.timedelta(minutes=1)), v.at(T), v.at(T + dt.timedelta(hours=1)), v.at(T + dt.timedelta(days=1))) == (None, 14, 17, None)
+
+
+def day(*path):
+    t = Today()
+    for hhmm, price in path:
+        t.update(Candle(dt.datetime.combine(T.date(), dt.time(*divmod(hhmm, 100))), price, price, price, price))
+    return lambda side, hhmm: t.supports(side, dt.datetime.combine(T.date(), dt.time(*divmod(hhmm, 100))))
+
+
+def test_session_flow_open_low_high_then_a_pullback_that_holds():
+    rising = [(915, 100), (925, 95), (1000, 110)]
+    assert day(*rising)("CE", 1001) is True and day(*rising)("PE", 1001) is False
+    assert day((915, 100), (925, 105), (1000, 90))("PE", 1001) is True           # open-high-low
+    held = rising + [(1035, 112), (1200, 103), (1335, 113)]
+    assert day(*held)("CE", 1336) is True and day(*held)("CE", 1315) is False     # between sessions
+    assert day(*rising, (1035, 108), (1200, 94))("CE", 1201) is False             # the pullback broke the morning low
+    assert day((915, 100))("CE", 920) is None
+
+
+def test_live_vix_is_kept_by_the_minute():
+    clock, store = [T], Memory()
+    svc = Intelligence("NIFTY", store, lambda p: None, clock=lambda: clock[0])
+    svc.on_index_price(100, T)
+    svc.on_vix(15.2, T + dt.timedelta(seconds=20))
+    clock[0] = T + dt.timedelta(minutes=1, seconds=3)
+    svc.tick_clock()
+    assert svc.finder.vix.at(clock[0]) == 15.2 and [c.close for c in store.saved] == [15.2, 100]
+
+
 # ── probability is measured or absent ──
 def history(n, hits, score=55):
     return [(score, {p: {"r": 2.0 if i < hits else -1.0, "hit": i < hits} for p in ("3", "6", "10")}) for i in range(n)]
@@ -234,6 +302,8 @@ def test_volume_is_evidence_only_when_it_is_known(year):
             seen += f.on_candle(Candle(c.ts, c.open, c.high, c.low, c.close, 1000 * rnd.lognormvariate(0, 0.7)))
     assert {s.evidence["volume_spread"] for s in seen} == {True, False} and all(s.volume["relative"] > 0 for s in seen)
     assert {s.evidence["fair_value_gap"] for s in seen} == {True, False}
+    assert all(s.context["vix"] is None and set(s.context["bias"]) == {"day", "week", "month"} for s in seen)
+    assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} >= {True, False}
     s = setup(evidence={k: None if k == "volume_spread" else True for k in WEIGHTS})
     assert s.score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 80
 

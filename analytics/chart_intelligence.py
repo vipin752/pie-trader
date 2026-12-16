@@ -15,7 +15,7 @@ import time
 from kafka_utils.kafka_producer import KafkaProducerService
 from kafka_utils.topics import TRADE_PLANS_TOPIC, TRADE_STRUCTURE_TOPIC
 from pie_trader.auto.candles import Candle
-from pie_trader.live.service import INDIA, Intelligence, now_india
+from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
 
 logger = logging.getLogger(__name__)
@@ -61,14 +61,18 @@ class ChartIntelligence:
         self._producer.flush()
 
     def on_tick(self, tick: dict) -> None:
-        engine = self._engines.get(tick["symbol"].upper())
-        if engine is None:
+        symbol = tick["symbol"].upper()
+        engine = self._engines.get(symbol)
+        if engine is None and symbol != VIX:
             return
         now = now_india()
         at = dt.datetime.fromtimestamp(tick["timestamp"] / 1000, INDIA).replace(tzinfo=None)
         if abs(now - at) > dt.timedelta(seconds=60):
             return  # a price from before the market opened, or a wrong clock
-        if tick["optionType"] == "SPOT":
+        if symbol == VIX:
+            for engine in self._engines.values():
+                engine.on_vix(tick["ltp"], at)
+        elif tick["optionType"] == "SPOT":
             engine.on_index_price(tick["ltp"], at)
         elif tick["optionType"] == "FUT":
             engine.on_future_volume(tick["volume"], at)
@@ -78,13 +82,16 @@ class ChartIntelligence:
 
     def on_history(self, message: dict) -> None:
         """{"symbol", "candles": [[time, open, high, low, close, volume]], "last"}"""
-        if message["symbol"] not in INDICES:
+        symbol = message["symbol"]
+        if symbol not in INDICES and symbol != VIX:
             return
-        while message["symbol"] not in self._engines:
+        while not self._engines:
             time.sleep(1)  # messages keep their order, so wait for the database here
-        self._engines[message["symbol"]].on_history(
-            [Candle(dt.datetime.fromisoformat(t).replace(tzinfo=None), o, h, l, c, v) for t, o, h, l, c, v in message["candles"]],
-            message["last"])
+        candles = [Candle(dt.datetime.fromisoformat(t).replace(tzinfo=None), o, h, l, c, v) for t, o, h, l, c, v in message["candles"]]
+        if symbol == VIX:  # sent before the indices, so their replay already has it
+            next(iter(self._engines.values())).store.save_candles(VIX, candles)
+        else:
+            self._engines[symbol].on_history(candles, message["last"])
 
     def plays(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())

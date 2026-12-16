@@ -83,7 +83,7 @@ public class AngelStartupRunner implements CommandLineRunner {
         }
 
         webSocketClient.connect(allTokens);
-        Thread.ofVirtual().start(() -> { for (String symbol : WATCH_SYMBOLS) history.send(symbol); });
+        Thread.ofVirtual().start(() -> { history.send("INDIA VIX"); for (String symbol : WATCH_SYMBOLS) history.send(symbol); });
         log.info("✅ WebSocket LIVE — {} tokens subscribed → Kafka pie.market.ticks", allTokens.size());
     }
 

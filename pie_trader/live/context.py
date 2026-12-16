@@ -1,0 +1,109 @@
+"""What the market is doing around a setup: the flow of the last finished day,
+week and month, the part of the trading day, and how nervous the market is."""
+from __future__ import annotations
+
+import datetime as dt
+from bisect import bisect_right
+
+from ..auto.candles import Candle, PeriodAggregator, daily_key, monthly_key, weekly_key
+
+# NSE's busy hours. Between them the market mostly waits.
+SESSIONS = ((dt.time(9, 15), dt.time(10, 30)), (dt.time(11, 30), dt.time(13, 0)), (dt.time(13, 30), dt.time(15, 0)))
+CALM_VIX = 16.0
+
+
+def session(t: dt.time) -> int | None:
+    return next((i for i, (start, end) in enumerate(SESSIONS, 1) if start <= t <= end), None)
+
+
+def mood(vix: float | None) -> str | None:
+    return None if vix is None else "normal" if vix < CALM_VIX else "aggressive"
+
+
+def candle_bias(before: Candle, last: Candle) -> str | None:
+    """Closing beyond the earlier candle continues; taking its high or low and
+    closing back inside turns. Inside it, or both sides taken: no opinion."""
+    if last.close > before.high:
+        return "CE"
+    if last.close < before.low:
+        return "PE"
+    took_high, took_low = last.high > before.high, last.low < before.low
+    return None if took_high == took_low else "PE" if took_high else "CE"
+
+
+class Flow:
+    """Bias of the last finished day, week and month."""
+
+    def __init__(self):
+        self._bars = {"day": PeriodAggregator(daily_key), "week": PeriodAggregator(weekly_key), "month": PeriodAggregator(monthly_key)}
+        self._last: dict[str, Candle] = {}
+        self.bias: dict[str, str | None] = dict.fromkeys(self._bars)
+
+    def update(self, c: Candle) -> None:
+        for name, bars in self._bars.items():
+            done = bars.update(c)
+            if done:
+                if name in self._last:
+                    self.bias[name] = candle_bias(self._last[name], done)
+                self._last[name] = done
+
+    def supports(self, side: str) -> bool | None:
+        votes = sum(1 if b == side else -1 for b in self.bias.values() if b)
+        return None if votes == 0 else votes > 0
+
+
+class Today:
+    """The day's path. A rising day opens, makes its low first and then its high
+    (open-low-high-close); a falling day the other way round. The second session
+    usually pulls back, and the third goes on if that pullback held."""
+
+    def __init__(self):
+        self.day = None
+
+    def update(self, c: Candle) -> None:
+        if c.ts.date() != self.day:
+            self.day, self.open, self.close = c.ts.date(), c.open, c.close
+            self.high, self.low = (c.high, c.ts), (c.low, c.ts)
+            self.first = None            # (direction, low, high) of the first session
+        if c.high > self.high[0]:
+            self.high = c.high, c.ts
+        if c.low < self.low[0]:
+            self.low = c.low, c.ts
+        if self.first is None and c.ts.time() >= SESSIONS[0][1]:
+            self.first = self._direction(), self.low[0], self.high[0]
+        self.close = c.close
+
+    def _direction(self) -> str | None:
+        if self.close > self.open and self.low[1] < self.high[1]:
+            return "CE"
+        if self.close < self.open and self.high[1] < self.low[1]:
+            return "PE"
+        return None
+
+    def supports(self, side: str, now: dt.datetime) -> bool | None:
+        part = session(now.time())
+        if part is None:
+            return False
+        if part == 1 or self.first is None:
+            way = self._direction()
+            return None if way is None else way == side
+        way, low, high = self.first
+        if way is None:
+            return None
+        return way == side and (self.low[0] >= low if side == "CE" else self.high[0] <= high)
+
+
+class Vix:
+    """India VIX by the minute."""
+
+    def __init__(self, candles: list[Candle] = ()):
+        self._at, self._value = [c.ts for c in candles], [c.close for c in candles]
+
+    def add(self, at: dt.datetime, value: float) -> None:
+        if not self._at or at > self._at[-1]:
+            self._at.append(at)
+            self._value.append(value)
+
+    def at(self, now: dt.datetime) -> float | None:
+        i = bisect_right(self._at, now) - 1
+        return self._value[i] if i >= 0 and self._at[i].date() == now.date() else None

@@ -1,7 +1,8 @@
 """Finds trades on the index chart.
 
 1. A 15-minute order block: the last opposite candle before a 15-minute break
-   of structure.
+   of structure, with a fair value gap right after it. Without that gap the next
+   candle that has one takes its place.
 2. Price comes back into it for the first time.
 3. A 3 or 5-minute candle then breaks structure away from it. That is the entry.
 4. The stop is beyond the order block. The nearest liquidity must be at least
@@ -20,6 +21,7 @@ from ..auto.candles import Candle
 from ..auto.direction import MarketDirectionEngine
 from ..auto.smc import SMC
 from ..auto.structure import Structure
+from .context import Flow, Today, Vix, mood, session
 from .volume import Reading, VolumeSpread
 
 MIN_R = 3.0
@@ -28,8 +30,8 @@ NAMESPACE = uuid.UUID("6f1d0f0e-7d0c-4a53-9a41-2f1f5d6c7b10")
 # What each piece of evidence adds to the score out of 100. The order block and
 # the confirmation are required, so every setup starts with both.
 WEIGHTS = {
-    "order_block_15m": 15, "confirmation": 10, "volume_spread": 20, "liquidity_sweep": 20, "daily_trend": 10,
-    "weekly_trend": 5, "discount_or_premium": 10, "fair_value_gap": 5, "fii_dii": 5,
+    "order_block_15m": 10, "confirmation": 5, "volume_spread": 20, "liquidity_sweep": 15, "bias": 15, "session_flow": 10,
+    "daily_trend": 5, "weekly_trend": 5, "discount_or_premium": 5, "fair_value_gap": 5, "fii_dii": 5,
 }
 
 
@@ -59,6 +61,7 @@ class Setup:
     far_level: tuple[str, float]
     evidence: dict                   # name → True | False | None (not known)
     volume: dict | None = None       # the confirming candle's volume and size against their averages
+    context: dict | None = None      # day, week and month bias, session, India VIX; shown and stored, not scored by itself
 
     @property
     def id(self) -> str:
@@ -82,7 +85,7 @@ class Setup:
     def detail(self) -> dict:
         return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],
                 "timeframe": self.timeframe, "first_level": list(self.first_level), "far_level": list(self.far_level),
-                "evidence": self.evidence, "volume": self.volume, "plays": self.plays}
+                "evidence": self.evidence, "volume": self.volume, "context": self.context, "plays": self.plays}
 
 
 class Bars:
@@ -118,12 +121,12 @@ class Level:
 
 
 class Levels:
-    """Highs and lows of yesterday, the last five days and last week, with sweeps."""
+    """Highs and lows of yesterday, the last five days, last week and last month, with sweeps."""
 
     def __init__(self):
         self.days: deque = deque(maxlen=5)  # finished days: (high, low)
-        self.day = self.week = None
-        self.today, self.this_week, self.last_week = None, None, None
+        self.day = self.week = self.month = None
+        self.today = self.this_week = self.last_week = self.this_month = self.last_month = None
         self.levels: list[Level] = []
 
     def update(self, c: Candle) -> list[Level]:
@@ -134,6 +137,9 @@ class Levels:
             week = c.ts.date().isocalendar()[:2]
             if week != self.week:
                 self.last_week, self.this_week, self.week = self.this_week, None, week
+            month = (c.ts.year, c.ts.month)
+            if month != self.month:
+                self.last_month, self.this_month, self.month = self.this_month, None, month
             self.day, self.today = c.ts.date(), None
             self._rebuild()
         swept = []
@@ -141,7 +147,7 @@ class Levels:
             if not lv.swept and (c.high > lv.price > c.close if lv.top else c.low < lv.price < c.close):
                 lv.swept = True
                 swept.append(lv)
-        for box in ("today", "this_week"):
+        for box in ("today", "this_week", "this_month"):
             hi, lo = getattr(self, box) or (c.high, c.low)
             setattr(self, box, [max(hi, c.high), min(lo, c.low)])
         return swept
@@ -154,6 +160,8 @@ class Levels:
             self._pair("5-day", max(d[0] for d in self.days), min(d[1] for d in self.days))
         if self.last_week:
             self._pair("Last week", *self.last_week)
+        if self.last_month:
+            self._pair("Last month", *self.last_month)
 
     def _pair(self, name, high, low):
         self.levels += [Level(f"{name} high", high, True), Level(f"{name} low", low, False)]
@@ -195,12 +203,13 @@ def _key(z) -> tuple:
 
 
 class Finder:
-    def __init__(self, symbol: str, cfg: FinderConfig | None = None, fii_dii: dict | None = None):
+    def __init__(self, symbol: str, cfg: FinderConfig | None = None, fii_dii: dict | None = None, vix: Vix | None = None):
         self.symbol, self.cfg = symbol, cfg or FinderConfig()
         self.fii_dii = fii_dii if fii_dii is not None else {}
         self.bars = {tf: Bars(tf) for tf in (3, 5, 15)}
         self.chart = {tf: Structure(2, 2) for tf in (3, 5, 15)}
-        self.smc = SMC(self.chart[15])
+        self.smc = SMC(self.chart[15], gap_required=True)
+        self.flow, self.today, self.vix = Flow(), Today(), vix or Vix()
         self.direction = MarketDirectionEngine(timeframes=("D", "W"))
         self.vsa = {tf: VolumeSpread() for tf in (3, 5)}
         self.trails = (Trail("CE"), Trail("PE"))
@@ -215,6 +224,8 @@ class Finder:
         """Feed every one-minute candle in order."""
         end = c.ts + dt.timedelta(minutes=1)
         self.direction.update(c)
+        self.flow.update(c)
+        self.today.update(c)
         for lv in self.levels.update(c):
             self.sweeps.append((end, "PE" if lv.top else "CE", f"{lv.name} swept"))
         self._track_blocks(c)
@@ -300,6 +311,7 @@ class Finder:
 
         self.done.add(_key(z))
         swept = next((n for t, s, n in reversed(self.sweeps) if s == side and now - t <= dt.timedelta(minutes=cfg.sweep_minutes)), None)
+        vix = self.vix.at(now)
         mid = (z.top + z.bottom) / 2
         discount = self.smc.in_discount(mid)
         return Setup(self.symbol, side, now, entry, stop, (z.bottom, z.top), tap.since, tf, ahead[0], ahead[-1], {
@@ -307,12 +319,15 @@ class Finder:
             "confirmation": True,
             "volume_spread": volume and (volume.supports(side) or tap.rejected),
             "liquidity_sweep": swept is not None,
+            "bias": self.flow.supports(side),
+            "session_flow": self.today.supports(side, now),
             "daily_trend": None if daily is None else True,
             "weekly_trend": None if weekly is None else weekly == side,
             "discount_or_premium": None if discount is None else discount == up,
             "fair_value_gap": tap.gap,
             "fii_dii": self._institutions(side, now.date()),
-        }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength})
+        }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength},
+            {"bias": dict(self.flow.bias), "session": session(now.time()), "vix": vix, "mood": mood(vix)})
 
     def _no(self, reason: str) -> None:
         self.why_not[reason] += 1

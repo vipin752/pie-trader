@@ -34,10 +34,11 @@ def test_prices_reach_the_right_chart(monkeypatch):
     s.on_tick(tick())
     s.on_tick(tick(optionType="SPOT", expiry=None, ltp=26010))
     s.on_tick(tick(optionType="FUT", volume=4200000))
+    s.on_tick(tick(optionType="SPOT", symbol="INDIA VIX", ltp=14.5))
     s.on_tick(tick(symbol="BANKNIFTY"))
     s.on_tick(tick(at=NOW - dt.timedelta(minutes=2)))
     assert e.calls == [("on_option_price", (dt.date(2026, 12, 22), 26000, "CE", 150.0, 149.9, 150.1, NOW)), ("on_index_price", (26010.0, NOW)),
-                       ("on_future_volume", (4200000, NOW))]
+                       ("on_future_volume", (4200000, NOW)), ("on_vix", (14.5, NOW))]
 
 
 def test_history_is_read_as_indian_time(monkeypatch):
@@ -45,6 +46,9 @@ def test_history_is_read_as_indian_time(monkeypatch):
     s.on_history({"symbol": "NIFTY", "candles": [["2026-12-15T09:15:00+05:30", 1, 2, 0.5, 1.5, 0]], "last": True})
     s.on_history({"symbol": "OTHER", "candles": [], "last": True})
     (name, (candles, last)), = e.calls
+    e.store = Engine()
+    s.on_history({"symbol": "INDIA VIX", "candles": [["2026-12-15T09:15:00+05:30", 14, 15, 13, 14.5, 0]], "last": False})
+    assert e.store.calls[0][0] == "save_candles" and e.store.calls[0][1][0] == "INDIA VIX" and len(e.calls) == 1
     assert name == "on_history" and last and candles[0].ts == dt.datetime(2026, 12, 15, 9, 15) and candles[0].high == 2
 
 
