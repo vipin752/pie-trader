@@ -58,7 +58,20 @@ import {
   finishConnection,
   livePricesFor,
 } from './server/broker/connections';
-import { IdentityServiceError, isRegistrationConfigured, registerUser } from './server/identity/keycloakAdmin';
+import { IdentityServiceError, isRegistrationConfigured } from './server/identity/keycloakAdmin';
+import {
+  enterCode,
+  newBrowserToken,
+  register,
+  resendCode,
+  resumeVerification,
+  suspendUnverified,
+  VerificationError,
+  verificationState,
+  VERIFY_WITHIN_HOURS,
+} from './server/identity/emailVerification';
+import { isMailConfigured } from './server/mail/mailer';
+import { migrate } from './server/store/db';
 import { dailyLossLimitInr } from './src/engine/approvedCapital';
 import { sendApproval, syncApprovals } from './server/risk/riskEngine';
 import { applyToLimits, parseProfile } from './server/profile/traderProfile';
@@ -148,6 +161,30 @@ async function checkSession(req: Request): Promise<SessionCheck> {
   }
 }
 
+const deskQueue = new Map<string, Promise<void>>();
+
+/** One change at a time per user: a route reads the desk, decides, then saves,
+ * and a double click must not decide twice on the same numbers. */
+function oneAtATime(req: Request, res: Response, next: NextFunction): void {
+  if (req.method === 'GET') {
+    next();
+    return;
+  }
+  const { userId } = getAuthenticatedUserId(req);
+  const turn = (deskQueue.get(userId) ?? Promise.resolve()).then(
+    () =>
+      new Promise<void>((done) => {
+        res.once('close', done);
+        if (res.destroyed) done();
+        else next();
+      })
+  );
+  deskQueue.set(userId, turn);
+  void turn.then(() => {
+    if (deskQueue.get(userId) === turn) deskQueue.delete(userId);
+  });
+}
+
 async function requireAuthMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const check = await checkSession(req);
@@ -165,14 +202,14 @@ async function requireAuthMiddleware(req: Request, res: Response, next: NextFunc
   }
 }
 
-function canUseWorkspace(session: UserSession, access: SessionAccess): boolean {
+async function canUseWorkspace(session: UserSession, access: SessionAccess): Promise<boolean> {
   if (isOwner(access.permissions)) return true;
-  return access.permissions.includes(WORKSPACE_PERMISSION) && !hasExpired(session.email.trim().toLowerCase());
+  return access.permissions.includes(WORKSPACE_PERMISSION) && !(await hasExpired(session.email.trim().toLowerCase()));
 }
 
-function requirePlan(req: Request, res: Response, next: NextFunction): void {
+async function requirePlan(req: Request, res: Response, next: NextFunction): Promise<void> {
   const { authSession, access } = req as AuthenticatedRequest;
-  if (authSession && access && canUseWorkspace(authSession, access)) {
+  if (authSession && access && (await canUseWorkspace(authSession, access))) {
     next();
     return;
   }
@@ -194,6 +231,10 @@ function handle(route: (req: Request, res: Response) => Promise<void>) {
     try {
       await route(req, res);
     } catch (err) {
+      if (err instanceof VerificationError) {
+        res.status(err.statusCode).json({ error: err.message, needsNewCode: err.needsNewCode });
+        return;
+      }
       if (err instanceof SubscriptionError || err instanceof GatewayError) {
         res.status(err.statusCode).json({ error: err.message });
         return;
@@ -225,7 +266,7 @@ app.get('/api/health', (_req, res) => {
 
 // ---------- Sign-in (OIDC code flow with PKCE, see server/auth/authService.ts) ----------
 app.get('/api/auth/options', (_req: Request, res: Response) => {
-  res.json({ signInReady: isLoginConfigured(), registrationReady: isRegistrationConfigured() });
+  res.json({ signInReady: isLoginConfigured(), registrationReady: isRegistrationConfigured() && isMailConfigured() });
 });
 
 app.get('/api/auth/login', (req: Request, res: Response) => {
@@ -246,10 +287,22 @@ app.get('/api/auth/oauth/oidc/callback', async (req: Request, res: Response) => 
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
   const result = await completeLogin({ code: text(req.query.code), state: text(req.query.state), cookieHeader: req.headers.cookie });
   if (result.ok === false) {
+    if (result.reason === 'unverified' && result.unverified) {
+      const token = newBrowserToken();
+      try {
+        await resumeVerification(result.unverified, token);
+        res.setHeader('Set-Cookie', verifyCookie(token, req));
+        res.redirect(303, '/?verify=1');
+        return;
+      } catch (err) {
+        console.error('No code for an unverified sign-in:', err instanceof Error ? err.message : err);
+      }
+    }
     res.redirect(303, `/?signin=${result.reason}`);
     return;
   }
-  authoritativeDb.updateUserDesk(result.session.email, (cur) => ({
+  await authoritativeDb.activateAccount(result.session.email, result.session.displayName, result.userId);
+  await authoritativeDb.updateUserDesk(result.session.email, (cur) => ({
     ...cur,
     auditLogs: [
       {
@@ -270,13 +323,17 @@ app.get('/api/auth/oauth/oidc/callback', async (req: Request, res: Response) => 
 // ---------- Registration: PIE Trader's own form, with the account kept in Keycloak ----------
 /** Change this whenever the wording in src/components/RegisterForm.tsx changes. */
 const CONSENT_VERSION = '2026-12';
-const registrationByAddress = new RateLimiter(10, 60 * 60 * 1000);
-const registrationByEmail = new RateLimiter(3, 60 * 60 * 1000);
+const registrationByAddress = new RateLimiter(20, 60 * 60 * 1000);
+/** Ties a code to the browser that asked for it. */
+const VERIFY_COOKIE = 'pie_verify';
+const verifyCookie = (token: string, req: Request) =>
+  cookie(VERIFY_COOKIE, token, { secure: isSecure(req), maxAgeMs: token ? VERIFY_WITHIN_HOURS * 60 * 60 * 1000 : 0, path: '/api/account' });
+const verifyToken = (req: Request) => readCookie(req.headers.cookie, VERIFY_COOKIE);
 
 app.post(
   '/api/account/register',
   handle(async (req, res) => {
-    if (!isRegistrationConfigured()) {
+    if (!isRegistrationConfigured() || !isMailConfigured()) {
       res.status(503).json({ error: 'Registration is not set up yet.' });
       return;
     }
@@ -297,17 +354,44 @@ app.post(
       res.status(400).json({ error: problem });
       return;
     }
-    if (!registrationByAddress.allow(req.ip ?? 'unknown') || !registrationByEmail.allow(email)) {
+    if (!registrationByAddress.allow(req.ip ?? 'unknown') ) {
       res.status(429).json({ error: 'Too many attempts. Try again in an hour.' });
       return;
     }
-    const [firstName, ...rest] = name.split(' ');
-    await registerUser({ email, password: password as string, firstName, lastName: rest.join(' ') || firstName, returnUrl: `${resolveAppBaseUrl(req)}/` });
-    authoritativeDb.saveRegistration({ email, name, mobile, registeredAt: new Date().toISOString(), consentVersion: CONSENT_VERSION });
-    // The same answer for a new and an existing email.
-    res.status(202).json({
-      message: 'Open the link in the email we sent you to verify your address, then sign in. If you already have an account, sign in or use Forgot password.',
-    });
+    const token = newBrowserToken();
+    // The same answer for a new and an existing email, so nobody can find out
+    // who has an account.
+    const state = await register({ email, name, mobile, password: password as string, consentVersion: CONSENT_VERSION }, token);
+    res.setHeader('Set-Cookie', verifyCookie(token, req));
+    res.status(202).json(state);
+  })
+);
+
+app.get(
+  '/api/account/verification',
+  handle(async (req, res) => {
+    res.json(await verificationState(verifyToken(req)));
+  })
+);
+
+app.post(
+  '/api/account/resend',
+  handle(async (req, res) => {
+    res.json(await resendCode(verifyToken(req)));
+  })
+);
+
+app.post(
+  '/api/account/verify',
+  handle(async (req, res) => {
+    const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\s/g, '') : '';
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Enter the 6-digit code from the email.' });
+      return;
+    }
+    await enterCode(verifyToken(req), code);
+    res.setHeader('Set-Cookie', verifyCookie('', req));
+    res.json({ ok: true });
   })
 );
 
@@ -317,10 +401,10 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     res.status(check.status).json({ error: check.error });
     return;
   }
-  const onboarding = authoritativeDb.getOnboarding(check.session.email);
+  const onboarding = await authoritativeDb.getOnboarding(check.session.email);
   res.json({
     session: check.session,
-    hasWorkspace: canUseWorkspace(check.session, check.access),
+    hasWorkspace: await canUseWorkspace(check.session, check.access),
     isOwner: isOwner(check.access.permissions),
     // Profiles saved before the approved amount existed have to add it.
     hasProfile: Boolean(onboarding.profiles.at(-1)?.approvedCapitalInr),
@@ -352,6 +436,7 @@ app.use(
   requireAuthMiddleware,
   requirePlan
 );
+app.use(['/api/desk', '/api/profile'], oneAtATime);
 
 // ---------- Plans: any signed-in user ----------
 function accountOf(req: Request): Account {
@@ -366,8 +451,8 @@ app.use('/api/subscription', requireAuthMiddleware, (req: Request, res: Response
   res.status(409).json({ error: 'This login has no account ID. Sign out and in again.' });
 });
 
-app.get('/api/subscription', (req: Request, res: Response) => {
-  const current = authoritativeDb.getSubscription(accountOf(req).email);
+app.get('/api/subscription', async (req: Request, res: Response) => {
+  const current = await authoritativeDb.getSubscription(accountOf(req).email);
   res.json({
     plans: PLANS.map((plan) => ({
       ...plan,
@@ -416,20 +501,20 @@ app.post(
 );
 
 // ---------- Trader profile ----------
-app.get('/api/profile', (req: Request, res: Response) => {
-  const { profiles } = authoritativeDb.getOnboarding(getAuthenticatedUserId(req).userId);
+app.get('/api/profile', async (req: Request, res: Response) => {
+  const { profiles } = await authoritativeDb.getOnboarding(getAuthenticatedUserId(req).userId);
   res.json({ profile: profiles.at(-1) ?? null });
 });
 
 app.post('/api/profile', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const approvedBefore = authoritativeDb.getOnboarding(userId).profiles.at(-1)?.approvedCapitalInr;
+  const approvedBefore = (await authoritativeDb.getOnboarding(userId)).profiles.at(-1)?.approvedCapitalInr;
   const parsed = parseProfile(req.body, approvedBefore);
   if (parsed.ok === false) {
     res.status(400).json({ error: parsed.error });
     return;
   }
-  const { ledger } = authoritativeDb.getOrCreateUserDesk(userId);
+  const { ledger } = await authoritativeDb.getOrCreateUserDesk(userId);
   if (parsed.value.approvedCapitalInr < ledger.deployedCapitalInr + ledger.reservedCapitalInr) {
     res.status(409).json({ error: 'Open trades already use more than this amount. Close them first, then lower it.' });
     return;
@@ -445,9 +530,9 @@ app.post('/api/profile', async (req: Request, res: Response) => {
     });
     return;
   }
-  const profile = authoritativeDb.addProfileVersion(userId, parsed.value);
+  const profile = await authoritativeDb.addProfileVersion(userId, parsed.value);
   const dailyLoss = dailyLossLimitInr(profile.approvedCapitalInr);
-  authoritativeDb.updateUserDesk(userId, (cur) => ({
+  await authoritativeDb.updateUserDesk(userId, (cur) => ({
     ...cur,
     limits: { ...applyToLimits(cur.limits, RISK_PROFILE_PRESETS[profile.riskPreference], profile), dailyLossLimitInr: dailyLoss },
     deploymentConfig:
@@ -472,11 +557,11 @@ app.post('/api/profile', async (req: Request, res: Response) => {
 // ---------- Broker connections: each trader's own accounts ----------
 const BROKER_COOKIE = 'pie_broker';
 
-app.get('/api/brokers', (req: Request, res: Response) => {
-  res.json(describeConnections(getAuthenticatedUserId(req).userId));
+app.get('/api/brokers', async (req: Request, res: Response) => {
+  res.json(await describeConnections(getAuthenticatedUserId(req).userId));
 });
 
-app.get('/api/brokers/angel/connect', (req: Request, res: Response) => {
+app.get('/api/brokers/angel/connect', async (req: Request, res: Response) => {
   const started = beginConnection(getAuthenticatedUserId(req).userId);
   if (!started) {
     res.redirect(303, '/?broker=unavailable');
@@ -515,22 +600,22 @@ app.post(
       res.status(404).json({ error: 'That broker account is not connected.' });
       return;
     }
-    res.json(describeConnections(userId));
+    res.json(await describeConnections(userId));
   })
 );
 
-app.post('/api/brokers/source', (req: Request, res: Response) => {
+app.post('/api/brokers/source', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  if (!chooseDataSource(userId, req.body?.index, req.body?.id)) {
+  if (!(await chooseDataSource(userId, req.body?.index, req.body?.id))) {
     res.status(400).json({ error: 'Choose one of your connected accounts.' });
     return;
   }
-  res.json(describeConnections(userId));
+  res.json(await describeConnections(userId));
 });
 
 /** The user connected a broker or chose to go on without one. */
-app.post('/api/brokers/continue', (req: Request, res: Response) => {
-  authoritativeDb.finishBrokerStep(getAuthenticatedUserId(req).userId);
+app.post('/api/brokers/continue', async (req: Request, res: Response) => {
+  await authoritativeDb.finishBrokerStep(getAuthenticatedUserId(req).userId);
   res.json({ ok: true });
 });
 
@@ -591,21 +676,21 @@ app.use(
 );
 
 // ---------- Authoritative Financial & Desk State ----------
-app.get('/api/desk/state', (req: Request, res: Response) => {
+app.get('/api/desk/state', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const desk = authoritativeDb.getOrCreateUserDesk(userId);
+  const desk = await authoritativeDb.getOrCreateUserDesk(userId);
   res.json({
     desk,
-    stories: authoritativeDb.getSuccessStories(),
-    productFeedback: authoritativeDb.getProductFeedback(),
-    telemetry: authoritativeDb.getTelemetrySnapshot(userId),
+    stories: await authoritativeDb.getSuccessStories(),
+    productFeedback: await authoritativeDb.getProductFeedback(),
+    telemetry: await authoritativeDb.getTelemetrySnapshot(userId),
   });
 });
 
-app.post('/api/desk/kill-switch', (req: Request, res: Response) => {
+app.post('/api/desk/kill-switch', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   let engaged = false;
-  const desk = authoritativeDb.updateUserDesk(userId, (cur) => {
+  const desk = await authoritativeDb.updateUserDesk(userId, (cur) => {
     engaged = !cur.limits.killSwitchEngaged;
     return {
       ...cur,
@@ -636,7 +721,7 @@ app.post('/api/desk/kill-switch', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/capital/allocation', (req: Request, res: Response) => {
+app.post('/api/desk/capital/allocation', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const { nextAmountInr } = req.body ?? {};
   const amount = Number(nextAmountInr);
@@ -644,16 +729,16 @@ app.post('/api/desk/capital/allocation', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Invalid authorized allocation amount.' });
     return;
   }
-  const approved = authoritativeDb.getOnboarding(userId).profiles.at(-1)?.approvedCapitalInr;
+  const approved = (await authoritativeDb.getOnboarding(userId)).profiles.at(-1)?.approvedCapitalInr;
   if (approved && amount > approved) {
     res.status(409).json({
       error: `You approved ₹${approved.toLocaleString('en-IN')}. To use more, approve a higher amount in Settings, Preferences.`,
-      desk: authoritativeDb.getOrCreateUserDesk(userId),
+      desk: await authoritativeDb.getOrCreateUserDesk(userId),
     });
     return;
   }
 
-  const current = authoritativeDb.getOrCreateUserDesk(userId);
+  const current = await authoritativeDb.getOrCreateUserDesk(userId);
   const check = validateAuthorizedAllocationChange({
     config: current.deploymentConfig,
     nextAuthorizedInr: amount,
@@ -664,7 +749,7 @@ app.post('/api/desk/capital/allocation', (req: Request, res: Response) => {
   });
 
   if (!check.ok) {
-    const desk = authoritativeDb.updateUserDesk(userId, (cur) => ({
+    const desk = await authoritativeDb.updateUserDesk(userId, (cur) => ({
       ...cur,
       auditLogs: [
         {
@@ -682,7 +767,7 @@ app.post('/api/desk/capital/allocation', (req: Request, res: Response) => {
     return;
   }
 
-  const desk = authoritativeDb.updateUserDesk(userId, (cur) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (cur) => ({
     ...cur,
     deploymentConfig: { ...cur.deploymentConfig, authorizedAllocationInr: amount },
     auditLogs: [
@@ -707,20 +792,20 @@ app.post('/api/desk/capital/allocation', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/capital/config', (req: Request, res: Response) => {
+app.post('/api/desk/capital/config', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const patch = req.body?.patch ?? {};
-  const desk = authoritativeDb.updateUserDesk(userId, (cur) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (cur) => ({
     ...cur,
     deploymentConfig: { ...cur.deploymentConfig, ...patch },
   }));
   res.json({ desk });
 });
 
-app.post('/api/desk/strategies/update', (req: Request, res: Response) => {
+app.post('/api/desk/strategies/update', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const { id, patch } = req.body ?? {};
-  const current = authoritativeDb.getOrCreateUserDesk(userId);
+  const current = await authoritativeDb.getOrCreateUserDesk(userId);
   const nextStrategies = current.strategies.map((s) => (s.id === id ? { ...s, ...patch } : s));
   const totalAllocated = nextStrategies.reduce((sum, s) => sum + s.allocatedInr, 0);
 
@@ -732,16 +817,16 @@ app.post('/api/desk/strategies/update', (req: Request, res: Response) => {
     return;
   }
 
-  const desk = authoritativeDb.updateUserDesk(userId, (cur) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (cur) => ({
     ...cur,
     strategies: nextStrategies,
   }));
   res.json({ desk });
 });
 
-app.post('/api/desk/automation/run-cycle', (req: Request, res: Response) => {
+app.post('/api/desk/automation/run-cycle', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
 
   if (cur.deploymentConfig.automationMode === 'Analysis Only') {
     res.json({
@@ -763,7 +848,7 @@ app.post('/api/desk/automation/run-cycle', (req: Request, res: Response) => {
     });
     if (!ready.ready) {
       const msg = `Live Automated blocked: ${ready.missing.join('; ')}`;
-      const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+      const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
         ...s,
         auditLogs: [
           {
@@ -822,7 +907,7 @@ app.post('/api/desk/automation/run-cycle', (req: Request, res: Response) => {
   });
 
   if (!reservationResult.ok || !reservationResult.reservation) {
-    const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+    const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
       ...s,
       auditLogs: [
         {
@@ -875,7 +960,7 @@ app.post('/api/desk/automation/run-cycle', (req: Request, res: Response) => {
       mode: 'PAPER',
       openedAt: nowIst(),
     };
-    const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+    const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
       ...s,
       strategies: fillResult.updatedStrategies,
       reservations: fillResult.updatedReservations,
@@ -908,7 +993,7 @@ app.post('/api/desk/automation/run-cycle', (req: Request, res: Response) => {
     return;
   }
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     strategies: reservationResult.updatedStrategies,
     reservations: reservationResult.updatedReservations,
@@ -933,11 +1018,11 @@ app.post('/api/desk/automation/run-cycle', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/reservations/:id/fill', (req: Request, res: Response) => {
+app.post('/api/desk/reservations/:id/fill', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const { id } = req.params;
+  const id = String(req.params.id);
   const partialRatio = typeof req.body?.partialRatio === 'number' ? req.body.partialRatio : 1;
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
   const r = cur.reservations.find((x) => x.id === id);
   if (!r) {
     res.status(404).json({ error: 'Reservation not found.', desk: cur });
@@ -987,7 +1072,7 @@ app.post('/api/desk/reservations/:id/fill', (req: Request, res: Response) => {
     openedAt: nowIst(),
   };
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     strategies: fill.updatedStrategies,
     reservations: fill.updatedReservations,
@@ -1016,10 +1101,10 @@ app.post('/api/desk/reservations/:id/fill', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/reservations/:id/release', (req: Request, res: Response) => {
+app.post('/api/desk/reservations/:id/release', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const { id } = req.params;
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const id = String(req.params.id);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
   const rel = releaseOrRejectReservation({
     reservationId: id,
     outcome: 'Released',
@@ -1028,7 +1113,7 @@ app.post('/api/desk/reservations/:id/release', (req: Request, res: Response) => 
     reservations: cur.reservations,
   });
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     strategies: rel.updatedStrategies,
     reservations: rel.updatedReservations,
@@ -1050,7 +1135,7 @@ app.post('/api/desk/reservations/:id/release', (req: Request, res: Response) => 
   });
 });
 
-app.post('/api/desk/orders/paper', (req: Request, res: Response) => {
+app.post('/api/desk/orders/paper', async (req: Request, res: Response) => {
   const { userId, session } = getAuthenticatedUserId(req);
   const opp = req.body?.opportunity as TradeOpportunity | undefined;
   if (!opp) {
@@ -1064,7 +1149,7 @@ app.post('/api/desk/orders/paper', (req: Request, res: Response) => {
     return;
   }
 
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
   const leg: BasketLeg = {
     id: `leg-direct-${Date.now()}`,
     kind: 'Initial Entry',
@@ -1094,7 +1179,7 @@ app.post('/api/desk/orders/paper', (req: Request, res: Response) => {
   });
 
   if (!check.approved) {
-    const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+    const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
       ...s,
       auditLogs: [
         {
@@ -1136,7 +1221,7 @@ app.post('/api/desk/orders/paper', (req: Request, res: Response) => {
     openedAt: nowIst(),
   };
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     activePositions: [newPos, ...s.activePositions],
     ledger: {
@@ -1167,25 +1252,25 @@ app.post('/api/desk/orders/paper', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/basket/sync', (req: Request, res: Response) => {
+app.post('/api/desk/basket/sync', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const { basketLegs } = req.body ?? {};
   if (!Array.isArray(basketLegs)) {
     res.status(400).json({ error: 'Invalid basketLegs array.' });
     return;
   }
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({ ...s, basketLegs }));
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({ ...s, basketLegs }));
   res.json({ desk });
 });
 
-app.post('/api/desk/basket/execute', (req: Request, res: Response) => {
+app.post('/api/desk/basket/execute', async (req: Request, res: Response) => {
   const { userId, session } = getAuthenticatedUserId(req);
   if (session?.sessionMode === 'READ_ONLY_LIVE') {
     res.status(403).json({ error: 'Read-Only Intelligence mode blocks order simulation.' });
     return;
   }
 
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
   const legsToRun: BasketLeg[] = Array.isArray(req.body?.basketLegs) ? req.body.basketLegs : cur.basketLegs;
   const check = validateBasketWithRiskManager({
     legs: legsToRun,
@@ -1196,7 +1281,7 @@ app.post('/api/desk/basket/execute', (req: Request, res: Response) => {
   });
 
   if (!check.approved) {
-    const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+    const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
       ...s,
       auditLogs: [
         {
@@ -1244,7 +1329,7 @@ app.post('/api/desk/basket/execute', (req: Request, res: Response) => {
     openedAt: nowIst(),
   };
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     activePositions: [newPos, ...s.activePositions],
     basketLegs: legsToRun.map((l) =>
@@ -1280,12 +1365,12 @@ app.post('/api/desk/basket/execute', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/positions/:id/scale', (req: Request, res: Response) => {
+app.post('/api/desk/positions/:id/scale', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const { id } = req.params;
+  const id = String(req.params.id);
   const addLots = Number(req.body?.addLots ?? 1);
   const confirmedBreakout = Boolean(req.body?.confirmedBreakout);
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
   const pos = cur.activePositions.find((p) => p.id === id);
 
   if (!pos) {
@@ -1294,7 +1379,7 @@ app.post('/api/desk/positions/:id/scale', (req: Request, res: Response) => {
   }
   if (pos.currentLtp <= pos.avgEntryPrice) {
     const msg = `RISK VETO: Cannot add to losing/flat position ${pos.tradingSymbol} (LTP ₹${pos.currentLtp.toFixed(2)} <= Avg ₹${pos.avgEntryPrice.toFixed(2)}). Averaging down is strictly prohibited.`;
-    const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+    const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
       ...s,
       auditLogs: [
         {
@@ -1334,7 +1419,7 @@ app.post('/api/desk/positions/:id/scale', (req: Request, res: Response) => {
   );
   const revisedSl = Math.max(pos.stopLoss, Number((pos.avgEntryPrice * 0.98).toFixed(1)));
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     activePositions: s.activePositions.map((p) =>
       p.id === id
@@ -1379,11 +1464,11 @@ app.post('/api/desk/positions/:id/scale', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/positions/:id/ltp', (req: Request, res: Response) => {
+app.post('/api/desk/positions/:id/ltp', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const { id } = req.params;
+  const id = String(req.params.id);
   const delta = Number(req.body?.delta ?? 0);
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     activePositions: s.activePositions.map((p) =>
       p.id === id ? { ...p, currentLtp: Math.max(2, Number((p.currentLtp + delta).toFixed(2))) } : p
@@ -1392,11 +1477,11 @@ app.post('/api/desk/positions/:id/ltp', (req: Request, res: Response) => {
   res.json({ desk });
 });
 
-app.post('/api/desk/positions/:id/exit', (req: Request, res: Response) => {
+app.post('/api/desk/positions/:id/exit', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const { id } = req.params;
+  const id = String(req.params.id);
   const exitLots = Number(req.body?.exitLots ?? 1);
-  const cur = authoritativeDb.getOrCreateUserDesk(userId);
+  const cur = await authoritativeDb.getOrCreateUserDesk(userId);
   const pos = cur.activePositions.find((p) => p.id === id);
 
   if (!pos) {
@@ -1414,7 +1499,7 @@ app.post('/api/desk/positions/:id/exit', (req: Request, res: Response) => {
   const netPnl = Number((costInfo.grossValueInr - costInfo.totalChargesInr).toFixed(2));
   const releasedPrincipal = pos.avgEntryPrice * lotsToClose * pos.lotSize;
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => {
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => {
     const stageLabel = pos.entryStages[0]?.stage ?? '';
     const autoPrefix = 'Auto (';
     const namedStrategy = stageLabel.startsWith(autoPrefix)
@@ -1496,9 +1581,9 @@ app.post('/api/desk/positions/:id/exit', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/desk/positions/square-off-all', (req: Request, res: Response) => {
+app.post('/api/desk/positions/square-off-all', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => {
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => {
     let available = s.ledger.availableCapitalInr;
     let deployed = s.ledger.deployedCapitalInr;
     let realized = s.ledger.realizedPnlInr;
@@ -1571,10 +1656,10 @@ app.post('/api/desk/positions/square-off-all', (req: Request, res: Response) => 
   });
 });
 
-app.post('/api/desk/limits', (req: Request, res: Response) => {
+app.post('/api/desk/limits', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const { profile, patch } = req.body ?? {};
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => {
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => {
     const nextLimits = profile
       ? { ...s.limits, ...RISK_PROFILE_PRESETS[profile as RiskProfile] }
       : { ...s.limits, ...(patch ?? {}) };
@@ -1599,7 +1684,7 @@ app.post('/api/desk/limits', (req: Request, res: Response) => {
   res.json({ desk });
 });
 
-app.post('/api/desk/psychology/mood', (req: Request, res: Response) => {
+app.post('/api/desk/psychology/mood', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const mood = req.body?.mood as PsychologyLog['selfAssessmentMood'];
   const scoreMap: Record<PsychologyLog['selfAssessmentMood'], number> = {
@@ -1611,7 +1696,7 @@ app.post('/api/desk/psychology/mood', (req: Request, res: Response) => {
   const score = scoreMap[mood] ?? 25;
   const highRisk = score >= 65;
 
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     psychology: {
       ...s.psychology,
@@ -1631,16 +1716,16 @@ app.post('/api/desk/psychology/mood', (req: Request, res: Response) => {
 
 // This used to flip a stored flag to "Connected" without contacting any
 // broker. No per-user broker login exists yet, so it says so.
-app.post('/api/desk/brokers/toggle', (_req: Request, res: Response) => {
+app.post('/api/desk/brokers/toggle', async (_req: Request, res: Response) => {
   res.status(501).json({
     error: 'Broker connections are not available yet. No broker has been contacted.',
   });
 });
 
-app.post('/api/desk/watchlist/toggle', (req: Request, res: Response) => {
+app.post('/api/desk/watchlist/toggle', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const oppId = String(req.body?.id ?? '');
-  const desk = authoritativeDb.updateUserDesk(userId, (s) => ({
+  const desk = await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     watchlistIds: s.watchlistIds.includes(oppId)
       ? s.watchlistIds.filter((x) => x !== oppId)
@@ -1650,7 +1735,7 @@ app.post('/api/desk/watchlist/toggle', (req: Request, res: Response) => {
 });
 
 // ---------- Collective Stories & Product Intelligence Governance ----------
-app.post('/api/stories', (req: Request, res: Response) => {
+app.post('/api/stories', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const body = req.body ?? {};
   const created = {
@@ -1677,8 +1762,8 @@ app.post('/api/stories', (req: Request, res: Response) => {
     return;
   }
 
-  const stories = authoritativeDb.addSuccessStory(created);
-  authoritativeDb.updateUserDesk(userId, (s) => ({
+  const stories = await authoritativeDb.addSuccessStory(created);
+  await authoritativeDb.updateUserDesk(userId, (s) => ({
     ...s,
     auditLogs: [
       {
@@ -1695,7 +1780,7 @@ app.post('/api/stories', (req: Request, res: Response) => {
   res.json({ stories });
 });
 
-app.post('/api/product/feedback', (req: Request, res: Response) => {
+app.post('/api/product/feedback', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const body = req.body ?? {};
   const title = String(body.title || '').trim();
@@ -1705,7 +1790,7 @@ app.post('/api/product/feedback', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Title and description are required.' });
     return;
   }
-  const items = authoritativeDb.addProductFeedback({
+  const items = await authoritativeDb.addProductFeedback({
     id: `fb-${Date.now()}`,
     title: title.slice(0, 120),
     category,
@@ -1720,16 +1805,16 @@ app.post('/api/product/feedback', (req: Request, res: Response) => {
   res.json({ productFeedback: items });
 });
 
-app.post('/api/product/feedback/:id/upvote', (req: Request, res: Response) => {
-  const items = authoritativeDb.upvoteProductFeedback(req.params.id);
+app.post('/api/product/feedback/:id/upvote', async (req: Request, res: Response) => {
+  const items = await authoritativeDb.upvoteProductFeedback(String(req.params.id));
   res.json({ productFeedback: items });
 });
 
-app.post('/api/product/feedback/:id/transition', (req: Request, res: Response) => {
+app.post('/api/product/feedback/:id/transition', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
   const { nextStatus, testsVerified, versionTag, note } = req.body ?? {};
-  const result = authoritativeDb.transitionProductFeedback({
-    id: req.params.id,
+  const result = await authoritativeDb.transitionProductFeedback({
+    id: String(req.params.id),
     nextStatus: nextStatus as ProductFeedbackStatus,
     actor: userId,
     testsVerified: typeof testsVerified === 'boolean' ? testsVerified : undefined,
@@ -1788,7 +1873,7 @@ app.post('/api/experience-chat', async (req: Request, res: Response) => {
     });
     res.json({
       ...result,
-      telemetry: authoritativeDb.getTelemetrySnapshot(userId),
+      telemetry: await authoritativeDb.getTelemetrySnapshot(userId),
     });
   } catch (err) {
     const status = (err as Error & { statusCode?: number }).statusCode || 502;
@@ -1808,7 +1893,7 @@ app.post('/api/experience-insights', async (req: Request, res: Response) => {
     });
     res.json({
       ...result,
-      telemetry: authoritativeDb.getTelemetrySnapshot(userId),
+      telemetry: await authoritativeDb.getTelemetrySnapshot(userId),
     });
   } catch (err) {
     const status = (err as Error & { statusCode?: number }).statusCode || 502;
@@ -1817,9 +1902,9 @@ app.post('/api/experience-insights', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/ai/telemetry', (req: Request, res: Response) => {
+app.get('/api/ai/telemetry', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  res.json(authoritativeDb.getTelemetrySnapshot(userId));
+  res.json(await authoritativeDb.getTelemetrySnapshot(userId));
 });
 
 // ---------- Real PIE GenAI Platform bridge (self-hosted, Ollama-backed) ----------
@@ -1875,10 +1960,19 @@ app.post('/api/backend/sync', async (req: Request, res: Response) => {
   res.json(synced);
 });
 
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  const status = (err as { status?: number })?.status ?? 500; // A request Express could not read has its own.
+  if (status >= 500) console.error(`${req.method} ${req.path} failed:`, err instanceof Error ? err.message : err);
+  if (res.headersSent) next(err);
+  else res.status(status).json({ error: status >= 500 ? 'Something went wrong. Try again.' : 'That request could not be read.' });
+});
+
 async function startServer() {
   if (process.env.NODE_ENV === 'production' && (process.env.PIE_SESSION_SECRET?.trim().length ?? 0) < 32) {
     throw new Error('PIE_SESSION_SECRET must be set to at least 32 characters in production.');
   }
+  await migrate();
+  await authoritativeDb.seed();
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1889,14 +1983,18 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('/{*page}', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  void syncApprovals(authoritativeDb.approvedAmounts());
-  void revokeExpired();
-  setInterval(() => void revokeExpired(), 60 * 60 * 1000).unref();
+  void syncApprovals(await authoritativeDb.approvedAmounts());
+  const housekeeping = () =>
+    Promise.all([revokeExpired(), suspendUnverified()]).catch((err) =>
+      console.error('Housekeeping failed, will retry:', err instanceof Error ? err.message : err)
+    );
+  void housekeeping();
+  setInterval(() => void housekeeping(), 10 * 60 * 1000).unref();
 
   // On a developer machine, only that machine can connect. Set HOST to change it.
   const host = process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
@@ -1905,4 +2003,8 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error(`PIE Trader could not start: ${err instanceof Error ? err.message || (err as NodeJS.ErrnoException).code : err}`);
+  console.error('If this is about the database: start it with "docker compose up -d postgres" in infrastructure/, then run "bash scripts/setup-keycloak.sh".');
+  process.exit(1);
+});

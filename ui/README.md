@@ -2,7 +2,7 @@
 
 React 19 + Vite + TypeScript, with a small Express server (`server.ts`) that
 acts as a local "authoritative desk": it serves auth, capital/risk state and
-paper-trade simulation from a JSON file store (`.data/`, gitignored) so the
+paper-trade simulation from PostgreSQL (schema `app`) so the
 UI is fully usable standalone, before — or without — the real backends
 running.
 
@@ -56,7 +56,7 @@ but nothing uses it unless you explicitly construct
   (`SecurityConfig` permits all requests) — this app's own `server/auth/`
   is a separate, UI-side session layer, not a substitute for that.
 - "Executing" a trade or basket leg here writes to this app's own
-  `.data/pie_desk_store.json` paper-trade simulator — it does **not** go
+  PostgreSQL-backed paper-trade simulator — it does **not** go
   through the real `RiskManager`/`OrderManager` pipeline in
   `backend/pietrader-gateway`. This stays a UI/UX rehearsal layer, by
   design, until a user logs in with a **real, live-connected broker**

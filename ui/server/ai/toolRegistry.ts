@@ -107,7 +107,7 @@ export class ToolRegistry {
         durationMs: Date.now() - start,
         reasonIfDenied: auth.reason,
       };
-      authoritativeDb.recordToolExecution(deniedRecord);
+      await authoritativeDb.recordToolExecution(deniedRecord);
       return { ok: false, record: deniedRecord };
     }
 
@@ -116,7 +116,7 @@ export class ToolRegistry {
 
     switch (params.toolName) {
       case 'get_authoritative_capital_summary': {
-        const desk = authoritativeDb.getOrCreateUserDesk(params.userId);
+        const desk = await authoritativeDb.getOrCreateUserDesk(params.userId);
         const summary = getCapitalDeploymentSummary({
           config: desk.deploymentConfig,
           strategies: desk.strategies,
@@ -144,7 +144,7 @@ export class ToolRegistry {
 
       case 'calculate_validated_lot_size': {
         const idx = (params.input.index as IndexSymbol) || 'NIFTY 50';
-        const desk = authoritativeDb.getOrCreateUserDesk(params.userId);
+        const desk = await authoritativeDb.getOrCreateUserDesk(params.userId);
         const summary = getCapitalDeploymentSummary({
           config: desk.deploymentConfig,
           strategies: desk.strategies,
@@ -199,7 +199,7 @@ export class ToolRegistry {
       }
 
       case 'get_collective_benchmarks': {
-        const stories = authoritativeDb.getSuccessStories().slice(0, 14).map((s) => ({
+        const stories = (await authoritativeDb.getSuccessStories()).slice(0, 14).map((s) => ({
           id: s.id,
           scope: s.scope,
           traderAlias: s.traderAlias,
@@ -218,7 +218,7 @@ export class ToolRegistry {
       }
 
       case 'list_product_improvement_backlog': {
-        const items = authoritativeDb.getProductFeedback();
+        const items = await authoritativeDb.getProductFeedback();
         output = items.slice(0, 16).map((f) => ({
           id: f.id,
           title: f.title,
@@ -238,7 +238,7 @@ export class ToolRegistry {
         if (!title || !summary) {
           throw new Error('Title and summary are required to record a product improvement task.');
         }
-        const created = authoritativeDb.addProductFeedback({
+        const created = await authoritativeDb.addProductFeedback({
           id: `fb-agent-${Date.now()}`,
           title: title.slice(0, 120),
           category,
@@ -267,7 +267,7 @@ export class ToolRegistry {
       outputSummary,
       durationMs: Math.max(1, Date.now() - start),
     };
-    authoritativeDb.recordToolExecution(record);
+    await authoritativeDb.recordToolExecution(record);
 
     return { ok: true, data: output as TOutput, record };
   }

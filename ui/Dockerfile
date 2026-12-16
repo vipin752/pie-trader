@@ -20,6 +20,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server.js ./server.js
+COPY --from=build /app/server/store/migrations ./server/store/migrations
 
 EXPOSE 3000
 CMD ["node", "server.js"]

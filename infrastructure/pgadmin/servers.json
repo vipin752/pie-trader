@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "PIE Trader",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "pietrader",
+      "Username": "pietrader",
+      "SSLMode": "prefer"
+    }
+  }
+}

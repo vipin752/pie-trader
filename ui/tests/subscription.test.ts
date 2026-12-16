@@ -1,14 +1,12 @@
 /** Payments and expiry, with stand-ins for Razorpay and Keycloak. */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import test, { after, before } from 'node:test';
 
-// The store writes to the working directory, so keep it away from real data.
-process.chdir(mkdtempSync(path.join(tmpdir(), 'pie-sub-')));
+import { createTestDatabase } from './testDatabase';
+
+const { closeDatabase, migrate } = await import('../server/store/db');
 const { authoritativeDb } = await import('../server/store/authoritativeDb');
 const { PLANS } = await import('../server/subscription/plans');
 const razorpay = await import('../server/subscription/razorpay');
@@ -43,7 +41,13 @@ const server = createServer((req, res) => {
   });
 });
 
+let drop: () => Promise<void>;
 before(async () => {
+  const db = await createTestDatabase();
+  drop = db.drop;
+  process.env.DATABASE_URL = db.url;
+  await migrate();
+  for (const name of ['asha', 'ravi', 'thief']) await authoritativeDb.activateAccount(`${name}@x.in`, name, `u-${name}`);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const address = server.address();
   const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
@@ -59,7 +63,11 @@ before(async () => {
   });
   PLANS.find((p) => p.id === 'pro')!.priceInr = 499;
 });
-after(() => server.close());
+after(async () => {
+  server.close();
+  await closeDatabase();
+  await drop?.();
+});
 
 const sign = (orderId: string, paymentId: string) =>
   crypto.createHmac('sha256', 'secret').update(`${orderId}|${paymentId}`).digest('hex');
@@ -77,7 +85,7 @@ test('PAY-1: a real payment opens the plan once, however many times it is report
   await Promise.all([subs.confirmCheckout(asha, confirm), subs.handleWebhook(event), subs.handleWebhook(event)]);
   await subs.confirmCheckout(asha, confirm);
   assert.deepEqual(roleCalls, ['POST u-asha']);
-  const days = (authoritativeDb.getSubscription(asha.email)!.expiresAt - Date.now()) / DAY;
+  const days = ((await authoritativeDb.getSubscription(asha.email))!.expiresAt - Date.now()) / DAY;
   assert.ok(days > 29.9 && days <= 30, String(days));
 });
 
@@ -102,9 +110,9 @@ test('PAY-3: if Keycloak fails after payment, trying again completes it', async 
   keycloakDown = true;
   await assert.rejects(subs.confirmCheckout(asha, good));
   keycloakDown = false;
-  assert.equal(authoritativeDb.getPaymentOrder(orderId)?.status, 'created');
+  assert.equal((await authoritativeDb.getPaymentOrder(orderId))?.status, 'created');
   await subs.confirmCheckout(asha, good);
-  assert.equal(authoritativeDb.getPaymentOrder(orderId)?.status, 'paid');
+  assert.equal((await authoritativeDb.getPaymentOrder(orderId))?.status, 'paid');
 });
 
 test('PAY-4: webhook signatures cover the exact bytes', () => {
@@ -125,13 +133,13 @@ test('EXPIRY-1: an ended plan blocks at once; its role is removed, with retry af
   roleCalls = [];
   const ravi = { email: 'ravi@x.in', userId: 'u-ravi' };
   await subs.activateFreePlan(ravi, 'demo');
-  assert.equal(subs.hasExpired(ravi.email), false);
+  assert.equal(await subs.hasExpired(ravi.email), false);
   const later = Date.now() + 31 * DAY;
-  assert.equal(subs.hasExpired(ravi.email, later), true);
+  assert.equal(await subs.hasExpired(ravi.email, later), true);
 
   keycloakDown = true;
   await subs.revokeExpired(later);
-  assert.equal(subs.hasExpired(ravi.email, later), true);
+  assert.equal(await subs.hasExpired(ravi.email, later), true);
   keycloakDown = false;
   roleCalls = [];
   await subs.revokeExpired(later);

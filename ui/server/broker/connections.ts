@@ -81,7 +81,7 @@ export async function finishConnection(params: {
   // Ask Angel One whose token this is, instead of trusting the address bar.
   const profile = await angelProfile(token);
   const id = connectionId(params.email, 'angel', profile.accountId);
-  authoritativeDb.saveBrokerConnection({
+  await authoritativeDb.saveBrokerConnection({
     id,
     email: params.email,
     provider: 'angel',
@@ -93,11 +93,10 @@ export async function finishConnection(params: {
     health: 'ok',
   });
   priceCache.delete(id);
-  const sources = authoritativeDb.getDataSources(params.email);
-  const own = new Set(authoritativeDb.listBrokerConnections(params.email).map((c) => c.id));
+  const sources = await authoritativeDb.getDataSources(params.email);
+  const own = new Set((await authoritativeDb.listBrokerConnections(params.email)).map((c) => c.id));
   // The first account becomes the source wherever nothing valid is chosen yet.
-  for (const index of INDICES) if (!own.has(sources[index] ?? '')) sources[index] = id;
-  authoritativeDb.saveDataSources(params.email, sources);
+  for (const index of INDICES) if (!own.has(sources[index] ?? '')) await authoritativeDb.setDataSource(params.email, index, id);
   return true;
 }
 
@@ -123,10 +122,10 @@ function statusOf(connection: BrokerConnectionRecord): 'connected' | 'expired' |
 }
 
 /** What the browser may know. The token is never part of it. */
-export function describeConnections(email: string) {
+export async function describeConnections(email: string) {
   return {
     providers: listProviders(),
-    connections: authoritativeDb.listBrokerConnections(email).map((c) => ({
+    connections: (await authoritativeDb.listBrokerConnections(email)).map((c) => ({
       id: c.id,
       provider: c.provider,
       accountId: c.accountId,
@@ -135,27 +134,24 @@ export function describeConnections(email: string) {
       expiresAt: c.expiresAt,
       status: statusOf(c),
     })),
-    dataSources: authoritativeDb.getDataSources(email),
+    dataSources: await authoritativeDb.getDataSources(email),
   };
 }
 
 export async function disconnect(email: string, id: string): Promise<boolean> {
-  const connection = authoritativeDb.listBrokerConnections(email).find((c) => c.id === id);
+  const connection = (await authoritativeDb.listBrokerConnections(email)).find((c) => c.id === id);
   if (!connection) return false;
-  authoritativeDb.deleteBrokerConnection(id);
+  await authoritativeDb.deleteBrokerConnection(id);
   priceCache.delete(id);
-  const sources = authoritativeDb.getDataSources(email);
-  for (const index of INDICES) if (sources[index] === id) delete sources[index];
-  authoritativeDb.saveDataSources(email, sources);
   const token = open(connection.sealedToken, id);
   if (token) await angelLogout(token, connection.accountId).catch(() => undefined); // Already removed here.
   return true;
 }
 
-export function chooseDataSource(email: string, index: unknown, id: unknown): boolean {
+export async function chooseDataSource(email: string, index: unknown, id: unknown): Promise<boolean> {
   const symbol = INDICES.find((item) => item === index);
-  if (!symbol || !authoritativeDb.listBrokerConnections(email).some((c) => c.id === id)) return false;
-  authoritativeDb.saveDataSources(email, { ...authoritativeDb.getDataSources(email), [symbol]: id as string });
+  if (!symbol || !(await authoritativeDb.listBrokerConnections(email)).some((c) => c.id === id)) return false;
+  await authoritativeDb.setDataSource(email, symbol, id as string);
   return true;
 }
 
@@ -167,8 +163,8 @@ interface Snapshot {
 const priceCache = new Map<string, { value: Promise<Snapshot | null>; at: number }>();
 
 export async function livePricesFor(email: string) {
-  const connections = new Map(authoritativeDb.listBrokerConnections(email).map((c) => [c.id, c]));
-  const sources = authoritativeDb.getDataSources(email);
+  const connections = new Map((await authoritativeDb.listBrokerConnections(email)).map((c) => [c.id, c]));
+  const sources = await authoritativeDb.getDataSources(email);
   const prices = await Promise.all(
     INDICES.map(async (index) => {
       const connection = connections.get(sources[index] ?? '');
@@ -208,6 +204,6 @@ async function loadSnapshot(connection: BrokerConnectionRecord): Promise<Snapsho
       health = err instanceof BrokerSessionEnded ? 'ended' : 'problem';
     }
   }
-  authoritativeDb.setBrokerHealth(connection.id, health);
+  await authoritativeDb.setBrokerHealth(connection.id, health);
   return snapshot;
 }

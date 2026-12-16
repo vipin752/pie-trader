@@ -6,14 +6,17 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import { SMTPServer } from 'smtp-server';
 
 import { signSessionToken } from '../server/auth/authService';
+import { createTestDatabase } from './testDatabase';
 
 const PORT = 39_517;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -29,10 +32,10 @@ const idp = {
   refreshStatus: 200,
   refreshCalls: 0,
   logoutCalls: 0,
-  existing: null as null | { id: string; emailVerified: boolean; enabled: boolean },
+  /** Keycloak's users, by id. */
+  users: new Map<string, Record<string, unknown>>(),
+  signsInAs: { email: 'user@example.com', sub: 'kc-user-1' },
   down: false,
-  created: [] as Record<string, unknown>[],
-  emails: [] as string[],
   roleChanges: [] as string[],
   gatewayAuth: [] as string[],
   usedRefreshTokens: new Set<string>(),
@@ -40,13 +43,31 @@ const idp = {
   angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 },
 };
 function resetIdp() {
-  Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, existing: null, down: false, created: [], emails: [], roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 } });
+  Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, signsInAs: { email: 'user@example.com', sub: 'kc-user-1' }, down: false, roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 } });
 }
 
 const jwt = () => {
   const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
   return `${part({ alg: 'RS256' })}.${part({ sub: 'kc-user-1', permissions: idp.permissions, n: Math.random() })}.sig`;
 };
+
+const inbox: { to: string; text: string }[] = [];
+let mailDown = false;
+const smtp = new SMTPServer({
+  disabledCommands: ['AUTH', 'STARTTLS'],
+  onData(stream, session, done) {
+    let text = '';
+    stream.on('data', (chunk) => (text += chunk));
+    stream.on('end', () => {
+      if (mailDown) return done(new Error('mailbox unavailable'));
+      inbox.push({ to: (session.envelope.rcptTo[0] as { address: string }).address, text });
+      done();
+    });
+  },
+});
+let db: pg.Client;
+let drop: () => Promise<void>;
+let testEnv: Record<string, string>;
 
 let idpServer: Server;
 let app: ChildProcess;
@@ -82,14 +103,20 @@ before(async () => {
       if (url.startsWith('/admin/')) {
         if (idp.down) return send(500, {});
         if (url.endsWith('/users') && req.method === 'POST') {
-          if (idp.existing) return send(409, {});
-          idp.created.push(JSON.parse(body));
-          res.setHeader('Location', `http://kc${url}/new-user`);
+          const user = JSON.parse(body) as Record<string, unknown>;
+          if ([...idp.users.values()].some((u) => u.email === user.email)) return send(409, {});
+          const id = `kc-${(idp.issued += 1)}`;
+          idp.users.set(id, { ...user, id });
+          res.setHeader('Location', `http://kc${url}/${id}`);
           return send(201, {});
         }
-        if (url.includes('/execute-actions-email')) {
-          idp.emails.push(url);
-          return send(204, {});
+        const one = /\/users\/([^/?]+)$/.exec(url);
+        if (one) {
+          const user = idp.users.get(one[1]);
+          if (!user) return send(404, {});
+          if (req.method === 'DELETE') idp.users.delete(one[1]);
+          if (req.method === 'PUT') idp.users.set(one[1], JSON.parse(body));
+          return send(req.method === 'GET' ? 200 : 204, user);
         }
         if (url.includes('/role-mappings/')) {
           idp.roleChanges.push(`${req.method} ${/users\/([^/]+)/.exec(url)?.[1]} ${JSON.parse(body)[0].name}`);
@@ -98,7 +125,10 @@ before(async () => {
         }
         if (url.includes('/roles/')) return send(200, { id: 'role-1', name: url.split('/').pop() });
         if (url.includes('/clients?')) return send(200, [{ id: 'client-1' }]);
-        if (url.includes('/users?')) return send(200, idp.existing ? [idp.existing] : []);
+        if (url.includes('/users?')) {
+          const email = new URL(url, 'http://kc').searchParams.get('email');
+          return send(200, [...idp.users.values()].filter((u) => u.email === email));
+        }
       }
       if (url.startsWith('/api/broker/') || url.startsWith('/actuator')) {
         idp.gatewayAuth.push(String(req.headers.authorization));
@@ -121,7 +151,7 @@ before(async () => {
         return send(200, { access_token: jwt(), refresh_token: `r${(idp.issued += 1)}`, expires_in: refresh ? 300 : idp.expiresIn });
       }
       if (req.url?.endsWith('/userinfo')) {
-        return send(200, { email: 'user@example.com', name: 'User', email_verified: idp.emailVerified });
+        return send(200, { ...idp.signsInAs, name: 'User', email_verified: idp.emailVerified });
       }
       if (req.url?.endsWith('/logout')) idp.logoutCalls += 1;
       return send(200, {});
@@ -132,6 +162,19 @@ before(async () => {
   const standIn = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   const realm = `${standIn}/realms/x/protocol/openid-connect`;
 
+  await new Promise<void>((r) => smtp.listen(0, '127.0.0.1', r));
+  const mail = smtp.server.address();
+  const created = await createTestDatabase();
+  drop = created.drop;
+  db = new pg.Client({ connectionString: created.url, options: '-c search_path=app' });
+  await db.connect();
+
+  testEnv = {
+    DATABASE_URL: created.url,
+    CUSTOM_OIDC_TOKEN_URL: `${realm}/token`,
+    PIE_REGISTRAR_CLIENT_ID: 'pie-registrar',
+    PIE_REGISTRAR_CLIENT_SECRET: 's',
+  };
   workDir = mkdtempSync(path.join(tmpdir(), 'pie-login-'));
   app = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), serverFile], {
     cwd: workDir,
@@ -142,6 +185,11 @@ before(async () => {
       PORT: String(PORT),
       APP_URL: BASE,
       PIE_SESSION_SECRET: SECRET,
+      DATABASE_URL: created.url,
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: String(typeof mail === 'object' && mail ? mail.port : 0),
+      SMTP_USER: '',
+      SMTP_FROM: 'no-reply@pietrader.in',
       ANGEL_PUBLISHER_API_KEY: 'angel-key',
       ANGEL_API_URL: standIn,
       ANGEL_LOGIN_URL: `${standIn}/angel-login`,
@@ -178,6 +226,9 @@ after(async () => {
     await exited;
   }
   idpServer?.close();
+  smtp.close();
+  await db?.end();
+  await drop?.();
   if (workDir) rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
@@ -246,14 +297,14 @@ test('LOGIN-3: a verified user without a plan can sign in but not open the works
   assert.equal((await call('/api/subscription', token)).status, 200);
 });
 
-test('LOGIN-4: an email that is unverified, or not stated as verified, is refused', async () => {
+test('LOGIN-4: an email that is unverified, or not stated as verified, gets the code page and no session', async () => {
   for (const value of [false, undefined]) {
     resetIdp();
     idp.emailVerified = value;
     const { state, cookie } = await startLogin();
     const resp = await callback(state, cookie);
-    assert.equal(resp.headers.get('location'), '/?signin=unverified');
-    assert.equal(resp.headers.get('set-cookie'), null);
+    assert.equal(resp.headers.get('location'), '/?verify=1');
+    assert.doesNotMatch(resp.headers.get('set-cookie') ?? '', /pie_session/);
   }
 });
 
@@ -332,46 +383,156 @@ test('DESK-1: no orders on sample prices, and no pretend broker connection', asy
 
 const person = { name: 'Asha Rao', email: 'asha@example.com', mobile: '+91 98765 43210', password: 'correct horse 42', acceptTerms: true };
 const register = (patch: Record<string, unknown> = {}) => call('/api/account/register', undefined, 'POST', { ...person, ...patch });
+const kcUser = (email: string) => [...idp.users.values()].find((u) => u.email === email);
+const lastMail = (email: string) => inbox.filter((m) => m.to === email).at(-1)!;
+const codeFor = (email: string) => /Subject: (\d{6}) is your/.exec(lastMail(email).text)![1];
+const wrongCode = (email: string) => (codeFor(email) === '000000' ? '111111' : '000000');
+const verify = (browser: string, code: string) => call('/api/account/verify', browser, 'POST', { code });
+const resend = (browser: string) => call('/api/account/resend', browser, 'POST');
+/** As if this many minutes had passed since the last code was sent. */
+const wait = (email: string, minutes: number) =>
+  db.query("UPDATE email_code SET sent_at = sent_at - $2 * interval '1 minute', expires_at = expires_at - $2 * interval '1 minute' WHERE email = $1", [email, minutes]);
+const json = async (resp: Response) => (await resp.json()) as Record<string, unknown>;
 
-test('REGISTER-1: a new user is created without access, keeps the chosen password and gets one email', async () => {
+test('REGISTER-1: a new user gets a 5-minute code, and only that code opens the account', async () => {
   resetIdp();
   const resp = await register();
   assert.equal(resp.status, 202);
-  const user = idp.created[0];
-  assert.deepEqual([user.email, user.firstName, user.lastName, user.emailVerified], ['asha@example.com', 'Asha', 'Rao', false]);
+  assert.deepEqual(await json(resp), { email: 'asha@example.com', codeExpiresIn: 300, resendIn: 60 });
+  const user = kcUser('asha@example.com')!;
+  assert.deepEqual([user.firstName, user.lastName, user.emailVerified], ['Asha', 'Rao', false]);
   assert.deepEqual(user.credentials, [{ type: 'password', value: 'correct horse 42', temporary: false }]);
-  assert.deepEqual(user.requiredActions, ['VERIFY_EMAIL']);
   assert.ok(!('realmRoles' in user) && !('clientRoles' in user));
-  assert.equal(idp.emails.length, 1);
-  assert.equal(idp.roleChanges.length, 0);
+  const browser = cookieOf(resp);
+  assert.match(resp.headers.get('set-cookie')!, /HttpOnly/);
+
+  const stored = JSON.stringify((await db.query('SELECT * FROM email_code')).rows) + JSON.stringify((await db.query('SELECT * FROM account')).rows);
+  assert.ok(!stored.includes(codeFor('asha@example.com')) && !stored.includes('correct horse'), 'neither the code nor the password is stored');
+
+  for (const bad of ['', '12345', 'abcdef']) assert.equal((await verify(browser, bad)).status, 400);
+  assert.equal((await verify('', codeFor('asha@example.com'))).status, 410, 'another browser cannot use it');
+  assert.equal((await verify(browser, codeFor('asha@example.com'))).status, 200);
+  assert.equal(kcUser('asha@example.com')!.emailVerified, true);
+  assert.equal((await db.query("SELECT status FROM account WHERE email = 'asha@example.com'")).rows[0].status, 'active');
+  assert.equal((await verify(browser, codeFor('asha@example.com'))).status, 410, 'a code works once');
 });
 
-test('REGISTER-2: existing emails get the same answer; only unfinished ones get another email', async () => {
+test('REGISTER-2: an expired code is refused; a new one can be sent and the old one stays dead', async () => {
   resetIdp();
-  idp.existing = { id: 'u', emailVerified: true, enabled: true };
-  const verified = await register({ email: 'b@example.com' });
-  assert.equal(idp.emails.length, 0);
-  idp.existing = { id: 'u', emailVerified: false, enabled: true };
-  const unfinished = await register({ email: 'c@example.com' });
-  assert.equal(idp.emails.length, 1);
-  assert.deepEqual([verified.status, await verified.text()], [unfinished.status, await unfinished.text()]);
+  const email = 'late@example.com';
+  const browser = cookieOf(await register({ email }));
+  const first = codeFor(email);
+  assert.equal((await resend(browser)).status, 429, 'not within a minute');
+  await wait(email, 5);
+  const expired = await verify(browser, first);
+  assert.deepEqual([expired.status, (await json(expired)).needsNewCode], [410, true]);
+  assert.equal((await json(await call('/api/account/verification', browser))).codeExpiresIn, 0);
+  assert.equal((await resend(browser)).status, 200);
+  if (first !== codeFor(email)) assert.equal((await verify(browser, first)).status, 400);
+  assert.equal((await verify(browser, codeFor(email))).status, 200);
 });
 
-test('REGISTER-3: bad details are refused and an outage is reported, not hidden', async () => {
+test('REGISTER-3: three wrong codes cancel the code, with a warning each time', async () => {
+  resetIdp();
+  const email = 'guess@example.com';
+  const browser = cookieOf(await register({ email }));
+  assert.match(String((await json(await verify(browser, wrongCode(email)))).error), /2 tries left/);
+  assert.match(String((await json(await verify(browser, wrongCode(email)))).error), /1 try left/);
+  assert.match(String((await json(await verify(browser, wrongCode(email)))).error), /cancelled/);
+  assert.equal((await verify(browser, codeFor(email))).status, 410, 'even the right one no longer works');
+
+  for (let i = 0; i < 4; i += 1) {
+    await wait(email, 2);
+    assert.equal((await resend(browser)).status, 200);
+  }
+  await wait(email, 2);
+  assert.equal((await resend(browser)).status, 429, 'five codes an hour at most');
+});
+
+test('REGISTER-4: registering somebody else\'s address gives a stranger nothing', async () => {
+  resetIdp();
+  const email = 'victim@example.com';
+  const stranger = cookieOf(await register({ email, password: 'stranger password' }));
+  await wait(email, 2);
+  const victim = cookieOf(await register({ email, password: 'victims password' }));
+  assert.equal((await verify(stranger, codeFor(email))).status, 410);
+  assert.equal((await verify(victim, codeFor(email))).status, 200);
+  assert.deepEqual((kcUser(email)!.credentials as { value: string }[])[0].value, 'victims password');
+
+  // The other way round: the stranger comes last, so the victim's page has ended.
+  const other = 'victim2@example.com';
+  const first = cookieOf(await register({ email: other }));
+  await wait(other, 2);
+  await register({ email: other, password: 'stranger password' });
+  assert.equal((await verify(first, codeFor(other))).status, 410);
+  assert.equal(kcUser(other)!.emailVerified, false);
+});
+
+test('REGISTER-5: an address that has an account looks the same, and its owner is told', async () => {
+  resetIdp();
+  idp.users.set('kc-old', { id: 'kc-old', email: 'old@example.com', emailVerified: true, enabled: true });
+  const known = await register({ email: 'old@example.com' });
+  const fresh = await register({ email: 'fresh@example.com' });
+  assert.equal(known.status, fresh.status);
+  assert.deepEqual({ ...(await json(known)), email: '' }, { ...(await json(fresh)), email: '' });
+  assert.match(lastMail('old@example.com').text, /already have/);
+  assert.match(String((await json(await verify(cookieOf(known), '123456'))).error), /2 tries left/);
+  assert.ok(idp.users.has('kc-old'));
+});
+
+test('REGISTER-6: the right password without a code leads to the code page, never to the dashboard', async () => {
+  resetIdp();
+  const email = 'nocode@example.com';
+  await register({ email });
+  await wait(email, 2);
+  Object.assign(idp, { emailVerified: false, signsInAs: { email, sub: kcUser(email)!.id } });
+  const { state, cookie } = await startLogin();
+  const back = await callback(state, cookie);
+  assert.equal(back.headers.get('location'), '/?verify=1');
+  assert.doesNotMatch(back.headers.get('set-cookie')!, /pie_session/);
+  assert.equal((await verify(cookieOf(back), codeFor(email))).status, 200);
+});
+
+test('REGISTER-7: an account nobody verifies in 24 hours is suspended, and can be created again', async () => {
+  resetIdp();
+  const email = 'gone@example.com';
+  const browser = cookieOf(await register({ email }));
+  await db.query("UPDATE account SET registered_at = now() - interval '25 hours' WHERE email = $1", [email]);
+  const { suspendUnverified } = await import('../server/identity/emailVerification');
+  const { closeDatabase } = await import('../server/store/db');
+  Object.assign(process.env, testEnv);
+  await suspendUnverified();
+  await closeDatabase();
+  assert.equal(kcUser(email)!.enabled, false);
+  await wait(email, 2);
+  assert.equal((await resend(browser)).status, 410);
+  const again = await register({ email });
+  assert.equal(again.status, 202);
+  assert.equal((await verify(cookieOf(again), codeFor(email))).status, 200);
+  assert.equal(kcUser(email)!.enabled, true);
+});
+
+test('REGISTER-8: bad details are refused', async () => {
   resetIdp();
   for (const patch of [{ name: 'A' }, { name: '<b>x</b>' }, { email: 'nope' }, { mobile: '12345' }, { mobile: '1234567890' }, { acceptTerms: false }, { email: ['a@b.co'] }, { password: 'short' }, { password: undefined }, { password: ['x'] }, { password: 'Asha@example.com' }]) {
     assert.equal((await register(patch)).status, 400, JSON.stringify(patch));
   }
-  assert.equal(idp.created.length, 0);
-  idp.down = true;
-  assert.equal((await register({ email: 'd@example.com' })).status, 503);
 });
 
-test('REGISTER-4: repeated attempts are limited', async () => {
+test('REGISTER-9: when the email cannot be sent the user is told', async () => {
   resetIdp();
-  const statuses: number[] = [];
-  for (let i = 0; i < 4; i += 1) statuses.push((await register({ email: 'same@example.com' })).status);
-  assert.equal(statuses.at(-1), 429);
+  const email = 'nomail@example.com';
+  await db.query('INSERT INTO account (email) VALUES ($1)', [email]);
+  idp.users.set('kc-nomail', { id: 'kc-nomail', email, emailVerified: false, enabled: true });
+  Object.assign(idp, { emailVerified: false, signsInAs: { email, sub: 'kc-nomail' } });
+  const signIn = async () => {
+    const { state, cookie } = await startLogin();
+    return (await callback(state, cookie)).headers.get('location');
+  };
+  mailDown = true;
+  assert.equal(await signIn(), '/?signin=unverified');
+  mailDown = false;
+  assert.equal(await signIn(), '/?verify=1', 'a failed email does not use up the minute');
 });
 
 test('PLAN-1: starting the demo opens the workspace at once, and repeating it adds no time', async () => {
@@ -540,9 +701,9 @@ test('CONNECT-1: a trader connects through the broker; the token never reaches t
   const text = await (await call('/api/brokers', session)).text();
   assert.match(text, /A100/);
   assert.doesNotMatch(text, /angel-token|sealed/i);
-  const stored = readFileSync(path.join(workDir, '.data/pie_desk_store.json'), 'utf8');
-  assert.match(stored, /sealedToken/);
-  assert.doesNotMatch(stored, /angel-token/);
+  const { rows: stored } = await db.query('SELECT * FROM broker_connection');
+  assert.equal(stored.length, 1);
+  assert.doesNotMatch(JSON.stringify(stored), /angel-token/);
 
   const { prices } = (await (await call('/api/market/prices', session)).json()) as { prices: { price: number | null; source: string }[] };
   assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null, null], 'a missing price is never invented');

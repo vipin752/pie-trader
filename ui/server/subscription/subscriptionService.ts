@@ -24,18 +24,18 @@ export interface Account {
 
 /** A revoked plan no longer counts: the role is already gone, and if an
  * administrator has given it back by hand, that decision stands. */
-export function hasExpired(email: string, now = Date.now()): boolean {
-  const current = authoritativeDb.getSubscription(email);
+export async function hasExpired(email: string, now = Date.now()): Promise<boolean> {
+  const current = await authoritativeDb.getSubscription(email);
   return current !== null && !current.revoked && current.expiresAt <= now;
 }
 
 async function grant(account: Account, plan: Plan): Promise<void> {
   // Role first. If it fails, no plan is recorded and the user can try again.
   await setPlanAccess(account.userId, true);
-  const current = authoritativeDb.getSubscription(account.email);
+  const current = await authoritativeDb.getSubscription(account.email);
   const from = current?.planId === plan.id ? Math.max(Date.now(), current.expiresAt) : Date.now();
   renewAccessNow(account.email);
-  authoritativeDb.saveSubscription({
+  await authoritativeDb.saveSubscription({
     email: account.email,
     userId: account.userId,
     planId: plan.id,
@@ -48,7 +48,7 @@ export async function activateFreePlan(account: Account, planId: unknown): Promi
   const plan = findPlan(planId);
   if (!plan) throw new SubscriptionError(400, 'Unknown plan.');
   if (plan.priceInr !== 0) throw new SubscriptionError(409, 'This plan is not available yet.');
-  const current = authoritativeDb.getSubscription(account.email);
+  const current = await authoritativeDb.getSubscription(account.email);
   // Repeated clicks must not stack up free months.
   if (current && current.planId === plan.id && current.expiresAt > Date.now()) {
     await setPlanAccess(account.userId, true);
@@ -63,7 +63,7 @@ export async function startCheckout(account: Account, planId: unknown): Promise<
   if (!paymentsEnabled() || !plan.priceInr) throw new SubscriptionError(409, 'This plan is not available yet.');
   const amountPaise = Math.round(plan.priceInr * 100);
   const order = await createOrder(amountPaise, `${plan.id}-${Date.now()}`);
-  authoritativeDb.savePaymentOrder({ orderId: order.id, ...account, planId: plan.id, amountPaise, status: 'created', createdAt: Date.now() });
+  await authoritativeDb.savePaymentOrder({ orderId: order.id, ...account, planId: plan.id, amountPaise, status: 'created', createdAt: Date.now() });
   return { orderId: order.id, amountPaise, planName: plan.name };
 }
 
@@ -81,7 +81,7 @@ function settle(orderId: string, paymentId: string): Promise<void> {
 }
 
 async function settleOnce(orderId: string, paymentId: string): Promise<void> {
-  const order = authoritativeDb.getPaymentOrder(orderId);
+  const order = await authoritativeDb.getPaymentOrder(orderId);
   if (!order) throw new SubscriptionError(404, 'Unknown order.');
   if (order.status === 'paid') return;
   const plan = findPlan(order.planId);
@@ -97,14 +97,14 @@ async function settleOnce(orderId: string, paymentId: string): Promise<void> {
     throw new SubscriptionError(402, 'The payment is not complete yet.');
   }
   await grant({ email: order.email, userId: order.userId }, plan);
-  authoritativeDb.savePaymentOrder({ ...order, status: 'paid', paymentId });
+  await authoritativeDb.savePaymentOrder({ ...order, status: 'paid', paymentId });
 }
 
 export async function confirmCheckout(
   account: Account,
   params: { orderId: string; paymentId: string; signature: unknown }
 ): Promise<void> {
-  if (authoritativeDb.getPaymentOrder(params.orderId)?.email !== account.email) {
+  if ((await authoritativeDb.getPaymentOrder(params.orderId))?.email !== account.email) {
     throw new SubscriptionError(404, 'Unknown order.');
   }
   if (!checkoutSignatureMatches(params.orderId, params.paymentId, params.signature)) {
@@ -118,17 +118,16 @@ export async function handleWebhook(event: unknown): Promise<void> {
   const body = event as { event?: string; payload?: { payment?: { entity?: { id?: string; order_id?: string } } } };
   const payment = body?.payload?.payment?.entity;
   if (body?.event !== 'payment.captured' || !payment?.id || !payment.order_id) return;
-  if (!authoritativeDb.getPaymentOrder(payment.order_id)) return; // Not one of ours.
+  if (!await authoritativeDb.getPaymentOrder(payment.order_id)) return; // Not one of ours.
   await settle(payment.order_id, payment.id);
 }
 
 /** Removes the role of everyone whose plan has ended. */
 export async function revokeExpired(now = Date.now()): Promise<void> {
-  for (const sub of authoritativeDb.listSubscriptions()) {
-    if (sub.expiresAt > now || sub.revoked) continue;
+  for (const sub of await authoritativeDb.listEndedSubscriptions(now)) {
     try {
       await setPlanAccess(sub.userId, false);
-      authoritativeDb.saveSubscription({ ...sub, revoked: true });
+      await authoritativeDb.saveSubscription({ ...sub, revoked: true });
       renewAccessNow(sub.email);
     } catch (err) {
       console.error('Could not end an expired plan, will retry:', err instanceof Error ? err.message : err);

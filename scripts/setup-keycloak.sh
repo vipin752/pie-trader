@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sets up the local Keycloak for PIE Trader. Safe to run again: it keeps
-# existing users, roles and client secrets.
+# Sets up the local databases, Keycloak and email settings for PIE Trader. Safe
+# to run again: it keeps existing data, users, roles and client secrets.
 #
 #   bash scripts/setup-keycloak.sh [--postman] [username-or-email of the platform owner]
 #
@@ -21,7 +21,6 @@ OWNER="${1:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UI_ENV="$ROOT/ui/.env"
 GENAI_ENV="$ROOT/../pie-genai-platform/.env"
-KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.0
 
 say() { printf '\n== %s\n' "$1"; }
 fail() { printf '\nSTOPPED: %s\n' "$1" >&2; exit 1; }
@@ -40,20 +39,47 @@ set_env() {
 
 docker info >/dev/null 2>&1 || fail "Docker is not running. Open Docker Desktop and try again."
 
-say "Starting Keycloak and the local inbox"
-(cd "$ROOT/infrastructure" && docker compose up -d mailpit)
-if docker inspect "$KEYCLOAK" >/dev/null 2>&1; then
-  docker start "$KEYCLOAK" >/dev/null
-else
-  docker run -d --name "$KEYCLOAK" -p 127.0.0.1:8180:8080 \
-    -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e "KC_BOOTSTRAP_ADMIN_PASSWORD=${KC_ADMIN_PASSWORD:-admin}" \
-    "$KEYCLOAK_IMAGE" start-dev >/dev/null
+INFRA_ENV="$ROOT/infrastructure/.env"
+[ -f "$INFRA_ENV" ] || fail "infrastructure/.env is missing. See step 1 in docs/LOCAL_SETUP.md"
+[ -f "$UI_ENV" ] || cp "$ROOT/ui/.env.example" "$UI_ENV"
+infra() { sed -n "s/^$1=//p" "$INFRA_ENV" | tr -d '\r"\\' | tail -1; }
+compose() { (cd "$ROOT/infrastructure" && docker compose "$@"); }
+# db_user NAME PASSWORD_KEY: a login for one program only, with its password in infrastructure/.env
+db_user() {
+  local password
+  password="$(infra "$2")"
+  if [ -z "$password" ]; then
+    password="$(openssl rand -hex 24)"
+    set_env "$INFRA_ENV" "$2" "$password" ''
+  fi
+  psql <<SQL
+SELECT 'CREATE ROLE $1 LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$1') \\gexec
+ALTER ROLE $1 PASSWORD '$password';
+SQL
+}
+psql() { docker exec -i pietrader-postgres psql -U pietrader -d pietrader -q -v ON_ERROR_STOP=1 >/dev/null; }
+
+say "PostgreSQL: databases for Keycloak and the website"
+compose up -d --wait postgres mailpit
+db_user keycloak KEYCLOAK_DB_PASSWORD
+db_user pie_app PIE_APP_DB_PASSWORD
+psql <<'SQL'
+SELECT 'CREATE DATABASE keycloak OWNER keycloak' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'keycloak') \gexec
+CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION pie_app;
+SQL
+set_env "$UI_ENV" DATABASE_URL "postgresql://pie_app:$(infra PIE_APP_DB_PASSWORD)@localhost:5432/pietrader"
+
+grep -qE '^PIE_SESSION_SECRET="?[^"]{16}' "$UI_ENV" || set_env "$UI_ENV" PIE_SESSION_SECRET "$(openssl rand -hex 32)"
+
+say "Starting Keycloak"
+# Before December 2026 Keycloak kept its users inside its own container.
+if docker inspect -f '{{json .Config.Env}}' "$KEYCLOAK" 2>/dev/null | grep -q . &&
+  ! docker inspect -f '{{json .Config.Env}}' "$KEYCLOAK" | grep -q KC_DB=postgres; then
+  docker stop "$KEYCLOAK" >/dev/null
+  docker rename "$KEYCLOAK" "$KEYCLOAK-old"
+  echo "Keycloak now uses PostgreSQL. Its old container is kept as $KEYCLOAK-old. Register again in PIE Trader."
 fi
-# Put Keycloak on the same network as the inbox, so it can send mail there.
-NETWORK="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' pietrader-mailpit)"
-if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$KEYCLOAK" | grep -q "\"$NETWORK\""; then
-  docker network connect "$NETWORK" "$KEYCLOAK"
-fi
+compose up -d keycloak
 
 say "Waiting for Keycloak"
 ready=
@@ -67,31 +93,29 @@ for _ in $(seq 60); do
 done
 [ -n "$ready" ] || fail "Could not log in to Keycloak as admin. If you changed its password, run: KC_ADMIN_PASSWORD=... bash scripts/setup-keycloak.sh"
 
-say "Installing the PIE Trader look"
-# tar instead of docker cp, which handles Windows paths differently
-tar -C "$ROOT/infrastructure/keycloak/themes" -cf - pie-trader |
-  docker exec -i "$KEYCLOAK" tar -C /opt/keycloak/themes -xf - 2>/dev/null ||
-  (cd "$ROOT/infrastructure/keycloak/themes" && docker cp pie-trader "$KEYCLOAK:/opt/keycloak/themes/")
-
 # Real email if SMTP_HOST is set in infrastructure/.env, otherwise the local inbox
-smtp() { sed -n "s/^SMTP_$1=//p" "$ROOT/infrastructure/.env" 2>/dev/null | tr -d '\r"\\' | tail -1; }
-SMTP_HOST="$(smtp HOST)"
+SMTP_HOST="$(infra SMTP_HOST)"
 if [ -n "$SMTP_HOST" ]; then
-  SMTP_PORT="$(smtp PORT)"; SMTP_PORT="${SMTP_PORT:-587}"
-  SMTP_USER="$(smtp USER)"
-  SMTP_FROM="$(smtp FROM)"
-  SMTP_PASSWORD="$(smtp PASSWORD)"
+  SMTP_PORT="$(infra SMTP_PORT)"; SMTP_PORT="${SMTP_PORT:-587}"
+  SMTP_USER="$(infra SMTP_USER)"
+  SMTP_FROM="$(infra SMTP_FROM)"; SMTP_FROM="${SMTP_FROM:-$SMTP_USER}"
+  SMTP_PASSWORD="$(infra SMTP_PASSWORD)"
   [ -n "$SMTP_USER" ] && [ -n "$SMTP_PASSWORD" ] || fail "Set SMTP_USER and SMTP_PASSWORD in infrastructure/.env"
   SSL=false; STARTTLS=true
   [ "$SMTP_PORT" != 465 ] || { SSL=true; STARTTLS=false; }
   # Google shows its app passwords in groups of four; the spaces are not part of it
   [ "$SMTP_HOST" != smtp.gmail.com ] || SMTP_PASSWORD="${SMTP_PASSWORD// /}"
-  MAIL="{ \"host\": \"$SMTP_HOST\", \"port\": \"$SMTP_PORT\", \"from\": \"${SMTP_FROM:-$SMTP_USER}\", \"fromDisplayName\": \"PIE Trader\", \"auth\": \"true\", \"user\": \"$SMTP_USER\", \"password\": \"$SMTP_PASSWORD\", \"ssl\": \"$SSL\", \"starttls\": \"$STARTTLS\" }"
+  MAIL="{ \"host\": \"$SMTP_HOST\", \"port\": \"$SMTP_PORT\", \"from\": \"$SMTP_FROM\", \"fromDisplayName\": \"PIE Trader\", \"auth\": \"true\", \"user\": \"$SMTP_USER\", \"password\": \"$SMTP_PASSWORD\", \"ssl\": \"$SSL\", \"starttls\": \"$STARTTLS\" }"
   INBOX="Emails are sent through $SMTP_HOST"
 else
   MAIL='{ "host": "mailpit", "port": "1025", "from": "no-reply@pietrader.in", "fromDisplayName": "PIE Trader", "auth": "false", "ssl": "false", "starttls": "false" }'
+  SMTP_HOST=localhost SMTP_PORT=1025 SMTP_USER='' SMTP_PASSWORD='' SMTP_FROM=no-reply@pietrader.in
   INBOX='Emails arrive at http://localhost:8025, not in real inboxes'
 fi
+for name in HOST PORT USER PASSWORD FROM; do
+  value="SMTP_$name"
+  set_env "$UI_ENV" "$value" "${!value}"
+done
 
 say "Realm"
 kc get "realms/$REALM" >/dev/null 2>&1 || kc create realms -s "realm=$REALM" -s enabled=true
@@ -102,9 +126,15 @@ kc update "realms/$REALM" -f - <<JSON
   "registrationEmailAsUsername": true,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
-  "verifyEmail": true,
+  "verifyEmail": false,
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 3,
+  "waitIncrementSeconds": 1800,
+  "maxFailureWaitSeconds": 1800,
+  "minimumQuickLoginWaitSeconds": 60,
+  "maxDeltaTimeSeconds": 43200,
   "passwordPolicy": "length(12) and notUsername(undefined) and notEmail(undefined)",
   "accessTokenLifespan": 300,
   "revokeRefreshToken": true,
@@ -252,4 +282,5 @@ if [ -d "$(dirname "$GENAI_ENV")" ]; then
   set_env "$GENAI_ENV" PIE_TRADER_CLIENT_SECRET "$GENAI_SECRET"
 fi
 
-printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\n%s\n' "$INBOX"
+compose up -d pgadmin
+printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\n%s\npgAdmin, to look into the database: http://localhost:5050\n' "$INBOX"

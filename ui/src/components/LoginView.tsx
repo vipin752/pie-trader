@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Moon, ShieldCheck, Sun } from 'lucide-react';
-import { pieApi } from '../services/pieApiClient';
+import { pieApi, type VerificationState } from '../services/pieApiClient';
 import { RegisterForm } from './RegisterForm';
+import { VerifyEmail } from './VerifyEmail';
 
 interface LoginViewProps {
   isDark: boolean;
@@ -12,7 +13,7 @@ interface LoginViewProps {
 const SIGN_IN_PROBLEMS: Record<string, string> = {
   cancelled: 'Sign-in was cancelled.',
   expired: 'That sign-in took too long or was opened in another browser. Please try again.',
-  unverified: 'Your email is not verified yet. Open the link we emailed you, then sign in.',
+  unverified: 'Your email is not verified yet, and we could not send a code just now. Please try again later.',
   unavailable: 'The sign-in service is not available right now. Please try again shortly.',
 };
 
@@ -40,11 +41,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
   const [mode, setMode] = useState<'register' | 'signin'>(() => (problem || isReturning() ? 'signin' : 'register'));
   const [options, setOptions] = useState<{ signInReady: boolean; registrationReady: boolean } | null>(null);
   const [offline, setOffline] = useState(false);
+  const [verification, setVerification] = useState<VerificationState | null>(null);
 
   useEffect(() => {
-    // Keep the address clean, so a reload does not repeat an old message.
-    if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
+    const search = window.location.search;
+    // Keep the address clean, so a reload does not repeat an old message. The
+    // code page stays in it: a reload must not lose that.
+    if (search && !new URLSearchParams(search).has('verify')) window.history.replaceState(null, '', window.location.pathname);
     let active = true;
+    if (new URLSearchParams(search).has('verify')) {
+      pieApi
+        .getVerification()
+        .then((value) => active && setVerification(value))
+        .catch(() => undefined); // Nothing to verify: the normal page is right.
+    }
     pieApi
       .getAuthOptions()
       .then((value) => active && setOptions(value))
@@ -101,8 +111,22 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
         <section className="lg:col-span-5 order-1 lg:order-2">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 sm:p-8 shadow-sm space-y-5">
             <h2 className="font-display text-xl font-bold">
-              {mode === 'register' ? 'Create your account' : 'Sign in to PIE Trader'}
+              {verification ? 'Verify your email' : mode === 'register' ? 'Create your account' : 'Sign in to PIE Trader'}
             </h2>
+            {verification && (
+              <VerifyEmail
+                initial={verification}
+                onVerified={() => {
+                  rememberAccount();
+                  window.location.assign('/api/auth/login');
+                }}
+                onStartAgain={() => {
+                  window.history.replaceState(null, '', window.location.pathname);
+                  setVerification(null);
+                  setMode('register');
+                }}
+              />
+            )}
             {problem && mode === 'signin' && (
               <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
                 {problem}
@@ -113,21 +137,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
                 PIE Trader's server is not reachable. Reload the page to try again.
               </p>
             )}
-            {options && !ready && (
+            {options && !ready && !verification && (
               <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
                 {mode === 'register' ? 'Registration' : 'Sign-in'} is not set up on this server yet. If you run it, use{' '}
                 <code>bash scripts/setup-keycloak.sh</code> and restart the UI.
               </p>
             )}
-            {ready && mode === 'register' && (
+            {ready && !verification && mode === 'register' && (
               <RegisterForm
-                onSignIn={() => {
-                  rememberAccount();
-                  setMode('signin');
+                onCodeSent={(state) => {
+                  window.history.replaceState(null, '', '/?verify=1');
+                  setVerification(state);
                 }}
               />
             )}
-            {ready && mode === 'signin' && (
+            {ready && !verification && mode === 'signin' && (
               <a
                 href="/api/auth/login"
                 className="w-full min-h-[48px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center justify-center gap-2"
@@ -136,7 +160,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
                 Sign in securely
               </a>
             )}
-            <p className="text-sm text-slate-600 dark:text-slate-300 pt-4 border-t border-slate-200 dark:border-slate-800">
+            {!verification && <p className="text-sm text-slate-600 dark:text-slate-300 pt-4 border-t border-slate-200 dark:border-slate-800">
               {mode === 'register' ? 'Already registered?' : 'New to PIE Trader?'}{' '}
               <button
                 type="button"
@@ -145,7 +169,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
               >
                 {mode === 'register' ? 'Sign in' : 'Create an account'}
               </button>
-            </p>
+            </p>}
           </div>
         </section>
       </main>

@@ -54,7 +54,7 @@ export class TradingIntelligenceAgent {
       prompt: `Generate quantitative risk-first research synthesis for ${idx}.`,
     });
 
-    authoritativeDb.recordAgentTask({
+    await authoritativeDb.recordAgentTask({
       id: `task-${Date.now()}`,
       createdAt: new Date().toISOString(),
       domain: 'TRADING_INTELLIGENCE',
@@ -135,7 +135,7 @@ export class TradingIntelligenceAgent {
       backlogTool.record,
     ];
 
-    authoritativeDb.appendConversationTurn({
+    await authoritativeDb.appendConversationTurn({
       id: `turn-u-${Date.now()}`,
       userId: params.userId,
       domain: 'TRADING_INTELLIGENCE',
@@ -203,7 +203,7 @@ export class TradingIntelligenceAgent {
 
     const replyText = parsed.reply ?? 'No response generated.';
 
-    authoritativeDb.appendConversationTurn({
+    await authoritativeDb.appendConversationTurn({
       id: `turn-m-${Date.now()}`,
       userId: params.userId,
       domain: 'TRADING_INTELLIGENCE',
@@ -214,7 +214,7 @@ export class TradingIntelligenceAgent {
       timestamp: new Date().toISOString(),
     });
 
-    authoritativeDb.recordAgentTask({
+    await authoritativeDb.recordAgentTask({
       id: `task-${Date.now()}`,
       createdAt: new Date().toISOString(),
       domain: 'TRADING_INTELLIGENCE',
@@ -296,7 +296,7 @@ export class ProductDevelopmentAgent {
       prompt: 'Synthesize product roadmap priorities with clear test & governance boundaries.',
     });
 
-    authoritativeDb.recordAgentTask({
+    await authoritativeDb.recordAgentTask({
       id: `task-prod-${Date.now()}`,
       createdAt: new Date().toISOString(),
       domain: 'PRODUCT_INTELLIGENCE',

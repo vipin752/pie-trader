@@ -273,7 +273,7 @@ export class LlmGateway {
       const costInr = Number(((tokens / 1000) * MODEL_COST_PER_1K_TOKENS_INR[modelUsed]).toFixed(4));
       this.tokensConsumedToday += tokens;
 
-      authoritativeDb.recordLlmBenchmark({
+      await authoritativeDb.recordLlmBenchmark({
         model: modelUsed,
         latencyMs,
         tokens,
@@ -307,7 +307,7 @@ export class LlmGateway {
         const costInr = Number(((tokens / 1000) * MODEL_COST_PER_1K_TOKENS_INR[modelUsed]).toFixed(4));
         this.tokensConsumedToday += tokens;
 
-        authoritativeDb.recordLlmBenchmark({
+        await authoritativeDb.recordLlmBenchmark({
           model: modelUsed,
           latencyMs,
           tokens,
@@ -327,7 +327,7 @@ export class LlmGateway {
         };
       } catch (fallbackErr) {
         const latencyMs = Date.now() - start;
-        authoritativeDb.recordLlmBenchmark({
+        await authoritativeDb.recordLlmBenchmark({
           model: primaryModel,
           latencyMs,
           tokens: 0,

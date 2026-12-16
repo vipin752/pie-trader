@@ -1,7 +1,7 @@
-import fs from 'fs';
-import path from 'path';
+/** Reads and writes everything the website stores. The tables are in ./migrations. */
 import { keepWithinApproval } from '../../src/engine/approvedCapital';
 import type { TraderProfile, TraderProfileInput } from '../profile/traderProfile';
+import { rows, transaction, type Sql } from './db';
 import {
   AgentDomain,
   AgentTaskRecord,
@@ -80,39 +80,12 @@ export interface OnboardingRecord {
   brokerStepDone: boolean;
 }
 
-export interface RegistrationRecord {
-  email: string;
-  name: string;
-  mobile: string;
-  registeredAt: string;
-  /** Which wording of the terms and privacy notice was accepted. */
-  consentVersion: string;
-}
-
 /** Which of the user's broker accounts supplies each index. */
 export type DataSources = Partial<Record<IndexSymbol, string>>;
 
-interface StoreRoot {
-  subscriptions: Record<string, SubscriptionRecord>;
-  paymentOrders: Record<string, PaymentOrderRecord>;
-  registrations: Record<string, RegistrationRecord>;
-  onboarding: Record<string, OnboardingRecord>;
-  brokerConnections: Record<string, BrokerConnectionRecord>;
-  dataSources: Record<string, DataSources>;
-  schemaVersion: number;
-  users: Record<string, UserDeskState>;
-  successStories: SuccessStory[];
-  productFeedback: ProductFeedbackItem[];
-  conversations: PersistedConversationTurn[];
-  agentTasks: AgentTaskRecord[];
-  toolExecutions: ToolExecutionRecord[];
-  llmBenchmarks: Record<string, LlmBenchmarkStats>;
-}
-
 const MAX_AUDIT_LOGS_PER_USER = 1_000;
-
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const STORE_PATH = path.join(DATA_DIR, 'pie_desk_store.json');
+const ms = (value: Date) => value.getTime();
+const at = (value: number) => new Date(value);
 
 function cloneDefault<T>(val: T): T {
   return JSON.parse(JSON.stringify(val)) as T;
@@ -137,231 +110,267 @@ function createInitialUserState(userId: string): UserDeskState {
   };
 }
 
-function createDefaultStore(): StoreRoot {
-  return {
-    schemaVersion: 2,
-    subscriptions: {},
-    paymentOrders: {},
-    registrations: {},
-    onboarding: {},
-    brokerConnections: {},
-    dataSources: {},
-    users: {},
-    successStories: cloneDefault(INITIAL_SUCCESS_STORIES),
-    productFeedback: cloneDefault(INITIAL_PRODUCT_FEEDBACK).map((f) => ({
-      ...f,
-      testsVerified: f.status === 'Planned Q1' || f.status === 'In Engineering',
-      auditTrail: [
-        {
-          timestamp: f.createdAt,
-          actor: f.submittedBy,
-          action: `Created via ${f.source} in status "${f.status}"`,
-        },
-      ],
-    })),
-    conversations: [],
-    agentTasks: [],
-    toolExecutions: [],
-    llmBenchmarks: {
-      'gemini-4-hydrogen': {
-        model: 'gemini-4-hydrogen',
-        provider: 'Google Gemini',
-        calls: 0,
-        successes: 0,
-        fallbacks: 0,
-        avgLatencyMs: 0,
-        totalTokens: 0,
-        totalCostInr: 0,
-        toolAccuracyPct: 100,
-      },
-      'gemini-3.1-flash-lite': {
-        model: 'gemini-3.1-flash-lite',
-        provider: 'Google Gemini',
-        calls: 0,
-        successes: 0,
-        fallbacks: 0,
-        avgLatencyMs: 0,
-        totalTokens: 0,
-        totalCostInr: 0,
-        toolAccuracyPct: 100,
-      },
-    },
-  };
+function initialFeedback(): ProductFeedbackItem[] {
+  return cloneDefault(INITIAL_PRODUCT_FEEDBACK).map((f) => ({
+    ...f,
+    testsVerified: f.status === 'Planned Q1' || f.status === 'In Engineering',
+    auditTrail: [{ timestamp: f.createdAt, actor: f.submittedBy, action: `Created via ${f.source} in status "${f.status}"` }],
+  }));
 }
 
+interface ProfileRow {
+  version: number;
+  approved_capital_inr: string | null;
+  experience: TraderProfile['experience'];
+  instruments: IndexSymbol[];
+  timeframe: TraderProfile['timeframe'];
+  risk_preference: TraderProfile['riskPreference'];
+  max_trades_per_day: number;
+  avoid_expiry_day: boolean;
+  avoid_overnight: boolean;
+  ai_style: TraderProfile['aiStyle'];
+  saved_at: Date;
+}
+
+const toProfile = (row: ProfileRow): TraderProfile => ({
+  version: row.version,
+  approvedCapitalInr: Number(row.approved_capital_inr ?? 0),
+  experience: row.experience,
+  instruments: row.instruments,
+  timeframe: row.timeframe,
+  riskPreference: row.risk_preference,
+  maxTradesPerDay: row.max_trades_per_day,
+  avoidExpiryDay: row.avoid_expiry_day,
+  avoidOvernight: row.avoid_overnight,
+  aiStyle: row.ai_style,
+  savedAt: row.saved_at.toISOString(),
+});
+
+interface SubscriptionRow {
+  email: string;
+  kc_user_id: string;
+  plan_id: string;
+  started_at: Date;
+  expires_at: Date;
+  revoked: boolean;
+}
+
+const toSubscription = (row: SubscriptionRow): SubscriptionRecord => ({
+  email: row.email,
+  userId: row.kc_user_id,
+  planId: row.plan_id,
+  startedAt: ms(row.started_at),
+  expiresAt: ms(row.expires_at),
+  revoked: row.revoked,
+});
+
+/** The user's workspace, locked until the transaction ends so that two clicks
+ * at once cannot overwrite each other. */
+async function lockedDesk(sql: Sql, email: string): Promise<UserDeskState> {
+  await sql.query('INSERT INTO user_desk (email, state) VALUES ($1, $2) ON CONFLICT DO NOTHING', [email, createInitialUserState(email)]);
+  const found = await sql.query<{ state: UserDeskState }>('SELECT state FROM user_desk WHERE email = $1 FOR UPDATE', [email]);
+  return found.rows[0].state;
+}
+
+const clean = (email: string) => email.trim().toLowerCase();
+
 class AuthoritativeDb {
-  private cache: StoreRoot | null = null;
-
-  private load(): StoreRoot {
-    if (this.cache) return this.cache;
-    try {
-      if (fs.existsSync(STORE_PATH)) {
-        const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-        const parsed = JSON.parse(raw) as StoreRoot;
-        this.cache = {
-          ...createDefaultStore(),
-          ...parsed,
-        };
-        return this.cache;
-      }
-    } catch {
-      // Fallback cleanly to fresh initialized store if file corrupted
+  /** The sample stories and ideas every new installation starts with. */
+  public async seed(): Promise<void> {
+    for (const story of cloneDefault(INITIAL_SUCCESS_STORIES).reverse()) {
+      await rows('INSERT INTO success_story (id, story) VALUES ($1, $2) ON CONFLICT DO NOTHING', [story.id, story]);
     }
-    this.cache = createDefaultStore();
-    this.flush();
-    return this.cache;
+    for (const item of initialFeedback().reverse()) {
+      await rows('INSERT INTO product_feedback (id, item) VALUES ($1, $2) ON CONFLICT DO NOTHING', [item.id, item]);
+    }
   }
 
-  private flush(): void {
-    if (!this.cache) return;
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const tmpPath = `${STORE_PATH}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.cache, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, STORE_PATH);
-  }
-
-  approvedAmounts(): Map<string, number> {
-    return new Map(
-      Object.entries(this.load().onboarding).flatMap(([email, o]) => {
-        const amount = o.profiles.at(-1)?.approvedCapitalInr;
-        return amount ? [[email, amount] as const] : [];
-      })
+  // ---------- Accounts ----------
+  /** Called after a sign-in with a verified email. */
+  public async activateAccount(email: string, name: string, userId: string): Promise<void> {
+    await rows(
+      `INSERT INTO account (email, name, kc_user_id, status, verified_at) VALUES ($1, $2, $3, 'active', now())
+       ON CONFLICT (email) DO UPDATE SET kc_user_id = excluded.kc_user_id, status = 'active', suspended_at = NULL,
+         verified_at = COALESCE(account.verified_at, now()), name = COALESCE(NULLIF(account.name, ''), excluded.name)`,
+      [clean(email), name, userId]
     );
   }
 
-  public getOnboarding(email: string): OnboardingRecord {
-    return this.load().onboarding[email] ?? { profiles: [], brokerStepDone: false };
+  public async approvedAmounts(): Promise<Map<string, number>> {
+    const found = await rows<{ email: string; approved_capital_inr: string | null }>(
+      'SELECT DISTINCT ON (email) email, approved_capital_inr FROM trader_profile ORDER BY email, version DESC'
+    );
+    return new Map(found.filter((row) => Number(row.approved_capital_inr) > 0).map((row) => [row.email, Number(row.approved_capital_inr)]));
   }
 
-  public addProfileVersion(email: string, input: TraderProfileInput): TraderProfile {
-    const current = this.getOnboarding(email);
-    const profile = { ...input, version: (current.profiles.at(-1)?.version ?? 0) + 1, savedAt: new Date().toISOString() };
-    this.load().onboarding[email] = { ...current, profiles: [...current.profiles, profile].slice(-50) };
-    this.flush();
-    return profile;
+  public async getOnboarding(email: string): Promise<OnboardingRecord> {
+    const [profiles, account] = await Promise.all([
+      rows<ProfileRow>('SELECT * FROM trader_profile WHERE email = $1 ORDER BY version', [clean(email)]),
+      rows<{ broker_step_done: boolean }>('SELECT broker_step_done FROM account WHERE email = $1', [clean(email)]),
+    ]);
+    return { profiles: profiles.map(toProfile), brokerStepDone: account[0]?.broker_step_done ?? false };
   }
 
-  public finishBrokerStep(email: string): void {
-    const current = this.getOnboarding(email);
-    if (current.brokerStepDone) return;
-    this.load().onboarding[email] = { ...current, brokerStepDone: true };
-    this.flush();
+  public async addProfileVersion(email: string, input: TraderProfileInput): Promise<TraderProfile> {
+    return transaction(async (sql) => {
+      await sql.query('SELECT 1 FROM account WHERE email = $1 FOR UPDATE', [email]);
+      const saved = await sql.query<ProfileRow>(
+        `INSERT INTO trader_profile (email, version, approved_capital_inr, experience, instruments, timeframe,
+           risk_preference, max_trades_per_day, avoid_expiry_day, avoid_overnight, ai_style)
+         SELECT $1, COALESCE(max(version), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM trader_profile WHERE email = $1
+         RETURNING *`,
+        [email, input.approvedCapitalInr, input.experience, input.instruments, input.timeframe, input.riskPreference,
+          input.maxTradesPerDay, input.avoidExpiryDay, input.avoidOvernight, input.aiStyle]
+      );
+      return toProfile(saved.rows[0]);
+    });
   }
 
-  public listBrokerConnections(email: string): BrokerConnectionRecord[] {
-    return Object.values(this.load().brokerConnections).filter((c) => c.email === email);
+  public async finishBrokerStep(email: string): Promise<void> {
+    await rows('UPDATE account SET broker_step_done = true WHERE email = $1', [email]);
   }
 
-  public saveBrokerConnection(record: BrokerConnectionRecord): void {
-    this.load().brokerConnections[record.id] = record;
-    this.flush();
+  // ---------- Broker connections ----------
+  public async listBrokerConnections(email: string): Promise<BrokerConnectionRecord[]> {
+    const found = await rows<{
+      id: string; email: string; provider: 'angel'; account_id: string; exchanges: string[]; sealed_token: string;
+      connected_at: Date; expires_at: Date; health: BrokerConnectionRecord['health'];
+    }>('SELECT * FROM broker_connection WHERE email = $1 ORDER BY connected_at, id', [email]);
+    return found.map((row) => ({
+      id: row.id,
+      email: row.email,
+      provider: row.provider,
+      accountId: row.account_id,
+      exchanges: row.exchanges,
+      sealedToken: row.sealed_token,
+      connectedAt: ms(row.connected_at),
+      expiresAt: ms(row.expires_at),
+      health: row.health,
+    }));
   }
 
-  public setBrokerHealth(id: string, health: BrokerConnectionRecord['health']): void {
-    const record = this.load().brokerConnections[id];
-    // Most checks change nothing, and every save rewrites the whole file.
-    if (!record || record.health === health) return;
-    record.health = health;
-    this.flush();
+  public async saveBrokerConnection(record: BrokerConnectionRecord): Promise<void> {
+    await rows(
+      `INSERT INTO broker_connection (id, email, provider, account_id, exchanges, sealed_token, connected_at, expires_at, health)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id) DO UPDATE SET exchanges = excluded.exchanges, sealed_token = excluded.sealed_token,
+         connected_at = excluded.connected_at, expires_at = excluded.expires_at, health = excluded.health`,
+      [record.id, record.email, record.provider, record.accountId, record.exchanges, record.sealedToken,
+        at(record.connectedAt), at(record.expiresAt), record.health]
+    );
   }
 
-  public deleteBrokerConnection(id: string): void {
-    delete this.load().brokerConnections[id];
-    this.flush();
+  public async setBrokerHealth(id: string, health: BrokerConnectionRecord['health']): Promise<void> {
+    await rows('UPDATE broker_connection SET health = $2 WHERE id = $1 AND health <> $2', [id, health]);
   }
 
-  public getDataSources(email: string): DataSources {
-    return { ...this.load().dataSources[email] };
+  /** Also removes it as a source of prices. */
+  public async deleteBrokerConnection(id: string): Promise<void> {
+    await rows('DELETE FROM broker_connection WHERE id = $1', [id]);
   }
 
-  public saveDataSources(email: string, sources: DataSources): void {
-    this.load().dataSources[email] = sources;
-    this.flush();
+  public async getDataSources(email: string): Promise<DataSources> {
+    const found = await rows<{ index_symbol: IndexSymbol; connection_id: string }>(
+      'SELECT index_symbol, connection_id FROM data_source WHERE email = $1', [email]);
+    return Object.fromEntries(found.map((row) => [row.index_symbol, row.connection_id]));
   }
 
-  public getSubscription(email: string): SubscriptionRecord | null {
-    return this.load().subscriptions[email] ?? null;
+  public async setDataSource(email: string, index: IndexSymbol, connectionId: string): Promise<void> {
+    await rows(
+      `INSERT INTO data_source (email, index_symbol, connection_id) VALUES ($1, $2, $3)
+       ON CONFLICT (email, index_symbol) DO UPDATE SET connection_id = excluded.connection_id`,
+      [email, index, connectionId]
+    );
   }
 
-  public saveSubscription(record: SubscriptionRecord): void {
-    this.load().subscriptions[record.email] = record;
-    this.flush();
+  // ---------- Plans and payments ----------
+  public async getSubscription(email: string): Promise<SubscriptionRecord | null> {
+    const [row] = await rows<SubscriptionRow>('SELECT * FROM subscription WHERE email = $1', [email]);
+    return row ? toSubscription(row) : null;
   }
 
-  public listSubscriptions(): SubscriptionRecord[] {
-    return Object.values(this.load().subscriptions);
+  public async saveSubscription(record: SubscriptionRecord): Promise<void> {
+    await rows(
+      `INSERT INTO subscription (email, kc_user_id, plan_id, started_at, expires_at, revoked) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (email) DO UPDATE SET kc_user_id = excluded.kc_user_id, plan_id = excluded.plan_id,
+         started_at = excluded.started_at, expires_at = excluded.expires_at, revoked = excluded.revoked`,
+      [record.email, record.userId, record.planId, at(record.startedAt), at(record.expiresAt), record.revoked ?? false]
+    );
   }
 
-  public getPaymentOrder(orderId: string): PaymentOrderRecord | null {
-    return this.load().paymentOrders[orderId] ?? null;
+  /** Plans that have ended while their access is still switched on. */
+  public async listEndedSubscriptions(now: number): Promise<SubscriptionRecord[]> {
+    return (await rows<SubscriptionRow>('SELECT * FROM subscription WHERE expires_at <= $1 AND NOT revoked', [at(now)])).map(toSubscription);
   }
 
-  public savePaymentOrder(record: PaymentOrderRecord): void {
-    this.load().paymentOrders[record.orderId] = record;
-    this.flush();
-  }
-
-  /** Contact details from the registration form. The first entry wins, so a
-   * stranger cannot overwrite someone else's mobile number. */
-  public saveRegistration(record: RegistrationRecord): void {
-    const store = this.load();
-    if (store.registrations[record.email]) return;
-    store.registrations[record.email] = record;
-    this.flush();
-  }
-
-  public getOrCreateUserDesk(rawUserId: string): UserDeskState {
-    const userId = rawUserId.trim().toLowerCase() || 'desk@pietrader.in';
-    const store = this.load();
-    if (!store.users[userId]) {
-      store.users[userId] = createInitialUserState(userId);
-      this.flush();
-    }
-    return store.users[userId];
-  }
-
-  public updateUserDesk(rawUserId: string, updater: (state: UserDeskState) => UserDeskState): UserDeskState {
-    const userId = rawUserId.trim().toLowerCase() || 'desk@pietrader.in';
-    const store = this.load();
-    const current = store.users[userId] ?? createInitialUserState(userId);
-    const changed = updater(current);
-    const approved = store.onboarding[userId]?.profiles.at(-1)?.approvedCapitalInr;
-    const updated = {
-      ...(approved ? keepWithinApproval(changed, approved) : changed),
-      userId,
-      updatedAt: new Date().toISOString(),
+  public async getPaymentOrder(orderId: string): Promise<PaymentOrderRecord | null> {
+    const [row] = await rows<{
+      order_id: string; email: string; kc_user_id: string; plan_id: string; amount_paise: number;
+      status: PaymentOrderRecord['status']; payment_id: string | null; created_at: Date;
+    }>('SELECT * FROM payment_order WHERE order_id = $1', [orderId]);
+    if (!row) return null;
+    return {
+      orderId: row.order_id,
+      email: row.email,
+      userId: row.kc_user_id,
+      planId: row.plan_id,
+      amountPaise: row.amount_paise,
+      status: row.status,
+      paymentId: row.payment_id ?? undefined,
+      createdAt: ms(row.created_at),
     };
-    // Newest first. The whole store is rewritten on every change, so an
-    // endless log would slow every request down.
-    updated.auditLogs = updated.auditLogs.slice(0, MAX_AUDIT_LOGS_PER_USER);
-    store.users[userId] = updated;
-    this.flush();
-    return updated;
   }
 
-  /**
-   * Privacy-preserving collective benchmarks: strips private email/account identifiers
-   * and returns only anonymized cohort metrics.
-   */
-  public getSuccessStories(): SuccessStory[] {
-    return this.load().successStories;
+  public async savePaymentOrder(record: PaymentOrderRecord): Promise<void> {
+    await rows(
+      `INSERT INTO payment_order (order_id, email, kc_user_id, plan_id, amount_paise, status, payment_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (order_id) DO UPDATE SET status = excluded.status, payment_id = excluded.payment_id`,
+      [record.orderId, record.email, record.userId, record.planId, record.amountPaise, record.status, record.paymentId ?? null, at(record.createdAt)]
+    );
   }
 
-  public addSuccessStory(story: SuccessStory): SuccessStory[] {
-    const store = this.load();
-    store.successStories = [story, ...store.successStories];
-    this.flush();
-    return store.successStories;
+  // ---------- Workspace ----------
+  public async getOrCreateUserDesk(userId: string): Promise<UserDeskState> {
+    const email = clean(userId);
+    const [found] = await rows<{ state: UserDeskState }>('SELECT state FROM user_desk WHERE email = $1', [email]);
+    return found ? found.state : transaction((sql) => lockedDesk(sql, email));
   }
 
-  public getProductFeedback(): ProductFeedbackItem[] {
-    return this.load().productFeedback;
+  public async updateUserDesk(userId: string, updater: (state: UserDeskState) => UserDeskState): Promise<UserDeskState> {
+    const email = clean(userId);
+    return transaction(async (sql) => {
+      const changed = updater(await lockedDesk(sql, email));
+      const profile = await sql.query<{ approved_capital_inr: string | null }>(
+        'SELECT approved_capital_inr FROM trader_profile WHERE email = $1 ORDER BY version DESC LIMIT 1', [email]);
+      const approved = Number(profile.rows[0]?.approved_capital_inr ?? 0);
+      const updated: UserDeskState = {
+        ...(approved ? keepWithinApproval(changed, approved) : changed),
+        userId: email,
+        updatedAt: new Date().toISOString(),
+      };
+      updated.auditLogs = updated.auditLogs.slice(0, MAX_AUDIT_LOGS_PER_USER); // Newest first.
+      await sql.query('UPDATE user_desk SET state = $2, updated_at = now() WHERE email = $1', [email, updated]);
+      return updated;
+    });
   }
 
-  public addProductFeedback(item: ProductFeedbackItem): ProductFeedbackItem[] {
-    const store = this.load();
+  // ---------- Shared lists, newest first ----------
+  /** Anonymous: no email or account number is ever part of a story. */
+  public async getSuccessStories(): Promise<SuccessStory[]> {
+    return (await rows<{ story: SuccessStory }>('SELECT story FROM success_story ORDER BY seq DESC')).map((row) => row.story);
+  }
+
+  public async addSuccessStory(story: SuccessStory): Promise<SuccessStory[]> {
+    await rows('INSERT INTO success_story (id, story) VALUES ($1, $2)', [story.id, story]);
+    return this.getSuccessStories();
+  }
+
+  public async getProductFeedback(): Promise<ProductFeedbackItem[]> {
+    return (await rows<{ item: ProductFeedbackItem }>('SELECT item FROM product_feedback ORDER BY seq DESC')).map((row) => row.item);
+  }
+
+  public async addProductFeedback(item: ProductFeedbackItem): Promise<ProductFeedbackItem[]> {
     const withTrail: ProductFeedbackItem = {
       ...item,
       testsVerified: false,
@@ -373,93 +382,68 @@ class AuthoritativeDb {
         },
       ],
     };
-    store.productFeedback = [withTrail, ...store.productFeedback];
-    this.flush();
-    return store.productFeedback;
+    await rows('INSERT INTO product_feedback (id, item) VALUES ($1, $2)', [item.id, withTrail]);
+    return this.getProductFeedback();
   }
 
-  public upvoteProductFeedback(id: string): ProductFeedbackItem[] {
-    const store = this.load();
-    store.productFeedback = store.productFeedback.map((f) =>
-      f.id === id ? { ...f, upvotes: f.upvotes + 1 } : f
-    );
-    this.flush();
-    return store.productFeedback;
+  public async upvoteProductFeedback(id: string): Promise<ProductFeedbackItem[]> {
+    await rows(`UPDATE product_feedback SET item = jsonb_set(item, '{upvotes}', to_jsonb((item->>'upvotes')::int + 1)) WHERE id = $1`, [id]);
+    return this.getProductFeedback();
   }
 
-  public transitionProductFeedback(params: {
+  public async transitionProductFeedback(params: {
     id: string;
     nextStatus: ProductFeedbackStatus;
     actor: string;
     testsVerified?: boolean;
     versionTag?: string;
     note?: string;
-  }): { ok: boolean; reason?: string; items: ProductFeedbackItem[] } {
-    const store = this.load();
-    const existing = store.productFeedback.find((f) => f.id === params.id);
-    if (!existing) {
-      return { ok: false, reason: 'Product improvement record not found.', items: store.productFeedback };
-    }
-
-    const nextTestsVerified = params.testsVerified ?? existing.testsVerified ?? false;
-    if (params.nextStatus === 'Approved for Release' && !nextTestsVerified) {
-      return {
-        ok: false,
-        reason: 'Governance gate blocked: Tests must be verified before approving a product change for release.',
-        items: store.productFeedback,
-      };
-    }
-
-    const now = new Date().toISOString();
-    store.productFeedback = store.productFeedback.map((f) => {
-      if (f.id !== params.id) return f;
-      const trail = [
-        ...(f.auditTrail ?? []),
-        {
-          timestamp: now,
-          actor: params.actor,
-          action: `${f.status} → ${params.nextStatus}${params.note ? ` (${params.note})` : ''}`,
-        },
-      ];
-      return {
-        ...f,
+  }): Promise<{ ok: boolean; reason?: string; items: ProductFeedbackItem[] }> {
+    const reason = await transaction(async (sql) => {
+      const found = await sql.query<{ item: ProductFeedbackItem }>('SELECT item FROM product_feedback WHERE id = $1 FOR UPDATE', [params.id]);
+      const existing = found.rows[0]?.item;
+      if (!existing) return 'Product improvement record not found.';
+      const testsVerified = params.testsVerified ?? existing.testsVerified ?? false;
+      const approving = params.nextStatus === 'Approved for Release';
+      if (approving && !testsVerified) {
+        return 'Governance gate blocked: Tests must be verified before approving a product change for release.';
+      }
+      const now = new Date().toISOString();
+      const next: ProductFeedbackItem = {
+        ...existing,
         status: params.nextStatus,
-        testsVerified: nextTestsVerified,
-        approvedBy: params.nextStatus === 'Approved for Release' ? params.actor : f.approvedBy,
-        approvedAt: params.nextStatus === 'Approved for Release' ? now : f.approvedAt,
-        versionTag: params.versionTag ?? f.versionTag,
-        auditTrail: trail,
+        testsVerified,
+        approvedBy: approving ? params.actor : existing.approvedBy,
+        approvedAt: approving ? now : existing.approvedAt,
+        versionTag: params.versionTag ?? existing.versionTag,
+        auditTrail: [
+          ...(existing.auditTrail ?? []),
+          { timestamp: now, actor: params.actor, action: `${existing.status} → ${params.nextStatus}${params.note ? ` (${params.note})` : ''}` },
+        ],
       };
+      await sql.query('UPDATE product_feedback SET item = $2 WHERE id = $1', [params.id, next]);
+      return undefined;
     });
-
-    this.flush();
-    return { ok: true, items: store.productFeedback };
+    return { ok: reason === undefined, reason, items: await this.getProductFeedback() };
   }
 
-  public appendConversationTurn(turn: PersistedConversationTurn): void {
-    const store = this.load();
-    store.conversations = [...store.conversations.slice(-119), turn];
-    this.flush();
+  // ---------- AI records ----------
+  public async appendConversationTurn(turn: PersistedConversationTurn): Promise<void> {
+    await rows(
+      `INSERT INTO conversation_turn (email, domain, role, text, model_used, tools_executed, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [clean(turn.userId), turn.domain, turn.role, turn.text, turn.modelUsed ?? null, turn.toolsExecuted ?? null, turn.timestamp]
+    );
   }
 
-  public getUserConversations(userId: string): PersistedConversationTurn[] {
-    const normalized = userId.trim().toLowerCase();
-    return this.load().conversations.filter((c) => c.userId === normalized);
+  public async recordToolExecution(rec: ToolExecutionRecord): Promise<void> {
+    await rows('INSERT INTO tool_execution (execution) VALUES ($1)', [rec]);
   }
 
-  public recordToolExecution(rec: ToolExecutionRecord): void {
-    const store = this.load();
-    store.toolExecutions = [rec, ...store.toolExecutions].slice(0, 100);
-    this.flush();
+  public async recordAgentTask(task: AgentTaskRecord): Promise<void> {
+    await rows('INSERT INTO agent_task (task) VALUES ($1)', [task]);
   }
 
-  public recordAgentTask(task: AgentTaskRecord): void {
-    const store = this.load();
-    store.agentTasks = [task, ...store.agentTasks].slice(0, 100);
-    this.flush();
-  }
-
-  public recordLlmBenchmark(params: {
+  public async recordLlmBenchmark(params: {
     model: string;
     latencyMs: number;
     tokens: number;
@@ -467,9 +451,8 @@ class AuthoritativeDb {
     success: boolean;
     usedFallback: boolean;
     toolSucceeded: boolean;
-  }): void {
-    const store = this.load();
-    const prev: LlmBenchmarkStats = store.llmBenchmarks[params.model] ?? {
+  }): Promise<void> {
+    const empty: LlmBenchmarkStats = {
       model: params.model,
       provider: 'Google Gemini',
       calls: 0,
@@ -480,42 +463,42 @@ class AuthoritativeDb {
       totalCostInr: 0,
       toolAccuracyPct: 100,
     };
-
-    const nextCalls = prev.calls + 1;
-    const nextAvgLatency = Math.round(
-      (prev.avgLatencyMs * prev.calls + params.latencyMs) / Math.max(1, nextCalls)
-    );
-    const nextSuccesses = prev.successes + (params.success ? 1 : 0);
-    const nextFallbacks = prev.fallbacks + (params.usedFallback ? 1 : 0);
-    const prevToolHits = Math.round((prev.toolAccuracyPct / 100) * prev.calls);
-    const nextToolAccuracy = Math.round(
-      ((prevToolHits + (params.toolSucceeded ? 1 : 0)) / Math.max(1, nextCalls)) * 100
-    );
-
-    store.llmBenchmarks[params.model] = {
-      ...prev,
-      calls: nextCalls,
-      successes: nextSuccesses,
-      fallbacks: nextFallbacks,
-      avgLatencyMs: nextAvgLatency,
-      totalTokens: prev.totalTokens + params.tokens,
-      totalCostInr: Number((prev.totalCostInr + params.costInr).toFixed(4)),
-      toolAccuracyPct: nextToolAccuracy,
-    };
-    this.flush();
+    await transaction(async (sql) => {
+      await sql.query('INSERT INTO llm_benchmark (model, stats) VALUES ($1, $2) ON CONFLICT DO NOTHING', [params.model, empty]);
+      const prev = (await sql.query<{ stats: LlmBenchmarkStats }>('SELECT stats FROM llm_benchmark WHERE model = $1 FOR UPDATE', [params.model])).rows[0].stats;
+      const calls = prev.calls + 1;
+      const toolHits = Math.round((prev.toolAccuracyPct / 100) * prev.calls) + (params.toolSucceeded ? 1 : 0);
+      const next: LlmBenchmarkStats = {
+        ...prev,
+        calls,
+        successes: prev.successes + (params.success ? 1 : 0),
+        fallbacks: prev.fallbacks + (params.usedFallback ? 1 : 0),
+        avgLatencyMs: Math.round((prev.avgLatencyMs * prev.calls + params.latencyMs) / calls),
+        totalTokens: prev.totalTokens + params.tokens,
+        totalCostInr: Number((prev.totalCostInr + params.costInr).toFixed(4)),
+        toolAccuracyPct: Math.round((toolHits / calls) * 100),
+      };
+      await sql.query('UPDATE llm_benchmark SET stats = $2 WHERE model = $1', [params.model, next]);
+    });
   }
 
-  public getTelemetrySnapshot(userId?: string) {
-    const store = this.load();
+  public async getTelemetrySnapshot(userId: string) {
+    const [counts, tasks, tools, models] = await Promise.all([
+      rows<{ users: number; turns: number }>(
+        'SELECT (SELECT count(*)::int FROM user_desk) AS users, (SELECT count(*)::int FROM conversation_turn WHERE email = $1) AS turns',
+        [clean(userId)]
+      ),
+      rows<{ task: AgentTaskRecord }>('SELECT task FROM agent_task ORDER BY seq DESC LIMIT 20'),
+      rows<{ execution: ToolExecutionRecord }>('SELECT execution FROM tool_execution ORDER BY seq DESC LIMIT 25'),
+      rows<{ stats: LlmBenchmarkStats }>('SELECT stats FROM llm_benchmark ORDER BY model'),
+    ]);
     return {
-      storageEngine: 'Server File-Backed Authoritative Store (.data/pie_desk_store.json)',
-      multiUserTenantCount: Object.keys(store.users).length,
-      conversationsCount: userId
-        ? store.conversations.filter((c) => c.userId === userId.toLowerCase()).length
-        : store.conversations.length,
-      agentTasks: store.agentTasks.slice(0, 20),
-      toolExecutions: store.toolExecutions.slice(0, 25),
-      llmBenchmarks: Object.values(store.llmBenchmarks),
+      storageEngine: 'PostgreSQL (schema app)',
+      multiUserTenantCount: counts[0].users,
+      conversationsCount: counts[0].turns,
+      agentTasks: tasks.map((row) => row.task),
+      toolExecutions: tools.map((row) => row.execution),
+      llmBenchmarks: models.map((row) => row.stats),
     };
   }
 }

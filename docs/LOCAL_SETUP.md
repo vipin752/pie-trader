@@ -91,9 +91,9 @@ open http://localhost:5050                 # pgAdmin (admin@pietrader.in / your 
 
 ## 2. Run a local Keycloak and configure it
 
-**Quick way (recommended).** One script starts Keycloak, configures everything
-below, and writes the client secrets into `ui/.env` and
-`pie-genai-platform/.env`. On Windows, run it in Git Bash:
+**Quick way (recommended).** One script creates the databases for Keycloak and
+the website in PostgreSQL, starts and configures Keycloak and pgAdmin, sets up
+email, and writes the passwords and client secrets into the `.env` files. On Windows, run it in Git Bash:
 
 ```bash
 bash scripts/setup-keycloak.sh
@@ -116,11 +116,11 @@ The rest of this step describes the same setup by hand, for reference.
 needs a real issuer to validate tokens against, even for local dev.
 
 ```bash
-docker run -d --name pie-trader-keycloak -p 127.0.0.1:8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.0 start-dev
+cd infrastructure && docker compose up -d keycloak
 ```
 
-The same line works in PowerShell. Your realm lives inside this container: use
-`docker stop` / `docker start pie-trader-keycloak`, because `docker rm` deletes it.
+It needs a `keycloak` database and login in PostgreSQL first; the script's
+"PostgreSQL" part shows the statements.
 
 Open `http://localhost:8180`, log in as `admin`/`admin`, and:
 
@@ -315,6 +315,25 @@ there (`infrastructure/docker-compose.yml`) — set
 `PYTHON_ANALYTICS_URL=http://localhost:8001` in the gateway's `.env` to
 match if you go that route.
 
+### Look into the database
+
+Everything is in one PostgreSQL server:
+
+| Database, schema | Written by | Holds |
+|---|---|---|
+| `pietrader`, `app` | website (`ui/`) | accounts, email codes, profiles, plans, payments, brokers, workspaces |
+| `pietrader`, `public` | Java gateway | signals, executions, exits, journal |
+| `pietrader`, `risk` | Risk Engine | approved amounts, decisions, daily loss |
+| `pietrader`, `intelligence` | Python | candles, setups, FII/DII |
+| `keycloak`, `public` | Keycloak | logins and password hashes |
+
+Open pgAdmin at <http://localhost:5050> (`admin@pietrader.in` and your
+`PGADMIN_DEFAULT_PASSWORD`). The **PIE Trader** server is in the list; it asks
+for `POSTGRES_PASSWORD` once. Any other PostgreSQL tool, such as DBeaver, can use
+`localhost:5432`, database `pietrader`, user `pietrader`.
+
+`bash scripts/show-db.sh` lists every table without pgAdmin.
+
 ### Test the backend with Postman
 
 Run this in Git Bash after Step 2, then restart the gateway:
@@ -388,10 +407,14 @@ Open `http://localhost:3000`. A new visitor sees **Register** first.
 **How a new user joins**
 
 1. **Register** on the PIE Trader page: name, email, mobile and a password.
-2. Open the email and verify the address. Locally, mail lands at
+2. Enter the **6-digit code** from the email. It works for 5 minutes; **Resend
+   code** sends a new one. Three wrong codes cancel a code, and an account that
+   is not verified within 24 hours is suspended. Locally, mail lands at
    `http://localhost:8025`; for real inboxes fill `SMTP_*` in
    `infrastructure/.env` and run `scripts/setup-keycloak.sh` again.
 3. **Sign in**. Keycloak checks the password on its own page, then returns.
+   Three wrong passwords suspend the account for 30 minutes. Signing in without
+   having entered a code only leads to the code page.
 4. Choose the free **Demo** plan, save a **trader profile**, then **connect a
    broker** or skip. The workspace opens.
 5. After 30 days the plans page returns. Data is kept.
@@ -505,7 +528,7 @@ Run every automated test first. All three must pass:
 
 ```bash
 (cd backend/pietrader-gateway && mvn test)
-(cd ui && npm test)
+(cd ui && PIE_TEST_DATABASE_URL='postgresql://pietrader:<POSTGRES_PASSWORD>@localhost:5432/postgres' npm test)
 (cd ../pie-genai-platform && pytest -q)
 ```
 

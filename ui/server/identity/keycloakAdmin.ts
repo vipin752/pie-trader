@@ -89,46 +89,49 @@ async function admin(method: string, path: string, body?: unknown, allow: number
   }
 }
 
-/**
- * Registers a user, or re-sends the email to one who never finished. The
- * second time the password is chosen from the emailed link instead: otherwise
- * someone could register another person's address first and know its password.
- * An already verified account is left alone, and the caller is not told, so
- * this cannot be used to find out who has an account.
- */
-export async function registerUser(params: { email: string; firstName: string; lastName: string; password: string; returnUrl: string }): Promise<void> {
-  const created = await admin(
-    'POST',
-    '/users',
-    {
-      username: params.email,
-      email: params.email,
-      firstName: params.firstName,
-      lastName: params.lastName,
-      enabled: true,
-      emailVerified: false,
-      requiredActions: ['VERIFY_EMAIL'],
-      credentials: [{ type: 'password', value: params.password, temporary: false }],
-    },
-    [409]
-  );
-  let actions = ['VERIFY_EMAIL'];
-  let userId = created.headers.get('location')?.split('/').pop() ?? '';
-  if (created.status === 409) {
-    const found = (await (
-      await admin('GET', `/users?exact=true&email=${encodeURIComponent(params.email)}`)
-    ).json()) as { id: string; emailVerified?: boolean; enabled?: boolean }[];
-    if (!found[0] || found[0].emailVerified || !found[0].enabled) return;
-    userId = found[0].id;
-    actions = ['VERIFY_EMAIL', 'UPDATE_PASSWORD'];
-  }
-  const query = new URLSearchParams({
-    client_id: readConfig()!.webClientId,
-    redirect_uri: params.returnUrl,
-    lifespan: String(24 * 60 * 60),
-  });
-  await admin('PUT', `/users/${encodeURIComponent(userId)}/execute-actions-email?${query}`, actions);
+export interface KeycloakUser {
+  id: string;
+  emailVerified?: boolean;
+  enabled?: boolean;
 }
+
+export async function findUser(email: string): Promise<KeycloakUser | null> {
+  const found = (await (await admin('GET', `/users?exact=true&email=${encodeURIComponent(email)}`)).json()) as KeycloakUser[];
+  return found[0] ?? null;
+}
+
+/** The new user can sign in, but the website lets nobody past the code page
+ * until the email is verified. Returns Keycloak's user id. */
+export async function createUser(params: { email: string; password: string; firstName: string; lastName: string }): Promise<string> {
+  const created = await admin('POST', '/users', {
+    username: params.email,
+    email: params.email,
+    firstName: params.firstName,
+    lastName: params.lastName,
+    enabled: true,
+    emailVerified: false,
+    credentials: [{ type: 'password', value: params.password, temporary: false }],
+  });
+  const id = created.headers.get('location')?.split('/').pop();
+  if (!id) throw new IdentityServiceError('Keycloak did not return the new user');
+  return id;
+}
+
+export async function removeUser(userId: string): Promise<void> {
+  await admin('DELETE', `/users/${encodeURIComponent(userId)}`, undefined, [404]);
+}
+
+/** False if the user no longer exists. */
+async function changeUser(userId: string, change: Partial<KeycloakUser>): Promise<boolean> {
+  const path = `/users/${encodeURIComponent(userId)}`;
+  const found = await admin('GET', path, undefined, [404]);
+  if (found.status === 404) return false;
+  // Keycloak replaces the whole record, so send back everything it has.
+  return (await admin('PUT', path, { ...((await found.json()) as object), ...change }, [404])).status !== 404;
+}
+
+export const markEmailVerified = (userId: string) => changeUser(userId, { emailVerified: true });
+export const suspendUser = (userId: string) => changeUser(userId, { enabled: false });
 
 /** Turns workspace access on or off for a user. Safe to repeat. */
 export async function setPlanAccess(userId: string, granted: boolean): Promise<void> {

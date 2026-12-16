@@ -27,7 +27,7 @@ const ADR_DECISIONS = [
   {
     component: 'Express Authoritative Desk + React 19 UI',
     decision: 'REMAIN / HARDENED',
-    detail: 'Retained as active full-stack preview & desk runtime; financial state migrated out of browser localStorage into server-side multi-user store (.data/pie_desk_store.json).',
+    detail: 'Retained as active full-stack preview & desk runtime; financial state migrated out of browser localStorage into PostgreSQL.',
   },
   {
     component: 'Agentic GenAI Platform (server/ai/*)',
@@ -61,7 +61,7 @@ const VERIFICATION_ITEMS: {
     id: 1,
     label: 'Authoritative Server Persistence',
     status: 'Verified Locally',
-    note: 'Capital config, reservations, positions & audit logs persist in server .data/pie_desk_store.json (localStorage holds UI prefs only).',
+    note: 'Capital config, reservations, positions & audit logs persist in PostgreSQL (localStorage holds UI prefs only).',
   },
   {
     id: 2,

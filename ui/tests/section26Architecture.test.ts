@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
+import { closeDatabase, migrate } from '../server/store/db';
+import { createTestDatabase } from './testDatabase';
 import { sanitizeUntrustedInput } from '../server/ai/llmGateway';
 import { PermissionEngine, ToolRegistry } from '../server/ai/toolRegistry';
 import { authoritativeDb } from '../server/store/authoritativeDb';
 import { fetchSyncedMarketContracts } from '../server/connectors/backendBridge';
+
+let drop: () => Promise<void>;
+before(async () => {
+  const db = await createTestDatabase();
+  drop = db.drop;
+  process.env.DATABASE_URL = db.url;
+  await migrate();
+  for (const email of ['test-trader@pietrader.in', 'tenant-a@pietrader.in', 'tenant-b@pietrader.in']) await authoritativeDb.activateAccount(email, 'T', 'kc');
+});
+after(async () => {
+  await closeDatabase();
+  await drop?.();
+});
 
 test('S26-1: PermissionEngine blocks cross-domain tool execution', () => {
   const perm = new PermissionEngine();
@@ -60,24 +75,32 @@ test('S26-3: sanitizeUntrustedInput strips prompt-injection overrides', () => {
   assert.ok(sanitized.includes('[FILTERED_POLICY_OVERRIDE]'));
 });
 
-test('S26-4: Multi-user tenant isolation in authoritativeDb', () => {
+test('S26-4: Multi-user tenant isolation in authoritativeDb', async () => {
   const userA = 'tenant-a@pietrader.in';
   const userB = 'tenant-b@pietrader.in';
 
-  authoritativeDb.updateUserDesk(userA, (cur) => ({
+  await authoritativeDb.updateUserDesk(userA, (cur) => ({
     ...cur,
     deploymentConfig: { ...cur.deploymentConfig, authorizedAllocationInr: 350000 },
   }));
 
-  const deskA = authoritativeDb.getOrCreateUserDesk(userA);
-  const deskB = authoritativeDb.getOrCreateUserDesk(userB);
+  const deskA = await authoritativeDb.getOrCreateUserDesk(userA);
+  const deskB = await authoritativeDb.getOrCreateUserDesk(userB);
+
+  await Promise.all(
+    Array.from({ length: 10 }, () =>
+      authoritativeDb.updateUserDesk(userB, (cur) => ({ ...cur, limits: { ...cur.limits, maxTradesPerDay: cur.limits.maxTradesPerDay + 1 } }))
+    )
+  );
+  const afterClicks = await authoritativeDb.getOrCreateUserDesk(userB);
+  assert.equal(afterClicks.limits.maxTradesPerDay, deskB.limits.maxTradesPerDay + 10, 'no change is lost when many arrive at once');
 
   assert.equal(deskA.deploymentConfig.authorizedAllocationInr, 350000);
   assert.notEqual(deskB.deploymentConfig.authorizedAllocationInr, 350000);
 });
 
-test('S26-5: Product governance gate blocks release without verified tests', () => {
-  const items = authoritativeDb.addProductFeedback({
+test('S26-5: Product governance gate blocks release without verified tests', async () => {
+  const items = await authoritativeDb.addProductFeedback({
     id: `fb-test-${Date.now()}`,
     title: 'Test Governance Item',
     category: 'Execution & Risk',
@@ -91,7 +114,7 @@ test('S26-5: Product governance gate blocks release without verified tests', () 
   const created = items.find((i) => i.title === 'Test Governance Item');
   assert.ok(created);
 
-  const blocked = authoritativeDb.transitionProductFeedback({
+  const blocked = await authoritativeDb.transitionProductFeedback({
     id: created.id,
     nextStatus: 'Approved for Release',
     actor: 'Test Reviewer',
@@ -99,7 +122,7 @@ test('S26-5: Product governance gate blocks release without verified tests', () 
   });
   assert.equal(blocked.ok, false);
 
-  const approved = authoritativeDb.transitionProductFeedback({
+  const approved = await authoritativeDb.transitionProductFeedback({
     id: created.id,
     nextStatus: 'Approved for Release',
     actor: 'Test Reviewer',

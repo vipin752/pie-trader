@@ -148,13 +148,20 @@ export function beginLogin(baseUrl: string): { url: string; cookie: string } | n
   };
 }
 
+/** The password was right, but the email is not proved yet. */
+export interface UnverifiedUser {
+  email: string;
+  name: string;
+  userId: string;
+}
+
 export type LoginFailure = 'cancelled' | 'expired' | 'unverified' | 'unavailable';
 
 export async function completeLogin(params: {
   code: string;
   state: string;
   cookieHeader: string | undefined;
-}): Promise<{ ok: true; token: string; session: SignedSession } | { ok: false; reason: LoginFailure }> {
+}): Promise<{ ok: true; token: string; session: SignedSession; userId: string } | { ok: false; reason: LoginFailure; unverified?: UnverifiedUser }> {
   const config = oidcConfig();
   const login = pendingLogins.get(params.state);
   const cookieState = readCookie(params.cookieHeader, LOGIN_COOKIE) ?? '';
@@ -163,7 +170,7 @@ export async function completeLogin(params: {
   if (Date.now() - login.createdAt > LOGIN_TTL_MS) return { ok: false, reason: 'expired' };
 
   let tokens: TokenResponse;
-  let profile: { email?: unknown; email_verified?: unknown; name?: unknown };
+  let profile: { email?: unknown; email_verified?: unknown; name?: unknown; sub?: unknown };
   try {
     const tokenResp = await requestToken(config, {
       grant_type: 'authorization_code',
@@ -188,11 +195,14 @@ export async function completeLogin(params: {
   }
 
   const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
-  if (!email.includes('@') || profile.email_verified !== true) return { ok: false, reason: 'unverified' };
+  const name = (typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : email.split('@')[0]).slice(0, 80);
+  const userId = typeof profile.sub === 'string' ? profile.sub : '';
+  if (!email.includes('@') || !userId) return { ok: false, reason: 'unavailable' };
+  if (profile.email_verified !== true) return { ok: false, reason: 'unverified', unverified: { email, name, userId } };
 
   const signed = signSessionToken({
     email,
-    displayName: (typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : email.split('@')[0]).slice(0, 80),
+    displayName: name,
     role: 'Trader',
     riskProfile: 'Conservative',
     // MFA is enforced by Keycloak; this server has not seen proof of it.
@@ -203,7 +213,7 @@ export async function completeLogin(params: {
   const now = Date.now();
   for (const [sid, record] of tokensBySession) if (record.sessionEndsAt <= now) tokensBySession.delete(sid);
   tokensBySession.set(signed.session.sid, toRecord(tokens, email, signed.session.expiresAt));
-  return { ok: true, ...signed };
+  return { ok: true, ...signed, userId };
 }
 
 // ---------- Keycloak tokens: one set per session, on this server only ----------

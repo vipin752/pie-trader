@@ -38,9 +38,11 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
     const err = new Error(data.error || `Request failed (${resp.status})`) as Error & {
       desk?: UserDeskState;
       status?: number;
+      needsNewCode?: boolean;
     };
     err.desk = data.desk;
     err.status = resp.status;
+    err.needsNewCode = data.needsNewCode === true;
     throw err;
   }
   return data as T;
@@ -141,13 +143,23 @@ export interface MarketPrices {
   prices: { index: string; price: number | null; source: string | null; fetchedAt: number | null }[];
 }
 
+/** Both times are in seconds from now. A code that expires in 0 no longer works. */
+export interface VerificationState {
+  email: string;
+  codeExpiresIn: number;
+  resendIn: number;
+}
+
 const post = <T>(url: string, body: unknown = {}) =>
   apiRequest<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
 export const pieApi = {
   getSession: () => apiRequest<SessionInfo>('/api/auth/session'),
   createAccount: (body: { name: string; email: string; mobile: string; password: string; acceptTerms: boolean }) =>
-    post<{ message: string }>('/api/account/register', body),
+    post<VerificationState>('/api/account/register', body),
+  getVerification: () => apiRequest<VerificationState>('/api/account/verification'),
+  resendCode: () => post<VerificationState>('/api/account/resend'),
+  verifyEmail: (code: string) => post<{ ok: true }>('/api/account/verify', { code }),
   getSubscription: () => apiRequest<SubscriptionInfo>('/api/subscription'),
   activatePlan: (planId: string) => post<{ ok: true }>('/api/subscription/activate', { planId }),
   startCheckout: (planId: string) =>

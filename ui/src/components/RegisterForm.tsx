@@ -1,39 +1,22 @@
 import React, { useState } from 'react';
-import { pieApi } from '../services/pieApiClient';
+import { pieApi, type VerificationState } from '../services/pieApiClient';
 
-const inputClass =
+export const inputClass =
   'w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500';
 
-/** Creates a PIE Trader account. The emailed link then verifies the address. */
-export const RegisterForm: React.FC<{ onSignIn: () => void }> = ({ onSignIn }) => {
+/** Creates a PIE Trader account. A code sent by email then verifies the address. */
+export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => void }> = ({ onCodeSent }) => {
   const [form, setForm] = useState({ name: '', email: '', mobile: '', password: '', acceptTerms: false });
   const [error, setError] = useState('');
-  const [sentMessage, setSentMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-
-  if (sentMessage) {
-    return (
-      <div role="status" className="space-y-4 text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-        <p className="font-semibold">Almost done, {form.name.trim().split(' ')[0]}.</p>
-        <p>{sentMessage}</p>
-        <button
-          type="button"
-          onClick={onSignIn}
-          className="w-full min-h-[44px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
-        >
-          Back to sign in
-        </button>
-      </div>
-    );
-  }
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError('');
     setBusy(true);
     try {
-      setSentMessage((await pieApi.createAccount(form)).message);
+      onCodeSent(await pieApi.createAccount(form));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed. Try again.');
     } finally {
