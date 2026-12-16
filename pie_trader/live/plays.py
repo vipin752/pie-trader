@@ -2,7 +2,7 @@
 
 R is the distance from entry to the first stop. Each step is
 (price reached in R, share of the position booked there, stop moves to, in R).
-The Java gateway applies the same table to the option's price (PlayBook.java).
+The Java gateway applies the same rules to the option's price (PlayBook.java).
 """
 from __future__ import annotations
 
@@ -12,10 +12,23 @@ from dataclasses import dataclass, field
 
 from ..auto.candles import Candle
 
+LOTS = 6  # the minimum position, and the one the gateway trades (trading.lots)
+
+
+def _half_then_lot_by_lot(half_at: int, target: int, lots: int = LOTS) -> tuple:
+    """Half at half_at, then one lot at a time at equal steps (an arithmetic
+    progression) whose last one is the target."""
+    half = lots // 2
+    rest = lots - half
+    gap = (target - half_at) / rest
+    singles = tuple((half_at + gap * i, 1 / lots, 1) for i in range(1, rest))
+    return (1, 0, 0), (half_at, half / lots, 1), *singles, (target, 1, None)
+
+
 PLAYS = {
     3: ((1, 0, 0), (2, 1 / 3, 1), (3, 1, None)),
-    6: ((1, 0, 0), (3, 1 / 2, 1), (6, 1, None)),
-    10: ((1, 0, 0), (5, 1 / 2, 1), (10, 1, None)),
+    6: _half_then_lot_by_lot(3, 6),    # 1:3, then 1:4, 1:5, 1:6
+    10: _half_then_lot_by_lot(5, 10),  # 1:5, then 1:6.67, 1:8.33, 1:10
 }
 DAY_END = dt.time(15, 10)
 MIN_HISTORY = 30  # fewer finished setups than this is not evidence

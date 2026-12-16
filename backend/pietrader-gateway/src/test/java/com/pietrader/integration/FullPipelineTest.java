@@ -205,21 +205,38 @@ class FullPipelineTest {
     }
 
     @Test
-    void play_1_to_6_and_1_to_10_book_half_on_the_way() {
+    void play_1_to_6_and_1_to_10_book_half_and_then_one_lot_at_a_time() {
         price("near", 50);
         consumer.consume(plan(6));
         assertThat(at(60).getQuantity()).as("nothing is booked at 1:2").isEqualTo(390);
-        assertThat(at(65).getQuantity()).isEqualTo(195);
+        assertThat(at(65).getQuantity()).isEqualTo(3 * 65);
+        assertThat(at(69.9).getQuantity()).isEqualTo(3 * 65);
+        assertThat(at(70).getQuantity()).as("1:4 → one lot").isEqualTo(2 * 65);
+        assertThat(at(75).getQuantity()).as("1:5 → one lot").isEqualTo(65);
+        assertThat(at(75).getSl()).isEqualTo(55);
         at(80);
-        closedWith("TARGET_1_TO_6", 15 * 195 + 30 * 195);
+        closedWith("TARGET_1_TO_6", 15 * 195 + (20 + 25 + 30) * 65);
 
         reset(journal);
         price("near", 50);
         consumer.consume(plan(10));
         assertThat(at(74).getQuantity()).isEqualTo(390);
         assertThat(at(75).getSl()).isEqualTo(55);
-        at(100);
-        closedWith("TARGET_1_TO_10", 25 * 195 + 50 * 195);
+        assertThat(at(83.3).getQuantity()).isEqualTo(3 * 65);
+        assertThat(at(84).getQuantity()).as("1:6.67 → one lot").isEqualTo(2 * 65);
+        assertThat(at(92).getQuantity()).as("1:8.33 → one lot").isEqualTo(65);
+        at(55);
+        closedWith("STOP_IN_PROFIT", 25 * 195 + (34 + 42 + 5) * 65);
+    }
+
+    @Test
+    void the_single_lot_bookings_are_evenly_spaced_for_every_allowed_size() {
+        assertThat(PlayBook.steps(6, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:3", "1:4", "1:5");
+        assertThat(PlayBook.steps(10, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:5", "1:6.67", "1:8.33");
+        assertThat(PlayBook.steps(10, 10)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:5", "1:6", "1:7", "1:8", "1:9");
+        for (int play : List.of(6, 10))
+            for (int lots = 6; lots <= 10; lots++)
+                assertThat(PlayBook.steps(play, lots).stream().mapToInt(PlayBook.Step::lots).sum()).as("one lot is left for the target").isEqualTo(lots - 1);
     }
 
     @Test

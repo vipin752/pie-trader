@@ -51,10 +51,15 @@ def test_after_booking_at_1_to_2_the_stop_is_at_1_to_1():
     assert follow(setup(), (99, 121, 120), (109, 119, 112))["3"] == {"r": round(2 / 3 + 2 / 3, 2), "hit": False}
 
 
-def test_1_to_6_and_1_to_10_book_half_on_the_way():
+def test_1_to_6_and_1_to_10_book_half_and_then_one_lot_at_a_time():
     r = follow(setup(), (99, 131, 130), (129, 161, 160), (159, 201, 200))
-    assert r["6"] == {"r": 1.5 + 3.0, "hit": True}
-    assert r["10"] == {"r": 2.5 + 5.0, "hit": True}
+    assert r["6"] == {"r": round(3 / 2 + (4 + 5 + 6) / 6, 2), "hit": True}
+    assert r["10"] == {"r": round(5 / 2 + (20 / 3 + 25 / 3 + 10) / 6, 2), "hit": True}
+
+
+def test_a_lot_booked_between_half_and_the_target_is_kept_when_the_price_turns():
+    r = follow(setup(), (99, 131, 130), (129, 141, 140), (100, 139, 105))
+    assert r["6"] == {"r": round(3 / 2 + 4 / 6 + 2 / 6, 2), "hit": False}
 
 
 def test_a_put_is_the_mirror_image_and_a_candle_that_touches_both_counts_as_a_loss():

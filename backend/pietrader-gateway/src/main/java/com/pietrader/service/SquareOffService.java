@@ -46,16 +46,19 @@ public class SquareOffService {
         return resp;
     }
 
+    /** Every step of this position's play, worked out from the lots it opened with. */
+    public List<PlayBook.Step> stepsOf(TradeState p) {
+        return PlayBook.steps(p.getPlay(), p.getInitialQuantity() / sizing.lotSize(p.getSymbol()));
+    }
+
     /** Books part of the position and moves the stop up. @return false if the sale failed; the stop then stays. */
     public synchronized boolean takeStep(String symbol, PlayBook.Step step) {
         TradeState p = positionManager.getPosition(symbol);
         if (p == null || !p.isTradeActive()) return false;
-        if (step.share() > 0) {
-            int lot  = sizing.lotSize(symbol);
-            int lots = Math.max(1, (int) Math.floor(p.getInitialQuantity() / lot * step.share() + 1e-9));
-            int quantity = lots * lot;
+        if (step.lots() > 0) {
+            int quantity = step.lots() * sizing.lotSize(symbol);
             if (quantity < p.getQuantity()) { // a single lot stays whole until its target or stop
-                OrderResponse resp = sell(p, quantity, "BOOK_AT_1_TO_" + step.atR());
+                OrderResponse resp = sell(p, quantity, "BOOK_AT_" + step.label());
                 if (!sold(resp)) {
                     alertProducer.critical("BOOKING_FAILED", symbol + ": " + resp.getErrorMessage());
                     return false;
@@ -67,7 +70,7 @@ public class SquareOffService {
         p.setSl(Math.round((p.getEntryPrice() + step.stopR() * p.getRiskPerUnit()) * 100) / 100.0);
         p.setStepsDone(p.getStepsDone() + 1);
         positionManager.save(p);
-        log.info("🪜 [{}] 1:{} reached → stop {} | {} left | booked ₹{}", symbol, step.atR(), p.getSl(), p.getQuantity(), p.getBookedPnl());
+        log.info("🪜 [{}] {} reached → stop {} | {} left | booked ₹{}", symbol, step.label(), p.getSl(), p.getQuantity(), p.getBookedPnl());
         return true;
     }
 

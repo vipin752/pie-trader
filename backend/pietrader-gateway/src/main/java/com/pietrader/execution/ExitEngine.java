@@ -62,7 +62,7 @@ public class ExitEngine {
             squareOff.squareOff(symbol, "TARGET_1_TO_" + p.getPlay());
             return;
         }
-        var steps = PlayBook.steps(p.getPlay());
+        var steps = squareOff.stepsOf(p);
         while (p.getStepsDone() < steps.size()) {
             PlayBook.Step step = steps.get(p.getStepsDone());
             if (price < p.getEntryPrice() + step.atR() * p.getRiskPerUnit()) break;
