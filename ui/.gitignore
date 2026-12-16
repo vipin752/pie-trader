@@ -10,3 +10,6 @@ coverage/
 # Build output of `npm run build` (esbuild-bundled server.ts) — regenerate, never commit.
 server.js
 # Runtime state for the Express "authoritative desk" store — mutable data, not source.
+
+# The old file store. May still hold personal data on a developer machine.
+.data/
