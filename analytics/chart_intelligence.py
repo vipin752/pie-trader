@@ -13,7 +13,7 @@ import threading
 import time
 
 from kafka_utils.kafka_producer import KafkaProducerService
-from kafka_utils.topics import TRADE_PLANS_TOPIC
+from kafka_utils.topics import TRADE_PLANS_TOPIC, TRADE_STRUCTURE_TOPIC
 from pie_trader.auto.candles import Candle
 from pie_trader.live.service import INDIA, Intelligence, now_india
 from pie_trader.live.store import Store
@@ -35,7 +35,7 @@ class ChartIntelligence:
         while not self._engines:
             try:
                 store = Store(self._url)
-                self._engines = {s: Intelligence(s, store, self._send_plan) for s in INDICES}
+                self._engines = {s: Intelligence(s, store, self._send_plan, self._send_break) for s in INDICES}
                 logger.info("✅ Chart engine ready for %s", ", ".join(INDICES))
             except Exception as e:
                 logger.error("❌ Chart engine is waiting for the database: %s", e)
@@ -49,9 +49,15 @@ class ChartIntelligence:
                     logger.exception("❌ Chart engine, %s", engine.symbol)
 
     def _send_plan(self, plan: dict) -> None:
+        self._send(TRADE_PLANS_TOPIC, plan)
+
+    def _send_break(self, message: dict) -> None:
+        self._send(TRADE_STRUCTURE_TOPIC, message)
+
+    def _send(self, topic: str, message: dict) -> None:
         if self._producer is None:
             self._producer = KafkaProducerService()
-        self._producer.send(TRADE_PLANS_TOPIC, plan, key=plan["symbol"])
+        self._producer.send(topic, message, key=message["symbol"])
         self._producer.flush()
 
     def on_tick(self, tick: dict) -> None:
@@ -64,6 +70,8 @@ class ChartIntelligence:
             return  # a price from before the market opened, or a wrong clock
         if tick["optionType"] == "SPOT":
             engine.on_index_price(tick["ltp"], at)
+        elif tick["optionType"] == "FUT":
+            engine.on_future_volume(tick["volume"], at)
         elif tick.get("expiry"):
             engine.on_option_price(dt.date.fromisoformat(tick["expiry"]), tick["strike"], tick["optionType"],
                                    tick["ltp"], tick["bid"], tick["ask"], at)

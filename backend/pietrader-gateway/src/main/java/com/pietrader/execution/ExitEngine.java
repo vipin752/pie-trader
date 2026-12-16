@@ -42,6 +42,13 @@ public class ExitEngine {
         }
     }
 
+    /** Python saw a three-minute index candle close beyond the last higher low (CE) or lower high (PE). */
+    public void onStructureBreak(String symbol, String side) {
+        TradeState p = positions.getPosition(symbol);
+        if (p == null || !p.isTradeActive() || !p.getStrike().endsWith(side) || !PlayBook.followsChart(p.getPlay(), p.getStepsDone())) return;
+        squareOff.squareOff(symbol, "CE".equals(side) ? "HIGHER_LOW_BROKEN" : "LOWER_HIGH_BROKEN");
+    }
+
     private void check(String symbol) {
         TradeState p = positions.getPosition(symbol);
         if (p == null || !p.isTradeActive()) return;

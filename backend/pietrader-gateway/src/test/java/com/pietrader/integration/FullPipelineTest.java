@@ -229,6 +229,33 @@ class FullPipelineTest {
         closedWith("STOP_IN_PROFIT", 25 * 195 + (34 + 42 + 5) * 65);
     }
 
+    private void structure(String side, int secondsAgo) {
+        new TradeStructureConsumer(exits).consume("{\"symbol\":\"NIFTY\",\"side\":\"" + side + "\",\"at\":\"" + LocalDateTime.now(INDIA).minusSeconds(secondsAgo) + "\"}");
+    }
+
+    @Test
+    void after_half_a_three_minute_close_beyond_the_last_swing_ends_the_trade() {
+        price("near", 50);
+        consumer.consume(plan(6)); // a put
+        at(64);
+        structure("PE", 2);
+        assertThat(at(70).getQuantity()).as("before half is booked the chart does not close it").isEqualTo(2 * 65);
+        structure("CE", 2);
+        structure("PE", 90);
+        structure("", 2);
+        assertThat(positions.hasActivePosition("NIFTY")).as("other side, old, broken").isTrue();
+        at(68);
+        structure("PE", 2);
+        closedWith("LOWER_HIGH_BROKEN", 20 * 195 + 20 * 65 + 18 * 130);
+
+        reset(journal);
+        price("near", 50);
+        consumer.consume(plan(3));
+        at(61);
+        structure("PE", 2);
+        assertThat(positions.hasActivePosition("NIFTY")).as("1:3 keeps its own rules").isTrue();
+    }
+
     @Test
     void the_single_lot_bookings_are_evenly_spaced_for_every_allowed_size() {
         assertThat(PlayBook.steps(6, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:3", "1:4", "1:5");

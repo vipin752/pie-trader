@@ -75,6 +75,7 @@ public class MarketStateBuilder {
 	    String token      = String.valueOf(tickMap.getOrDefault("token", ""));
 
 	    if (symbol.isEmpty() || token.isEmpty()) return;
+	    if ("FUT".equals(optionType)) return; // used for volume in Python, not part of the option chain
 	    if (!SUPPORTED.contains(symbol) && !"SPOT".equals(optionType)) return;
 
 	    Map<String, Object> received = new HashMap<>(tickMap);

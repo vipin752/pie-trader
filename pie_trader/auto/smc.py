@@ -28,6 +28,7 @@ class Zone:
     created_idx: int
     mitigated: bool = False     # price has traded back into the zone
     invalidated: bool = False   # candle CLOSED through the far side
+    filled: bool = False        # FVG only: used up, see SMC.update
 
     def contains(self, price: float) -> bool:
         return self.bottom <= price <= self.top
@@ -74,6 +75,10 @@ class SMC:
         for z in self.fvgs + self.obs:
             if z.invalidated or z.created_idx == i:
                 continue
+            # A gap is used up once a candle's body closes in it, or a wick crosses all of it.
+            if z.kind == "FVG" and (c.close < z.top or c.low <= z.bottom if z.direction == "up" else
+                                    c.close > z.bottom or c.high >= z.top):
+                z.filled = True
             if z.direction == "up":
                 if c.close < z.bottom:
                     z.invalidated = True

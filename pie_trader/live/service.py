@@ -26,22 +26,25 @@ def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None) -> t
     """Every setup the finder would have taken over these candles, with its outcome."""
     finder, running, finished = Finder(symbol, fii_dii=fii_dii), [], []
     for c in candles:
-        still = []
+        new, still = finder.on_candle(c), []
         for o in running:
-            result = o.update(c)
+            result = o.update(c, finder.broken)
             if result:
                 finished.append((o.setup, result))
             else:
                 still.append(o)
-        running = still + [Outcome(s) for s in finder.on_candle(c)]
+        running = still + [Outcome(s) for s in new]
     return finished, finder
 
 
 class Intelligence:
-    """`send_plan(dict)` hands a trade plan to the Java gateway."""
+    """`send_plan(dict)` hands a trade plan to the Java gateway; `send_break(dict)`
+    tells it that a three-minute candle closed beyond the last higher low (calls) or lower high (puts)."""
 
-    def __init__(self, symbol: str, store, send_plan, clock=now_india):
-        self.symbol, self.store, self.send_plan, self.clock = symbol, store, send_plan, clock
+    def __init__(self, symbol: str, store, send_plan, send_break=lambda message: None, clock=now_india):
+        self.symbol, self.store, self.send_plan, self.send_break, self.clock = symbol, store, send_plan, send_break, clock
+        self.traded: tuple[dt.date, float] | None = None   # the future's volume so far today
+        self.counted: tuple[dt.datetime, float] | None = None  # … and up to which minute it is in our candles
         self.book = OptionBook()
         self.lock = threading.RLock()
         self.minute: Candle | None = None
@@ -93,19 +96,35 @@ class Intelligence:
         with self.lock:
             self.book.on_tick(self.symbol, expiry, strike, opt, ltp, bid, ask, at)
 
+    def on_future_volume(self, total_today: float, at: dt.datetime) -> None:
+        with self.lock:
+            self.traded = at.date(), total_today
+
+    def _volume(self, minute: dt.datetime) -> float:
+        """Contracts traded in the minute now closing; 0 when that is not known."""
+        if self.traded is None or self.traded[0] != minute.date():
+            return 0.0
+        before = 0.0 if minute.time() == OPEN else self.counted[1] if self.counted and self.counted[0] == minute else None
+        self.counted = minute + dt.timedelta(minutes=1), self.traded[1]
+        return 0.0 if before is None else max(0.0, self.traded[1] - before)
+
     def _close_minute(self) -> None:
         c, self.minute = self.minute, None
+        c.volume = self._volume(c.ts)
         if self.last and c.ts <= self.last:
             return  # already known from the backfill
         self.store.save_candles(self.symbol, [c])
         self.last = c.ts
+        found = self.finder.on_candle(c)
+        for side in self.finder.broken:
+            self.send_break({"symbol": self.symbol, "side": side, "at": (c.ts + dt.timedelta(minutes=1)).isoformat()})
         for o in list(self.running):
-            result = o.update(c)
+            result = o.update(c, self.finder.broken)
             if result:
                 self.running.remove(o)
                 self.store.save_setup("live", o.setup, outcome=result)
                 self.outcomes.append((o.setup.score, result))
-        for s in self.finder.on_candle(c):
+        for s in found:
             self._found(s)
 
     def _found(self, s: Setup) -> None:

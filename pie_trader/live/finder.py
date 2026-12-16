@@ -20,6 +20,7 @@ from ..auto.candles import Candle
 from ..auto.direction import MarketDirectionEngine
 from ..auto.smc import SMC
 from ..auto.structure import Structure
+from .volume import Reading, VolumeSpread
 
 MIN_R = 3.0
 NAMESPACE = uuid.UUID("6f1d0f0e-7d0c-4a53-9a41-2f1f5d6c7b10")
@@ -27,8 +28,8 @@ NAMESPACE = uuid.UUID("6f1d0f0e-7d0c-4a53-9a41-2f1f5d6c7b10")
 # What each piece of evidence adds to the score out of 100. The order block and
 # the confirmation are required, so every setup starts with both.
 WEIGHTS = {
-    "order_block_15m": 20, "confirmation": 15, "liquidity_sweep": 20, "daily_trend": 10, "weekly_trend": 10,
-    "discount_or_premium": 10, "fair_value_gap": 10, "fii_dii": 5,
+    "order_block_15m": 15, "confirmation": 10, "volume_spread": 20, "liquidity_sweep": 20, "daily_trend": 10,
+    "weekly_trend": 5, "discount_or_premium": 10, "fair_value_gap": 5, "fii_dii": 5,
 }
 
 
@@ -57,6 +58,7 @@ class Setup:
     first_level: tuple[str, float]
     far_level: tuple[str, float]
     evidence: dict                   # name → True | False | None (not known)
+    volume: dict | None = None       # the confirming candle's volume and size against their averages
 
     @property
     def id(self) -> str:
@@ -68,7 +70,9 @@ class Setup:
 
     @property
     def score(self) -> int:
-        return sum(WEIGHTS[k] for k, v in self.evidence.items() if v)
+        """Out of what is known, so a setup without volume or FII data can be compared with one that has it."""
+        known = sum(WEIGHTS[k] for k, v in self.evidence.items() if v is not None)
+        return round(100 * sum(WEIGHTS[k] for k, v in self.evidence.items() if v) / known)
 
     @property
     def plays(self) -> list[int]:
@@ -78,7 +82,7 @@ class Setup:
     def detail(self) -> dict:
         return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],
                 "timeframe": self.timeframe, "first_level": list(self.first_level), "far_level": list(self.far_level),
-                "evidence": self.evidence, "plays": self.plays}
+                "evidence": self.evidence, "volume": self.volume, "plays": self.plays}
 
 
 class Bars:
@@ -97,7 +101,8 @@ class Bars:
             self.key, self.bar = key, Candle(c.ts, c.open, c.high, c.low, c.close, c.volume)
         else:
             b = self.bar
-            b.high, b.low, b.close, b.volume = max(b.high, c.high), min(b.low, c.low), c.close, b.volume + c.volume
+            b.high, b.low, b.close = max(b.high, c.high), min(b.low, c.low), c.close
+            b.volume = b.volume + c.volume if b.volume and c.volume else 0  # one unknown minute: not known
         if (c.ts.hour * 60 + c.ts.minute - 555 + 1) % self.minutes == 0:
             closed.append(self.bar)
             self.bar = None
@@ -154,10 +159,35 @@ class Levels:
         self.levels += [Level(f"{name} high", high, True), Level(f"{name} low", low, False)]
 
 
+class Trail:
+    """Where an open trade should leave, on the three-minute chart: for calls, a
+    candle that closes below the last higher low; for puts, above the last lower high."""
+
+    def __init__(self, side: str):
+        self.side, self.sign = side, 1 if side == "CE" else -1
+        self.level: float | None = None
+        self._seen = None
+
+    def update(self, chart: Structure, bar: Candle) -> bool:
+        """True when this candle's close broke it."""
+        broken = self.level is not None and self.sign * (bar.close - self.level) < 0
+        if broken:
+            self.level = None
+        swings = chart.lows if self.side == "CE" else chart.highs
+        if len(swings) >= 2 and swings[-1].idx != self._seen:
+            self._seen = swings[-1].idx
+            new, before = swings[-1].price, swings[-2].price
+            if self.sign * (new - before) > 0 and (self.level is None or self.sign * (new - self.level) > 0):
+                self.level = new  # it only ever moves in the trade's favour
+        return broken
+
+
 @dataclass
 class _Tap:
     since: dt.datetime
     extreme: float
+    gap: bool                # an unfilled fair value gap lay at the block when price arrived
+    rejected: bool = False   # a rejection candle on high volume since then
 
 
 def _key(z) -> tuple:
@@ -172,6 +202,9 @@ class Finder:
         self.chart = {tf: Structure(2, 2) for tf in (3, 5, 15)}
         self.smc = SMC(self.chart[15])
         self.direction = MarketDirectionEngine(timeframes=("D", "W"))
+        self.vsa = {tf: VolumeSpread() for tf in (3, 5)}
+        self.trails = (Trail("CE"), Trail("PE"))
+        self.broken: set[str] = set()             # sides whose trail this candle's close broke
         self.levels = Levels()
         self.sweeps: deque = deque(maxlen=50)   # (when, side it favours, name)
         self.taps: dict[tuple, _Tap] = {}
@@ -193,11 +226,17 @@ class Finder:
                 if e.kind == "SWEEP":
                     self.sweeps.append((end, "CE" if e.direction == "up" else "PE", "15-minute swing swept"))
         found = []
+        self.broken = set()
         for tf in (3, 5):
             for bar in self.bars[tf].add(c):
-                for e in self.chart[tf].update(bar):
+                events, volume = self.chart[tf].update(bar), self.vsa[tf].update(bar)
+                if tf == 3:
+                    self.broken |= {t.side for t in self.trails if t.update(self.chart[3], bar)}
+                if volume and volume.rejects and volume.relative > 1:
+                    self._note_rejection(volume.rejects, bar)
+                for e in events:
                     if e.kind in ("BOS", "CHOCH"):
-                        s = self._confirm("CE" if e.direction == "up" else "PE", tf, bar.close, end)
+                        s = self._confirm("CE" if e.direction == "up" else "PE", tf, bar.close, end, volume)
                         if s:
                             found.append(s)
         return found
@@ -216,13 +255,21 @@ class Finder:
                 tap = self.taps.get(_key(z))
                 if tap is None:
                     if c.low <= z.top if up else c.high >= z.bottom:
-                        self.taps[_key(z)] = _Tap(c.ts, c.low if up else c.high)
+                        gap = any(g.direction == z.direction and not g.filled and g.bottom <= z.top and g.top >= z.bottom
+                                  for g in self.smc.fvgs)
+                        self.taps[_key(z)] = _Tap(c.ts, c.low if up else c.high, gap)
                     continue
                 tap.extreme = min(tap.extreme, c.low) if up else max(tap.extreme, c.high)
                 if c.ts - tap.since > dt.timedelta(minutes=self.cfg.tap_minutes):
                     self.done.add(_key(z))  # it had its chance; a second visit is not a fresh block
 
-    def _confirm(self, side: str, tf: int, entry: float, now: dt.datetime) -> Setup | None:
+    def _note_rejection(self, side: str, bar: Candle):
+        for z in self._blocks(side):
+            tap = self.taps.get(_key(z))
+            if tap and bar.low <= z.top and bar.high >= z.bottom:
+                tap.rejected = True
+
+    def _confirm(self, side: str, tf: int, entry: float, now: dt.datetime, volume: Reading | None) -> Setup | None:
         cfg, up = self.cfg, side == "CE"
         zones = [z for z in self._blocks(side) if _key(z) in self.taps and self.taps[_key(z)].since < now - dt.timedelta(minutes=tf)]
         if not zones:
@@ -255,17 +302,17 @@ class Finder:
         swept = next((n for t, s, n in reversed(self.sweeps) if s == side and now - t <= dt.timedelta(minutes=cfg.sweep_minutes)), None)
         mid = (z.top + z.bottom) / 2
         discount = self.smc.in_discount(mid)
-        gap = any(g.direction == z.direction and not g.invalidated and g.bottom <= z.top and g.top >= z.bottom for g in self.smc.fvgs)
         return Setup(self.symbol, side, now, entry, stop, (z.bottom, z.top), tap.since, tf, ahead[0], ahead[-1], {
             "order_block_15m": True,
             "confirmation": True,
+            "volume_spread": volume and (volume.supports(side) or tap.rejected),
             "liquidity_sweep": swept is not None,
             "daily_trend": None if daily is None else True,
             "weekly_trend": None if weekly is None else weekly == side,
             "discount_or_premium": None if discount is None else discount == up,
-            "fair_value_gap": gap,
+            "fair_value_gap": tap.gap,
             "fii_dii": self._institutions(side, now.date()),
-        })
+        }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength})
 
     def _no(self, reason: str) -> None:
         self.why_not[reason] += 1

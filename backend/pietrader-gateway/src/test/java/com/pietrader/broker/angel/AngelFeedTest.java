@@ -13,6 +13,7 @@ import java.nio.ByteOrder;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
@@ -83,6 +84,36 @@ class AngelFeedTest {
         assertThat(request.path("params").path("mode").asInt()).isEqualTo(3);
         assertThat(request.path("params").path("tokenList").toString())
             .contains("\"exchangeType\":1", "\"exchangeType\":2", "[\"99926000\"]", "[\"54321\"]");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void index_candles_carry_the_volume_of_the_near_month_future() throws Exception {
+        var angel = mock(AngelRestClient.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        var future = new AngelInstrument();
+        future.setToken("35001"); future.setSymbol("NIFTYFUT"); future.setExpiryDate(LocalDate.now().plusDays(10));
+        when(tokens.getNearFuture("NIFTY")).thenReturn(Optional.of(future));
+        List<JsonNode> asked = new ArrayList<>();
+        when(angel.post(anyString(), anyString())).thenAnswer(i -> {
+            JsonNode q = json.readTree((String) i.getArgument(1));
+            if (q.path("exchange").asText().equals("NSE"))
+                return json.readTree("{\"status\":true,\"data\":[[\"T1\",1,2,0.5,1.5,0],[\"T2\",1,2,0.5,1.5,0]]}");
+            asked.add(q);
+            return json.readTree("{\"status\":true,\"data\":[[\"T1\",9,9,9,9,4200]]}");
+        });
+        var history = new AngelHistoryService(angel, tokens, kafka);
+        ReflectionTestUtils.setField(history, "days", 40);
+        ReflectionTestUtils.setField(history, "pauseMs", 0L);
+        history.send("NIFTY");
+
+        assertThat(asked).hasSize(2).allSatisfy(q -> {
+            assertThat(q.path("symboltoken").asText()).isEqualTo("35001");
+            assertThat(q.path("fromdate").asText()).as("only while it is the near month").isGreaterThanOrEqualTo(LocalDate.now().minusDays(17).toString());
+        });
+        var sent = ArgumentCaptor.forClass(String.class);
+        verify(kafka, times(3)).send(eq("pie.market.candles"), eq("NIFTY"), sent.capture());
+        assertThat(json.readTree(sent.getAllValues().get(1)).path("candles").toString()).isEqualTo("[[\"T1\",1,2,0.5,1.5,4200],[\"T2\",1,2,0.5,1.5,0]]");
     }
 
     @SuppressWarnings("unchecked")

@@ -42,7 +42,7 @@ class AngelTokenServiceTest {
 
     @Test @DisplayName("Strike prices positive (paisa/100 correct)")
     void strikePositive() {
-        service.getTokenMap().values().stream().limit(100).forEach(i -> assertThat(i.getStrikePrice()).isPositive());
+        service.getOptions("NIFTY").stream().limit(100).forEach(i -> assertThat(i.getStrikePrice()).isPositive());
     }
 
     @Test @DisplayName("NIFTY options exist")
@@ -75,6 +75,21 @@ class AngelTokenServiceTest {
         assertThat(service.getNearestExpiry("NIFTY")).contains(today.plusDays(7));
         assertThat(service.getTokensForStrikeRange("NIFTY", 26100, 500)).containsExactly("T7");
         assertThat(service.getNearestExpiry("UNKNOWN_XYZ")).isEmpty();
+    }
+
+    @Test @DisplayName("Near-month future: the first not yet expired, and never listed as an option")
+    void nearFuture() {
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        var format = java.time.format.DateTimeFormatter.ofPattern("ddMMMyyyy", java.util.Locale.ENGLISH);
+        var rows = new java.util.ArrayList<java.util.Map<String, Object>>();
+        for (int days : new int[]{35, -1, 0, 70})
+            rows.add(java.util.Map.of("token", "F" + days, "symbol", "X" + days + "FUT", "name", "NIFTY", "strike", "-1.000000",
+                "expiry", today.plusDays(days).format(format).toUpperCase(), "instrumenttype", "FUTIDX", "exch_seg", "NFO"));
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "parseAndIndex", rows);
+        assertThat(service.getNearFuture("NIFTY").orElseThrow().getToken()).isEqualTo("F0");
+        assertThat(service.getTokenInfo("F35").getOptionType()).isEqualTo("FUT");
+        assertThat(service.getOptions("NIFTY")).isEmpty();
+        assertThat(service.getNearFuture("UNKNOWN_XYZ")).isEmpty();
     }
 
     @Test @DisplayName("Index tokens: both are subscribed, history uses the 99926 one")

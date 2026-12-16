@@ -3,6 +3,7 @@ CREATE SCHEMA IF NOT EXISTS intelligence;
 SET search_path = intelligence;
 
 -- One-minute candles, IST. `symbol` is an index; every other timeframe is built from these.
+-- `volume` is that of its near-month future (an index has none); 0 means not known.
 CREATE TABLE IF NOT EXISTS candles (
     symbol  TEXT NOT NULL,
     ts      TIMESTAMP NOT NULL,

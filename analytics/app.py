@@ -112,8 +112,9 @@ def start_tick_consumer():
         try:
             tick = tick_processor.process(raw)
             if tick:
-                token_mapper.learn(tick)
-                live_chain.update_tick(tick)
+                if tick["optionType"] != "FUT":  # only the chart engine uses the future, for its volume
+                    token_mapper.learn(tick)
+                    live_chain.update_tick(tick)
                 chart.on_tick(tick)
         except Exception as e:
             logger.error(f"❌ Tick processing error: {e}")

@@ -37,12 +37,13 @@ MIN_HISTORY = 30  # fewer finished setups than this is not evidence
 @dataclass
 class _Leg:
     steps: tuple
+    trails: bool = False
     stop: float = -1.0
     left: float = 1.0
     booked: float = 0.0
     next: int = 0
 
-    def update(self, worst: float, best: float, close: float, last: bool) -> dict | None:
+    def update(self, worst: float, best: float, close: float, last: bool, broken: bool) -> dict | None:
         # Inside one candle the order is unknown, so the stop is taken to come first.
         if worst <= self.stop:
             return self._end(self.stop, False)
@@ -54,7 +55,8 @@ class _Leg:
             self.left -= share
             self.stop = stop
             self.next += 1
-        return self._end(close, False) if last else None
+        # Once half is booked, the three-minute chart decides how long the single lots stay.
+        return self._end(close, False) if last or (broken and self.trails and self.next >= 2) else None
 
     def _end(self, r: float, hit: bool) -> dict:
         return {"r": round(self.booked + self.left * r, 2), "hit": hit}
@@ -64,17 +66,18 @@ class _Leg:
 class Outcome:
     """Follows one setup through later one-minute candles until every play has ended."""
     setup: object
-    legs: dict = field(default_factory=lambda: {n: _Leg(steps) for n, steps in PLAYS.items()})
+    legs: dict = field(default_factory=lambda: {n: _Leg(steps, n > 3) for n, steps in PLAYS.items()})
     result: dict = field(default_factory=dict)
 
-    def update(self, c: Candle) -> dict | None:
+    def update(self, c: Candle, broken: set | frozenset = frozenset()) -> dict | None:
+        """`broken`: sides whose three-minute trail (finder.Trail) this candle's close broke."""
         s = self.setup
         sign = 1 if s.side == "CE" else -1
         r = lambda price: sign * (price - s.entry) / s.risk
         new_day = c.ts.date() != s.found_at.date()  # no candle came at the day's end
         worst, best = sorted((r(c.low), r(c.high)))
         for n in list(self.legs):
-            done = self.legs[n].update(worst, best, r(c.open if new_day else c.close), new_day or c.ts.time() >= DAY_END)
+            done = self.legs[n].update(worst, best, r(c.open if new_day else c.close), new_day or c.ts.time() >= DAY_END, s.side in broken)
             if done:
                 self.result[str(n)] = done
                 del self.legs[n]

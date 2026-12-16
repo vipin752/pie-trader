@@ -73,6 +73,8 @@ public class AngelStartupRunner implements CommandLineRunner {
             allTokens.addAll(optionTokens);
 
             allTokens.addAll(tokenService.getSpotTokens(symbol));
+            tokenService.getNearFuture(symbol).ifPresentOrElse(f -> allTokens.add(f.getToken()),
+                () -> log.warn("⚠️ No {} future in the contract list: volume will not be known", symbol));
         }
 
         if (allTokens.isEmpty()) {

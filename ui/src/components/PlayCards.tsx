@@ -5,11 +5,12 @@ const REFRESH_MS = 5_000;
 const EVIDENCE: [string, string][] = [
   ['order_block_15m', '15-minute order block'],
   ['confirmation', 'Break of structure'],
+  ['volume_spread', 'Volume agrees'],
   ['liquidity_sweep', 'Liquidity sweep'],
   ['daily_trend', 'Daily trend'],
   ['weekly_trend', 'Weekly trend'],
   ['discount_or_premium', 'Good side of the range'],
-  ['fair_value_gap', 'Fair value gap'],
+  ['fair_value_gap', 'Unfilled fair value gap'],
   ['fii_dii', 'FII and DII'],
 ];
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

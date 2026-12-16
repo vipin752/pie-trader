@@ -61,6 +61,9 @@ public class AngelTokenService {
     private static final DateTimeFormatter EXPIRY = new DateTimeFormatterBuilder()
             .parseCaseInsensitive().appendPattern("ddMMMyyyy").toFormatter(Locale.ENGLISH);
 
+    // index → its futures, for volume: an index itself has none
+    private final Map<String, List<AngelInstrument>> futures = new ConcurrentHashMap<>();
+
     // index → every token Angel One lists for it (99926000 and 26000 for NIFTY)
     private final Map<String, List<String>> spotTokenMap = new ConcurrentHashMap<>();
     private volatile LocalDate downloadedOn;
@@ -123,6 +126,7 @@ public class AngelTokenService {
         tokenMap.clear();
         symbolMap.clear();
         spotTokenMap.clear();
+        futures.clear();
 
         for (Map<String, Object> item : data) {
             String instrument = Optional.ofNullable((String) item.get("instrumenttype")).orElse("");
@@ -156,6 +160,21 @@ public class AngelTokenService {
                         Optional.ofNullable(inst.getName()).orElse("").toUpperCase(),
                         k -> new ArrayList<>()
                 ).add(inst);
+                continue;
+            }
+
+            if ("FUTIDX".equalsIgnoreCase(instrument) && "NFO".equalsIgnoreCase(exchSeg)) {
+                AngelInstrument future = new AngelInstrument();
+                future.setToken(token);
+                future.setSymbol((String) item.get("symbol"));
+                future.setName(Optional.ofNullable((String) item.get("name")).orElse("").toUpperCase());
+                future.setExpiry((String) item.get("expiry"));
+                future.setInstrumentType(instrument);
+                future.setExchSeg(exchSeg);
+                future.setOptionType("FUT");
+                try { future.setExpiryDate(LocalDate.parse(future.getExpiry(), EXPIRY)); } catch (Exception e) { continue; }
+                tokenMap.put(token, future);
+                futures.computeIfAbsent(future.getName(), k -> new ArrayList<>()).add(future);
                 continue;
             }
 
@@ -216,6 +235,13 @@ public class AngelTokenService {
     /** Angel One lists an index under two tokens; subscribing to both is harmless. */
     public List<String> getSpotTokens(String symbol) {
         return spotTokenMap.getOrDefault(symbol.toUpperCase(), List.of());
+    }
+
+    /** The near-month future; on its expiry day still the expiring one. */
+    public Optional<AngelInstrument> getNearFuture(String symbol) {
+        LocalDate today = LocalDate.now(INDIA);
+        return futures.getOrDefault(symbol.toUpperCase(), List.of()).stream()
+                .filter(f -> !f.getExpiryDate().isBefore(today)).min(Comparator.comparing(AngelInstrument::getExpiryDate));
     }
 
     /** The token its price and history requests accept, e.g. 99926000 for NIFTY. */

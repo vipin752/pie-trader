@@ -33,9 +33,11 @@ def test_prices_reach_the_right_chart(monkeypatch):
     s, e = service(monkeypatch)
     s.on_tick(tick())
     s.on_tick(tick(optionType="SPOT", expiry=None, ltp=26010))
+    s.on_tick(tick(optionType="FUT", volume=4200000))
     s.on_tick(tick(symbol="BANKNIFTY"))
     s.on_tick(tick(at=NOW - dt.timedelta(minutes=2)))
-    assert e.calls == [("on_option_price", (dt.date(2026, 12, 22), 26000, "CE", 150.0, 149.9, 150.1, NOW)), ("on_index_price", (26010.0, NOW))]
+    assert e.calls == [("on_option_price", (dt.date(2026, 12, 22), 26000, "CE", 150.0, 149.9, 150.1, NOW)), ("on_index_price", (26010.0, NOW)),
+                       ("on_future_volume", (4200000, NOW))]
 
 
 def test_history_is_read_as_indian_time(monkeypatch):

@@ -27,6 +27,12 @@ public final class PlayBook {
 
     public static boolean has(int play) { return PLAYS.contains(play); }
 
+    /**
+     * In the 1:6 and 1:10 plays, once half is booked, a three-minute index candle that closes
+     * beyond the last higher low (calls) or lower high (puts) ends the trade.
+     */
+    public static boolean followsChart(int play, int stepsDone) { return play > 3 && stepsDone >= 2; }
+
     /** The steps before the final target, where everything left is sold. */
     public static List<Step> steps(int play, int lots) {
         return switch (play) {

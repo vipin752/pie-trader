@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import os
+import random
 import uuid
 
 import pytest
@@ -8,12 +9,15 @@ import pytest
 pytest.importorskip("psycopg2")
 from live_data import minutes
 from pie_trader.auto.candles import Candle
+from pie_trader.auto.smc import SMC
+from pie_trader.auto.structure import Structure
 from pie_trader.auto.options import OptionContract, bs_price
-from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup
+from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
 from pie_trader.live.options import OptionBook, implied_volatility
 from pie_trader.live.plays import MIN_HISTORY, Outcome, choose_play, probabilities
 from pie_trader.live.service import Intelligence, replay
 from pie_trader.live.store import Store
+from pie_trader.live.volume import VolumeSpread
 
 T = dt.datetime(2026, 12, 16, 10, 0)
 
@@ -73,6 +77,97 @@ def test_the_day_end_closes_what_is_left_and_a_gap_uses_the_next_open():
     assert o.update(Candle(T + dt.timedelta(days=1), 70, 75, 60, 65))["3"]["r"] == -1.0
 
 
+def test_after_half_is_booked_the_three_minute_chart_ends_the_big_plays():
+    o, t = Outcome(setup()), T
+    def minute(low, high, close, broken=()):
+        nonlocal t
+        t += dt.timedelta(minutes=1)
+        return o.update(Candle(t, close, high, low, close), set(broken))
+    minute(99, 121, 120, {"CE"})                                    # nothing booked in 1:6 yet: it stays
+    minute(119, 142, 141, {"PE"})                                   # half at 1:3, a lot at 1:4; the other side's trail
+    assert "6" not in o.result and o.result["3"]["hit"]
+    minute(130, 141, 132, {"CE"})
+    assert o.result["6"] == {"r": round(3 / 2 + 4 / 6 + 2 * 3.2 / 6, 2), "hit": False}
+    assert "10" not in o.result                                     # its half is at 1:5
+
+
+def trail(side, rows):
+    """rows: (low, high, close) of three-minute candles → indexes whose close broke the trail."""
+    chart, tr, out = Structure(2, 2), Trail(side), []
+    for i, (lo, hi, cl) in enumerate(rows):
+        bar = Candle(T + dt.timedelta(minutes=3 * i), cl, hi, lo, cl)
+        chart.update(bar)
+        if tr.update(chart, bar):
+            out.append(i)
+    return out, tr.level
+
+
+RISING = [(12, 14, 13), (11, 13, 12), (10, 12, 11), (12, 14, 13), (14, 16, 15), (15, 18, 17), (14, 17, 15), (13, 15, 14), (15, 17, 16), (17, 19, 18)]
+
+
+def test_the_trail_is_the_last_higher_low_and_only_a_close_below_it_counts():
+    assert trail("CE", RISING) == ([], 13)                          # lows 10 → 13
+    assert trail("CE", RISING + [(12.5, 18, 14)]) == ([], 13)       # a wick through it is not enough
+    assert trail("CE", RISING + [(12.5, 18, 12.9)])[0] == [10]
+    mirror = [(40 - hi, 40 - lo, 40 - cl) for lo, hi, cl in RISING]
+    assert trail("PE", mirror) == ([], 27) and trail("PE", mirror + [(22, 27.5, 27.1)])[0] == [10]
+    assert trail("CE", mirror + [(22, 27.5, 27.1)]) == ([], None)   # no higher low, so no exit from the chart
+
+
+# ── volume spread analysis ──
+def vsa(volume, o, h, l, c, before=30):
+    v = VolumeSpread()
+    for k in range(before):
+        v.update(Candle(T + dt.timedelta(minutes=3 * k), 100, 110, 100, 105, 1000))
+    return v.update(Candle(T + dt.timedelta(minutes=3 * before), o, h, l, c, volume))
+
+
+def test_volume_supports_a_wide_candle_that_closes_near_its_end():
+    r = vsa(2600, 100, 120, 100, 119)
+    assert r.strength == 2 and r.supports("CE") and not r.supports("PE")
+    assert vsa(2600, 120, 120, 100, 101).supports("PE")
+    assert vsa(5000, 100, 120, 100, 119).strength == 3
+    assert not vsa(500, 100, 120, 100, 119).supports("CE")          # no volume behind it
+    assert not vsa(5000, 100, 105, 100, 105).supports("CE")         # much volume, little movement
+    assert not vsa(2600, 100, 120, 100, 109).supports("CE")         # closed in the middle
+
+
+def test_rejection_candles_and_unknown_volume():
+    assert vsa(1500, 118, 120, 100, 119).rejects == "CE" and vsa(1500, 101, 120, 100, 102).rejects == "PE"
+    assert vsa(1500, 100, 120, 100, 119).rejects == ""
+    assert vsa(0, 100, 120, 100, 119) is None and vsa(2600, 100, 120, 100, 119, before=10) is None
+
+
+def test_the_busy_open_is_compared_with_other_opens():
+    def opening(today):
+        v = VolumeSpread()
+        for day in range(8):
+            for k in range(40):
+                volume = (3000 if day < 7 else today) if k == 0 else 1000
+                r = v.update(Candle(dt.datetime(2026, 12, 1 + day, 9, 15) + dt.timedelta(minutes=3 * k), 100, 110, 100, 109, volume))
+                if day == 7:
+                    return r
+    assert opening(3000).strength == 0 and opening(9000).strength >= 1
+
+
+# ── fair value gaps ──
+@pytest.mark.parametrize("low,close,filled", [
+    (104, 106, False),   # a wick into the gap
+    (104, 104, True),    # the body closes in it
+    (101, 106, True),    # a wick through all of it
+])
+def test_a_gap_is_ignored_once_filled(low, close, filled):
+    for flip in (False, True):
+        smc = SMC(Structure(2, 2))
+        for i, (o, h, l, c) in enumerate([(100, 102, 99, 101), (101, 107, 101, 106), (106, 109, 105, 108), (108, 108, low, close)]):
+            if flip:
+                o, h, l, c = 300 - o, 300 - l, 300 - h, 300 - c
+            bar = Candle(T + dt.timedelta(minutes=15 * i), o, h, l, c)
+            smc.update(bar, smc.structure.update(bar))
+        gap = smc.fvgs[0]
+        assert gap.direction == ("down" if flip else "up") and gap.filled is filled
+
+
 # ── probability is measured or absent ──
 def history(n, hits, score=55):
     return [(score, {p: {"r": 2.0 if i < hits else -1.0, "hit": i < hits} for p in ("3", "6", "10")}) for i in range(n)]
@@ -128,6 +223,67 @@ def test_setups_do_not_depend_on_later_candles():
     changed = cs[:cut] + [Candle(c.ts, c.open + 500, c.high + 500, c.low + 500, c.close + 500) for c in cs[cut:]]
     ids = lambda data: [s.id for f in [Finder("N")] for c in data for s in f.on_candle(c) if c.ts < cs[cut].ts]
     assert ids(cs) == ids(changed)
+
+
+def test_volume_is_evidence_only_when_it_is_known(year):
+    assert all(s.evidence["volume_spread"] is None and s.volume is None for s, _ in year)
+    rnd, seen = random.Random(1), []
+    for seed in range(1, 6):
+        f = Finder("NIFTY")
+        for c in minutes(250, seed):
+            seen += f.on_candle(Candle(c.ts, c.open, c.high, c.low, c.close, 1000 * rnd.lognormvariate(0, 0.7)))
+    assert {s.evidence["volume_spread"] for s in seen} == {True, False} and all(s.volume["relative"] > 0 for s in seen)
+    assert {s.evidence["fair_value_gap"] for s in seen} == {True, False}
+    s = setup(evidence={k: None if k == "volume_spread" else True for k in WEIGHTS})
+    assert s.score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 80
+
+
+def test_a_bar_with_one_unknown_minute_has_no_volume():
+    def total(vs):
+        bars = Bars(3)
+        return [b for k, v in enumerate(vs) for b in bars.add(Candle(T + dt.timedelta(minutes=k), 1, 1, 1, 1, v))]
+    assert total((5, 6, 7))[0].volume == 18 and total((5, 0, 7))[0].volume == 0 and total((0, 6, 7))[0].volume == 0
+
+
+class Memory:
+    """The store, without a database."""
+    def __init__(self): self.saved = []
+    def save_candles(self, _, cs): self.saved += cs
+    def candles(self, *_): return []
+    def fii_dii(self): return {}
+    def outcomes(self, _): return []
+    def replace_history(self, *_): pass
+    def save_setup(self, *_, **__): pass
+
+
+def test_live_volume_comes_from_the_future_and_is_never_guessed():
+    clock, store, t = [T], Memory(), dt.datetime(2026, 12, 16, 9, 15)
+    svc = Intelligence("NIFTY", store, lambda p: None, clock=lambda: clock[0])
+    def minute(k, total):
+        at = t + dt.timedelta(minutes=k, seconds=30)
+        svc.on_index_price(100, at)
+        if total is not None:
+            svc.on_future_volume(total, at)
+        clock[0] = t + dt.timedelta(minutes=k + 1, seconds=3)
+        svc.tick_clock()
+    for k, total in ((0, 500), (1, 800), (2, None), (4, 2000), (5, 2100)):
+        minute(k, total)
+    assert [c.volume for c in store.saved] == [500, 300, 0, 0, 100]   # minute 3 is missing, so 4 cannot be known
+
+
+def test_a_broken_trail_is_reported_at_the_close_live_and_in_replay():
+    sent, clock, store = [], [T], Memory()
+    svc = Intelligence("NIFTY", store, lambda p: None, sent.append, clock=lambda: clock[0])
+    f, expected = Finder("NIFTY"), []
+    for c in minutes(3, 4):
+        f.on_candle(c)
+        expected += [(side, (c.ts + dt.timedelta(minutes=1)).isoformat()) for side in f.broken]
+        for price in (c.open, c.high, c.low, c.close):
+            svc.on_index_price(price, c.ts)
+        clock[0] = c.ts + dt.timedelta(minutes=1, seconds=3)
+        svc.tick_clock()
+    assert expected and [(m["side"], m["at"]) for m in sent] == expected
+    assert all(dt.datetime.fromisoformat(m["at"]).minute % 3 == 0 for m in sent)
 
 
 def test_levels_and_weekly_sweep():
@@ -224,6 +380,9 @@ def test_live_prices_give_the_same_setups_as_replay_and_are_remembered(store):
     assert {c["id"] for c in cards} == {s.id for s in expected}
     assert all(c["outcome"] and c["card"]["reason"] == "No live option price." for c in cards) and plans == []
 
+    store.save_candles(name, [Candle(cs[0].ts, 1, 1, 1, 1, 900)])
+    store.save_candles(name, [cs[0]])  # a reload without volume keeps the volume already known
+    assert store.candles(name)[0].volume == 900 and store.candles(name)[0].close == cs[0].close
     again = Intelligence(name, store, plans.append, clock=lambda: clock[0])  # a restart
     assert len(again.outcomes) == len(finished)
     store._run(lambda cur: cur.execute("UPDATE setups SET outcome = NULL WHERE source = 'live' AND symbol = %s", (name,)))

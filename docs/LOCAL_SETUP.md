@@ -275,8 +275,15 @@ It creates its own tables in the `intelligence` schema.
    goes beyond the block, and the next level must be at least three times as far.
 3. `pie_trader/live/options.py` checks the option's own chart and picks a strike
    whose stop risks at most 10% of its price.
+   Volume comes from the near-month NIFTY future, because the index has none.
+   Angel One gives no history for expired futures, so older setups show volume
+   as "not known".
 4. The plan goes to Java on `pie.trade.plans`. The Risk Engine decides, and
    `PlayBook.java` moves the stop and books the profit.
+5. In the 1:6 and 1:10 plays, once half is booked, Python also watches the
+   three-minute NIFTY chart. A candle that closes below the last higher low
+   (calls) or above the last lower high (puts) closes the rest, through
+   `pie.trade.structure`. The stop at 1:1 stays underneath.
 
 `curl localhost:8000/plays/NIFTY` shows today's setups, why others were left
 out, and how past ones ended. The owner sees the same on the dashboard. A

@@ -55,7 +55,8 @@ class Store:
         if rows:
             self._run(lambda cur: execute_values(cur, """
                 INSERT INTO candles VALUES %s ON CONFLICT (symbol, ts) DO UPDATE SET open = EXCLUDED.open,
-                high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close, volume = EXCLUDED.volume""",
+                high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close,
+                volume = CASE WHEN EXCLUDED.volume > 0 THEN EXCLUDED.volume ELSE candles.volume END""",
                 list(rows.values()), page_size=2000))
 
     def candles(self, symbol: str, since: dt.datetime | None = None) -> list[Candle]:
