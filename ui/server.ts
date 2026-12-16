@@ -538,6 +538,19 @@ const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
 const ownerToken = (req: Request) => (req as AuthenticatedRequest).access!.token!;
 
 app.get('/api/broker/status', handle(async (req, res) => void res.json(await brokerStatus(ownerToken(req)))));
+// The cards are built from the owner's own Angel One prices, so only the owner sees them.
+app.get(
+  '/api/broker/plays',
+  handle(async (_req, res) => {
+    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
+    const answer = await fetch(`${base}/plays/NIFTY`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+    if (!answer?.ok) {
+      res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+      return;
+    }
+    res.json(await answer.json());
+  })
+);
 app.get('/api/broker/prices', handle(async (req, res) => void res.json(await livePrices(ownerToken(req)))));
 app.post(
   '/api/broker/login',

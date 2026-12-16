@@ -52,7 +52,8 @@ from angel_feed.angel_option_chain_adapter import AngelOptionChainAdapter
 from kafka_utils.kafka_consumer import KafkaConsumerService
 from kafka_utils.tick_processor import TickProcessor
 from kafka_utils.position_event_consumer import PositionEventConsumer
-from kafka_utils.topics import TICK_TOPIC, DECISION_TOPIC, POSITION_TOPIC
+from kafka_utils.topics import MARKET_CANDLES_TOPIC, TICK_TOPIC
+from chart_intelligence import ChartIntelligence
 from market_data.live_option_chain import LiveOptionChain
 from market_data.market_state_consumer import MarketStateConsumer   # GAP-1 FIX
 from market_data.option_chain_snapshot import OptionChainSnapshotService
@@ -60,6 +61,7 @@ from storage.postgres_client import PostgresClient
 from execution_bridge.decision_publisher import DecisionPublisher
 from execution_bridge.squareoff_publisher import SquareoffPublisher  # GAP-5 FIX
 from config.constants import SUPPORTED_SYMBOLS
+from config.settings import Settings
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -81,6 +83,8 @@ position_consumer = PositionEventConsumer()
 market_state_consumer = MarketStateConsumer()          # GAP-1 FIX
 postgres_client   = PostgresClient()
 snapshot_service  = OptionChainSnapshotService(live_chain, postgres_client)
+
+chart             = ChartIntelligence(Settings.POSTGRES_URL)
 
 # DecisionPublisher — primary Kafka publisher (sends FULL dict, not truncated)
 decision_publisher  = DecisionPublisher(position_consumer=position_consumer)
@@ -108,11 +112,18 @@ def start_tick_consumer():
         try:
             tick = tick_processor.process(raw)
             if tick:
+                token_mapper.learn(tick)
                 live_chain.update_tick(tick)
+                chart.on_tick(tick)
         except Exception as e:
             logger.error(f"❌ Tick processing error: {e}")
 
     consumer.listen(handle_tick)
+
+
+def start_history_consumer():
+    """Past candles, sent by Java after each Angel One login."""
+    KafkaConsumerService(MARKET_CANDLES_TOPIC, group_id="pie-history", from_start=True).listen(chart.on_history)
 
 
 def start_snapshot_loop():
@@ -131,7 +142,6 @@ def start_analytics_loop():
     Main analytics + publish loop. Runs every 2 seconds for all symbols.
 
     Per cycle per symbol:
-      1. Skip if Java has active position (no duplicate signals)
       2. Skip if chain not ready
       3. Run OptionEngine → result dict
       4. Check if emergency squareoff needed (risk breach)
@@ -139,15 +149,12 @@ def start_analytics_loop():
       6. Publish to Kafka if action is PREPARE or EXECUTE
     """
     logger.info("▶ Starting analytics loop")
+    saved_at: Dict[str, float] = {}
     while True:
         try:
             for symbol in SUPPORTED_SYMBOLS:
-                # Gate 1: Skip if Java has an active position for this symbol
-                if position_consumer.has_active_position(symbol):
-                    logger.debug(f"⛔ {symbol}: Java has active position — skipping analytics")
-                    continue
-
-                # Gate 2: Skip if chain not ready yet
+                # An open position is still analysed: the emergency exit below depends on it.
+                # Skip if chain not ready yet
                 if not live_adapter.is_ready(symbol):
                     logger.debug(f"⛔ {symbol}: chain not ready yet")
                     continue
@@ -160,7 +167,9 @@ def start_analytics_loop():
                 _check_emergency_squareoff(symbol, result)
 
                 # Persist analytics to Postgres
-                _persist_async(symbol, result)
+                if time.time() - saved_at.get(symbol, 0) >= 60:
+                    saved_at[symbol] = time.time()
+                    _persist_async(symbol, result)
 
                 # Publish to Java execution engine
                 decision_publisher.publish(result, symbol=symbol)
@@ -229,6 +238,10 @@ def start_background_services():
     #    Must start FIRST — feeds regime, gamma, IV, PCR to intelligence engines
     market_state_consumer.start()
     logger.info("✅ MarketStateConsumer started ← pie.market.state")
+
+    # The chart engine creates the database tables, so it starts before anything that saves.
+    chart.start()
+    Thread(target=start_history_consumer, name="HistoryConsumer", daemon=True).start()
 
     # 1. Position feedback from Java (must start before analytics loop)
     position_consumer.start()
@@ -303,6 +316,15 @@ def option_summary(symbol: str = Query(..., description="e.g. NIFTY")):
     except Exception as e:
         logger.exception("Option summary failed")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/plays/{symbol}")
+def plays(symbol: str):
+    """Today's play cards, with what similar setups did before."""
+    result = chart.plays(symbol)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
 
 
 @app.get("/scan-indices")

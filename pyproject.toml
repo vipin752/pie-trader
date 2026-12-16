@@ -7,9 +7,10 @@ name = "pie-trader"
 version = "0.1.0"
 description = "Find the trading mistakes that cost you money, and enforce the rules that stop them."
 requires-python = ">=3.11"
-dependencies = ["openpyxl>=3.1"]
+dependencies = ["openpyxl>=3.1", "tzdata"]
 
 [project.optional-dependencies]
+live = ["psycopg2-binary>=2.9.9"]
 dev = ["pytest>=8", "hypothesis>=6.100"]
 
 [tool.pytest.ini_options]
@@ -23,4 +24,7 @@ testpaths = ["tests"]
 pie = "pie_trader.cli:main"
 
 [tool.setuptools]
-packages = ["pie_trader", "pie_trader.parsers"]
+packages = ["pie_trader", "pie_trader.parsers", "pie_trader.auto", "pie_trader.live"]
+
+[tool.setuptools.package-data]
+"pie_trader.live" = ["schema.sql"]

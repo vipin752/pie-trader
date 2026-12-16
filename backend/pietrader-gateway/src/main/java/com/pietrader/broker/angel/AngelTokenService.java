@@ -10,6 +10,10 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.net.URL;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -35,7 +39,7 @@ import java.util.stream.Collectors;
 public class AngelTokenService {
 
     private static final Set<String> SUPPORTED_SPOT_NAMES = Set.of(
-            "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"
+            "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIA VIX"
     );
 
     // instrumenttype values that identify spot/index feed tokens (NOT options, NOT futures)
@@ -53,8 +57,13 @@ public class AngelTokenService {
     private final Map<String, AngelInstrument>       tokenMap  = new ConcurrentHashMap<>();
     private final Map<String, List<AngelInstrument>> symbolMap = new ConcurrentHashMap<>();
 
-    // "NIFTY" → "26000",  "BANKNIFTY" → "26009", etc.
-    private final Map<String, String> spotTokenMap = new ConcurrentHashMap<>();
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter EXPIRY = new DateTimeFormatterBuilder()
+            .parseCaseInsensitive().appendPattern("ddMMMyyyy").toFormatter(Locale.ENGLISH);
+
+    // index → every token Angel One lists for it (99926000 and 26000 for NIFTY)
+    private final Map<String, List<String>> spotTokenMap = new ConcurrentHashMap<>();
+    private volatile LocalDate downloadedOn;
 
     @PostConstruct
     public void loadMasterContract() {
@@ -69,6 +78,23 @@ public class AngelTokenService {
         parseAndIndex(data);
         log.info("Angel contract loaded: {} option tokens | spot tokens: {}",
                 tokenMap.size() - spotTokenMap.size(), spotTokenMap);
+    }
+
+    /**
+     * Contracts change every week, so the bundled list is only good for starting up.
+     * Called at each login; downloads once a day and keeps the old list if that fails.
+     */
+    public synchronized void refresh() {
+        LocalDate today = LocalDate.now(INDIA);
+        if (today.equals(downloadedOn)) return;
+        List<Map<String, Object>> data = loadFromUrl();
+        if (data == null || data.isEmpty()) {
+            log.error("❌ Today's contract list was not downloaded; new weekly options may be missing");
+            return;
+        }
+        parseAndIndex(data);
+        downloadedOn = today;
+        log.info("📄 Contract list updated: {} tokens", tokenMap.size());
     }
 
     private List<Map<String, Object>> loadFromClasspath() {
@@ -115,6 +141,7 @@ public class AngelTokenService {
                 inst.setInstrumentType(instrument);
                 inst.setExchSeg(exchSeg);
                 try {
+                    inst.setExpiryDate(LocalDate.parse(inst.getExpiry(), EXPIRY));
                     inst.setStrikePrice(
                             (int)(Double.parseDouble(
                                     Optional.ofNullable(inst.getStrike()).orElse("0")) / 100));
@@ -154,12 +181,7 @@ public class AngelTokenService {
                 // Register in tokenMap so WebSocket tick lookup works
                 tokenMap.put(token, spot);
 
-                // Prefer shorter token (26000) over AMXIDX (99926000) — both work,
-                // but the short-form is the primary SmartStream subscription token
-                String existing = spotTokenMap.get(nameUpper);
-                if (existing == null || token.length() <= existing.length()) {
-                    spotTokenMap.put(nameUpper, token);
-                }
+                spotTokenMap.computeIfAbsent(nameUpper, k -> new ArrayList<>()).add(token);
             }
         }
 
@@ -175,50 +197,29 @@ public class AngelTokenService {
         return symbolMap.getOrDefault(symbol.toUpperCase(), Collections.emptyList());
     }
 
-    public String getNearestExpiry(String symbol) {
-        return getOptions(symbol).stream()
-                .map(AngelInstrument::getExpiry)
-                .filter(Objects::nonNull)
-                .distinct().sorted().findFirst().orElse(null);
+    /** The nearest expiry after today: no position is opened on an expiry day. */
+    public Optional<LocalDate> getNearestExpiry(String symbol) {
+        LocalDate today = LocalDate.now(INDIA);
+        return getOptions(symbol).stream().map(AngelInstrument::getExpiryDate)
+                .filter(d -> d.isAfter(today)).min(Comparator.naturalOrder());
     }
 
     public List<String> getTokensForStrikeRange(String symbol, int atm, int range) {
-        String exp = getNearestExpiry(symbol);
-        if (exp == null) return Collections.emptyList();
+        LocalDate expiry = getNearestExpiry(symbol).orElse(null);
         return getOptions(symbol).stream()
-                .filter(i -> exp.equals(i.getExpiry()))
+                .filter(i -> i.getExpiryDate().equals(expiry))
                 .filter(i -> Math.abs(i.getStrikePrice() - atm) <= range)
                 .map(AngelInstrument::getToken)
                 .collect(Collectors.toList());
     }
 
-    public String findToken(String symbol, String strikeWithType) {
-        try {
-            String[] p = strikeWithType.trim().split("\\s+");
-            int strike = Integer.parseInt(p[0]); String type = p[1].toUpperCase();
-            String exp = getNearestExpiry(symbol);
-            return getOptions(symbol).stream()
-                    .filter(i -> i.getStrikePrice() == strike && type.equals(i.getOptionType())
-                            && exp != null && exp.equals(i.getExpiry()))
-                    .map(AngelInstrument::getToken).findFirst().orElse(null);
-        } catch (Exception e) { return null; }
+    /** Angel One lists an index under two tokens; subscribing to both is harmless. */
+    public List<String> getSpotTokens(String symbol) {
+        return spotTokenMap.getOrDefault(symbol.toUpperCase(), List.of());
     }
 
-    public String findTradingSymbol(String symbol, String strikeWithType) {
-        try {
-            String[] p = strikeWithType.trim().split("\\s+");
-            int strike = Integer.parseInt(p[0]); String type = p[1].toUpperCase();
-            String exp = getNearestExpiry(symbol);
-            return getOptions(symbol).stream()
-                    .filter(i -> i.getStrikePrice() == strike && type.equals(i.getOptionType())
-                            && exp != null && exp.equals(i.getExpiry()))
-                    .map(AngelInstrument::getSymbol).findFirst().orElse(null);
-        } catch (Exception e) { return null; }
-    }
-
-    /** NEW — returns NSE spot token for SmartStream subscription.
-     *  "NIFTY" → "26000", "BANKNIFTY" → "26009", etc. */
-    public String getSpotToken(String symbol) {
-        return spotTokenMap.get(symbol.toUpperCase());
+    /** The token its price and history requests accept, e.g. 99926000 for NIFTY. */
+    public String getIndexToken(String symbol) {
+        return getSpotTokens(symbol).stream().filter(t -> "AMXIDX".equals(tokenMap.get(t).getInstrumentType())).findFirst().orElse(null);
     }
 }

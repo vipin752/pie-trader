@@ -4,9 +4,9 @@ Production Postgres client.
 
 Writes:
   - option_chain_snapshots  (every 15 min)
-  - analytics_result        (every analytics cycle)
-  - regime_log              (regime + context per cycle)
-  - probability_log         (win probability per cycle)
+  - analytics_result, regime_log, probability_log  (once a minute)
+
+The tables are created by pie_trader/live/schema.sql.
 
 Connection: lazy — does NOT connect at import time.
 Auto-reconnect on broken connection.
@@ -46,7 +46,7 @@ class PostgresClient:
         """Return a live connection, reconnecting if dropped."""
         if self._conn is None or self._conn.closed:
             try:
-                self._conn = psycopg2.connect(Settings.POSTGRES_URL)
+                self._conn = psycopg2.connect(Settings.POSTGRES_URL, options="-c search_path=intelligence")
                 self._conn.autocommit = True
                 logger.info("✅ Postgres connected")
             except Exception as e:

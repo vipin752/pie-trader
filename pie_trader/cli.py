@@ -39,6 +39,11 @@ def main(argv=None):
     pf.add_argument("--max-concurrent", type=int, default=1)
     pf.add_argument("--allow-correlated", action="store_true")
 
+    f = sub.add_parser("fiidii", help="Save one day's FII and DII net buying, in ₹ crore")
+    f.add_argument("day", help="Trading day, e.g. 2026-12-15")
+    f.add_argument("--fii", type=float, required=True, help="Net; negative for selling")
+    f.add_argument("--dii", type=float, required=True)
+
     w = sub.add_parser("webhook", help="TradingView webhook listener (signals only; paper unless a live broker is configured)")
     w.add_argument("--secret", required=True)
     w.add_argument("--port", type=int, default=8787)
@@ -48,6 +53,8 @@ def main(argv=None):
         return _backtest(args)
     if args.cmd == "portfolio":
         return _portfolio(args)
+    if args.cmd == "fiidii":
+        return _fii_dii(args)
     if args.cmd == "webhook":
         return _webhook(args)
 
@@ -149,6 +156,21 @@ def _portfolio(args):
             continue
         print(f"{name}: {s['trades']} trades · win {s['win_rate']:.0%} · net {inr(s['net'])} "
               f"· portfolio-blocked {res.engine.skips.get('portfolio', 0)}")
+
+
+def _fii_dii(args):
+    import datetime as dt
+    import os
+
+    from .live.store import Store
+
+    url = os.environ.get("POSTGRES_URL")
+    if not url:
+        raise SystemExit("Set POSTGRES_URL first, the same value as for the analytics service.")
+    day = dt.date.fromisoformat(args.day)
+    Store(url).save_fii_dii(day, args.fii, args.dii)
+    print(f"Saved for {day:%d %b %Y}: FII {args.fii:+,.0f} crore, DII {args.dii:+,.0f} crore. "
+          "Used from the next start or Angel One login.")
 
 
 def _webhook(args):

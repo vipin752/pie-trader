@@ -113,6 +113,7 @@ appendonly.aof
 postgres-data/
 *.sql
 !**/db/migration/*.sql
+!pie_trader/live/schema.sql
 
 ############################################
 # LOG FILES

@@ -32,7 +32,7 @@ class OptionChainSnapshotService:
                 data.get("ask_qty"),
                 data.get("volume"),
                 data.get("oi"),
-                data.get("timestamp"),
+                data.get("timestamp") / 1000,  # saved in seconds
             ))
 
         if rows:

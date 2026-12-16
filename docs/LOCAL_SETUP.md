@@ -238,11 +238,17 @@ curl localhost:8080/actuator/health # public — status only, no component detai
 curl localhost:8080/api/dashboard   # 401 — no token yet, exactly as it should be
 ```
 
-## 4. Run the Python analytics engine
+## 4. Run the Python intelligence engine
+
+It needs Python 3.11 or newer. The second install line adds the chart engine
+from the repository root.
 
 ```bash
 cd analytics
+python -m venv .venv
+source .venv/Scripts/activate      # Linux and Mac: source .venv/bin/activate
 pip install -r requirements.txt
+pip install -e "..[live]"
 export POSTGRES_URL='postgresql://pietrader:<POSTGRES_PASSWORD>@localhost:5432/pietrader'
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
@@ -253,8 +259,33 @@ uvicorn app:app --host 127.0.0.1 --port 8000
 cd analytics
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m pip install -e "..[live]"
 $env:POSTGRES_URL = 'postgresql://pietrader:<POSTGRES_PASSWORD>@localhost:5432/pietrader'
 .\.venv\Scripts\python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+It creates its own tables in the `intelligence` schema.
+
+**How a trade is found**
+
+1. Each Angel One login sends 180 days of one-minute NIFTY candles to Python,
+   then live prices.
+2. `pie_trader/live/finder.py` looks for a fresh 15-minute order block that price
+   comes back to, and a 3 or 5-minute break of structure away from it. The stop
+   goes beyond the block, and the next level must be at least three times as far.
+3. `pie_trader/live/options.py` checks the option's own chart and picks a strike
+   whose stop risks at most 10% of its price.
+4. The plan goes to Java on `pie.trade.plans`. The Risk Engine decides, and
+   `PlayBook.java` moves the stop and books the profit.
+
+`curl localhost:8000/plays/NIFTY` shows today's setups, why others were left
+out, and how past ones ended. The owner sees the same on the dashboard. A
+percentage appears only after 30 finished setups.
+
+FII and DII figures are entered once a day, in ₹ crore:
+
+```bash
+pie fiidii 2026-12-15 --fii=-1250 --dii 900
 ```
 
 If the password contains `@`, `/`, `+` or `:`, URL-encode it here. The
@@ -342,7 +373,8 @@ own account and are shown only to them. There is no order call in this code.
 The platform owner can also connect through the Java gateway with a 6-digit
 code (Brokers tab), using the `ANGELONE_*` values in the gateway's `.env`.
 
-The other screens still use sample data, and orders are off. `PIE_DEMO_MODE` in
+The other screens still use sample data, apart from the owner's NIFTY play
+cards on the dashboard, and orders are off. `PIE_DEMO_MODE` in
 `ui/.env` allows paper orders on those samples for a demo.
 
 ## 6. Run `pie-genai-platform` (separate repo)

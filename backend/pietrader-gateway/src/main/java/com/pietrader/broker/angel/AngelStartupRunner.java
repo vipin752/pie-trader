@@ -30,6 +30,7 @@ public class AngelStartupRunner implements CommandLineRunner {
     private final AngelTokenService    tokenService;
     private final AngelWebSocketClient webSocketClient;
     private final AngelRestClient      restClient;
+    private final AngelHistoryService  history;
 
     @Value("${angel.startup.auto:false}")
     private boolean autoStart;
@@ -59,7 +60,8 @@ public class AngelStartupRunner implements CommandLineRunner {
         log.info("✅ Login OK");
         sessionManager.startSessionMaintenance();
 
-        List<String> allTokens = new ArrayList<>();
+        tokenService.refresh();
+        List<String> allTokens = new ArrayList<>(tokenService.getSpotTokens("INDIA VIX"));
 
         for (String symbol : WATCH_SYMBOLS) {
             int atm = getAtm(symbol);
@@ -70,16 +72,7 @@ public class AngelStartupRunner implements CommandLineRunner {
             log.info("   {} option tokens for {}", optionTokens.size(), symbol);
             allTokens.addAll(optionTokens);
 
-            // FIX: Add spot/index token so Angel sends spot price ticks
-            // Without this, token 26000 (NIFTY) is never subscribed → no spot ticks →
-            // Python LiveOptionChain.get_spot("NIFTY") always returns 0.0
-            String spotToken = tokenService.getSpotToken(symbol);
-            if (spotToken != null) {
-                allTokens.add(spotToken);
-                log.info("   📍 Spot token subscribed: {} → {}", symbol, spotToken);
-            } else {
-                log.warn("   ⚠️ No spot token for {} — verify OpenAPIScripMaster.json loaded", symbol);
-            }
+            allTokens.addAll(tokenService.getSpotTokens(symbol));
         }
 
         if (allTokens.isEmpty()) {
@@ -88,22 +81,19 @@ public class AngelStartupRunner implements CommandLineRunner {
         }
 
         webSocketClient.connect(allTokens);
+        Thread.ofVirtual().start(() -> { for (String symbol : WATCH_SYMBOLS) history.send(symbol); });
         log.info("✅ WebSocket LIVE — {} tokens subscribed → Kafka pie.market.ticks", allTokens.size());
     }
 
     private int getAtm(String symbol) {
-        try {
-            String ts = switch (symbol) { case "BANKNIFTY" -> "Nifty Bank"; case "FINNIFTY" -> "Nifty Fin Service"; default -> "Nifty 50"; };
-            String st = switch (symbol) { case "BANKNIFTY" -> "26009"; case "FINNIFTY" -> "26037"; default -> "26000"; };
-            var node = restClient.post("/rest/secure/angelbroking/order/v1/getLtpData",
-                    String.format("{\"exchange\":\"NSE\",\"tradingsymbol\":\"%s\",\"symboltoken\":\"%s\"}", ts, st));
-            if (node != null && node.path("status").asBoolean()) {
-                double ltp = node.path("data").path("ltp").asDouble();
-                int gap = "BANKNIFTY".equals(symbol) ? 100 : 50;
-                return (int)(Math.round(ltp / gap) * gap);
-            }
-        } catch (Exception e) { log.warn("⚠️ LTP fetch failed {}: {}", symbol, e.getMessage()); }
-        return "BANKNIFTY".equals(symbol) ? 52000 : 23000;
+        var node = restClient.post("/rest/secure/angelbroking/order/v1/getLtpData", String.format(
+            "{\"exchange\":\"NSE\",\"tradingsymbol\":\"%s\",\"symboltoken\":\"%s\"}",
+            "BANKNIFTY".equals(symbol) ? "Nifty Bank" : "Nifty 50", tokenService.getIndexToken(symbol)));
+        double ltp = node == null ? 0 : node.path("data").path("ltp").asDouble();
+        // Guessing a price here would subscribe to strikes far from the market.
+        if (ltp <= 0) throw new IllegalStateException("No " + symbol + " price from Angel One, so its options cannot be chosen");
+        int gap = "BANKNIFTY".equals(symbol) ? 100 : 50;
+        return (int) (Math.round(ltp / gap) * gap);
     }
 
     private String generateTotp(String secret) throws Exception {

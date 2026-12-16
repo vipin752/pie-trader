@@ -32,6 +32,7 @@ from datetime import datetime, time as dt_time
 
 from kafka import KafkaProducer
 
+from config.settings import Settings
 from option_intelligence.ingestion.nse_option_scraper import NSEOptionScraper
 from option_intelligence.engine.option_engine import OptionEngine
 
@@ -94,7 +95,7 @@ class OptionService:
 
             # ── LAYER 2: NSE scraper fallback ─────────────────────────────────
             # Used when: LIVE not set, LIVE returned None, or LIVE threw an error
-            if not chain:
+            if not chain and Settings.DATA_MODE == "NSE":
                 reason = live_error or (
                     "LIVE chain not ready (spot/ticks not flowing yet)"
                     if self.data_mode == "LIVE"
@@ -116,10 +117,7 @@ class OptionService:
             if not chain:
                 msg = (
                     f"No option chain data for {symbol}. "
-                    f"Check: 1) Angel WS connected (Java logs) "
-                    f"2) token_mapper loaded (angel_feed/OpenAPIScripMaster.json) "
-                    f"3) NSE reachable (VPN/network) "
-                    f"4) Expiry not expired (next expiry: use /health endpoint)"
+                    f"Check that the market is open and that Angel One is connected in the gateway."
                 )
                 logger.error(f"❌ [{symbol}] {msg}")
                 return {"error": "No option chain data", "symbol": symbol, "diagnosis": msg}
@@ -296,7 +294,7 @@ class OptionService:
     def _init_kafka(self):
         try:
             return KafkaProducer(
-                bootstrap_servers="localhost:9092",
+                bootstrap_servers=Settings.KAFKA_BOOTSTRAP_SERVERS,
                 value_serializer=lambda v: json.dumps(v, default=str).encode("utf-8"),
                 retries=3, linger_ms=10,
             )

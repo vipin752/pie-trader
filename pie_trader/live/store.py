@@ -1,0 +1,122 @@
+"""Postgres storage for the intelligence system."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import threading
+from pathlib import Path
+
+import psycopg2
+from psycopg2.extras import execute_values
+
+from ..auto.candles import Candle
+
+SCHEMA = Path(__file__).with_name("schema.sql")
+
+
+def connect(url: str):
+    conn = psycopg2.connect(url, options="-c search_path=intelligence")
+    conn.autocommit = True
+    return conn
+
+
+def create_tables(url: str) -> None:
+    conn = connect(url)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_lock(7431)")  # two services starting together
+            cur.execute(SCHEMA.read_text(encoding="utf-8"))
+    finally:
+        conn.close()
+
+
+class Store:
+    """One connection, shared by the service's threads. Reopened if it drops."""
+
+    def __init__(self, url: str):
+        self._url, self._conn, self._lock = url, None, threading.Lock()
+        create_tables(url)
+
+    def _run(self, work):
+        with self._lock:
+            for attempt in (1, 2):
+                if self._conn is None or self._conn.closed:
+                    self._conn = connect(self._url)
+                try:
+                    with self._conn.cursor() as cur:
+                        return work(cur)
+                except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                    self._conn.close()
+                    if attempt == 2:
+                        raise
+
+    def save_candles(self, symbol: str, candles: list[Candle]) -> None:
+        rows = {c.ts: (symbol, c.ts, c.open, c.high, c.low, c.close, c.volume) for c in candles}
+        if rows:
+            self._run(lambda cur: execute_values(cur, """
+                INSERT INTO candles VALUES %s ON CONFLICT (symbol, ts) DO UPDATE SET open = EXCLUDED.open,
+                high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close, volume = EXCLUDED.volume""",
+                list(rows.values()), page_size=2000))
+
+    def candles(self, symbol: str, since: dt.datetime | None = None) -> list[Candle]:
+        def work(cur):
+            cur.execute("SELECT ts, open, high, low, close, volume FROM candles WHERE symbol = %s AND ts >= %s ORDER BY ts",
+                        (symbol, since or dt.datetime(2000, 1, 1)))
+            return [Candle(*r) for r in cur.fetchall()]
+        return self._run(work)
+
+    def save_setup(self, source: str, setup, card: dict | None = None, outcome: dict | None = None) -> None:
+        self._run(lambda cur: cur.execute("""
+            INSERT INTO setups (id, source, symbol, side, found_at, score, detail, card, outcome)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (source, id) DO UPDATE SET
+            card = COALESCE(EXCLUDED.card, setups.card), outcome = COALESCE(EXCLUDED.outcome, setups.outcome)""",
+            (setup.id, source, setup.symbol, setup.side, setup.found_at, setup.score, json.dumps(setup.detail()),
+             json.dumps(card) if card else None, json.dumps(outcome) if outcome else None)))
+
+    def replace_history(self, symbol: str, finished: list[tuple]) -> None:
+        """A replay always covers all stored candles, so its result replaces the last one."""
+        rows = [(s.id, "history", s.symbol, s.side, s.found_at, s.score, json.dumps(s.detail()), None, json.dumps(o))
+                for s, o in finished]
+
+        def work(cur):
+            cur.execute("BEGIN")
+            try:
+                cur.execute("DELETE FROM setups WHERE source = 'history' AND symbol = %s", (symbol,))
+                if rows:
+                    execute_values(cur, "INSERT INTO setups VALUES %s", rows)
+                # A setup that was still running when the service stopped gets its ending here.
+                cur.execute("""UPDATE setups live SET outcome = past.outcome FROM setups past WHERE live.source = 'live'
+                    AND past.source = 'history' AND live.id = past.id AND live.symbol = %s AND live.outcome IS NULL""", (symbol,))
+                cur.execute("COMMIT")
+            except Exception:
+                cur.execute("ROLLBACK")
+                raise
+        self._run(work)
+
+    def outcomes(self, symbol: str) -> list[tuple[int, dict]]:
+        """(score, outcome) of every finished setup. One seen both live and in a replay counts once."""
+        def work(cur):
+            cur.execute("""SELECT DISTINCT ON (id) score, outcome FROM setups
+                           WHERE symbol = %s AND outcome IS NOT NULL ORDER BY id, source DESC""", (symbol,))
+            return cur.fetchall()
+        return self._run(work)
+
+    def cards(self, symbol: str, day: dt.date) -> list[dict]:
+        def work(cur):
+            cur.execute("""SELECT id::text, side, found_at, score, detail, card, outcome FROM setups
+                           WHERE source = 'live' AND symbol = %s AND found_at >= %s AND found_at < %s ORDER BY found_at DESC""",
+                        (symbol, day, day + dt.timedelta(days=1)))
+            names = [d[0] for d in cur.description]
+            return [{**dict(zip(names, r)), "found_at": r[2].isoformat()} for r in cur.fetchall()]
+        return self._run(work)
+
+    def save_fii_dii(self, day: dt.date, fii_cr: float, dii_cr: float) -> None:
+        self._run(lambda cur: cur.execute("""INSERT INTO fii_dii VALUES (%s, %s, %s)
+            ON CONFLICT (day) DO UPDATE SET fii_cr = EXCLUDED.fii_cr, dii_cr = EXCLUDED.dii_cr""", (day, fii_cr, dii_cr)))
+
+    def fii_dii(self) -> dict[dt.date, tuple[float, float]]:
+        def work(cur):
+            cur.execute("SELECT day, fii_cr, dii_cr FROM fii_dii")
+            return {d: (f, i) for d, f, i in cur.fetchall()}
+        return self._run(work)

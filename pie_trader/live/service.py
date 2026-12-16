@@ -1,0 +1,135 @@
+"""Joins the index chart, the option chart, history and storage for one index."""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import threading
+from zoneinfo import ZoneInfo
+
+from ..auto.candles import Candle
+from .finder import Finder, Setup
+from .options import OptionBook
+from .plays import Outcome, choose_play, probabilities
+
+log = logging.getLogger(__name__)
+INDIA = ZoneInfo("Asia/Kolkata")
+OPEN, CLOSE = dt.time(9, 15), dt.time(15, 30)
+WARM_UP = dt.timedelta(days=120)   # enough weeks for the weekly trend
+VALID_FOR = dt.timedelta(minutes=5)
+
+
+def now_india() -> dt.datetime:
+    return dt.datetime.now(INDIA).replace(tzinfo=None)
+
+
+def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
+    """Every setup the finder would have taken over these candles, with its outcome."""
+    finder, running, finished = Finder(symbol, fii_dii=fii_dii), [], []
+    for c in candles:
+        still = []
+        for o in running:
+            result = o.update(c)
+            if result:
+                finished.append((o.setup, result))
+            else:
+                still.append(o)
+        running = still + [Outcome(s) for s in finder.on_candle(c)]
+    return finished, finder
+
+
+class Intelligence:
+    """`send_plan(dict)` hands a trade plan to the Java gateway."""
+
+    def __init__(self, symbol: str, store, send_plan, clock=now_india):
+        self.symbol, self.store, self.send_plan, self.clock = symbol, store, send_plan, clock
+        self.book = OptionBook()
+        self.lock = threading.RLock()
+        self.minute: Candle | None = None
+        self.running: list[Outcome] = []
+        self.rebuild()
+
+    def rebuild(self) -> None:
+        """Start again from the stored candles; used at start and after a backfill."""
+        with self.lock:
+            fii_dii = self.store.fii_dii()
+            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii)
+            self.store.replace_history(self.symbol, finished)
+            self.finder = Finder(self.symbol, fii_dii=fii_dii)
+            recent = self.store.candles(self.symbol, self.clock() - WARM_UP)
+            for c in recent:
+                self.finder.on_candle(c)
+            self.last = recent[-1].ts if recent else None
+            self.outcomes = self.store.outcomes(self.symbol)
+            log.info("%s: %d candles read, %d finished setups in history", self.symbol, len(recent), len(self.outcomes))
+
+    def on_history(self, candles: list[Candle], last: bool) -> None:
+        """Past candles from the broker, in batches; `last` marks the end."""
+        with self.lock:
+            current = self.clock().replace(second=0, microsecond=0)
+            self.store.save_candles(self.symbol, [c for c in candles if OPEN <= c.ts.time() < CLOSE and c.ts < current])
+            if last:
+                self.rebuild()
+
+    def on_index_price(self, price: float, at: dt.datetime) -> None:
+        if price <= 0 or not OPEN <= at.time() < CLOSE:
+            return
+        with self.lock:
+            minute = at.replace(second=0, microsecond=0)
+            if self.minute and minute > self.minute.ts:
+                self._close_minute()
+            if self.minute is None:
+                self.minute = Candle(minute, price, price, price, price)
+            elif minute == self.minute.ts:
+                m = self.minute
+                m.high, m.low, m.close = max(m.high, price), min(m.low, price), price
+
+    def tick_clock(self) -> None:
+        """Closes the minute on time even if no new price arrives."""
+        with self.lock:
+            if self.minute and self.clock() >= self.minute.ts + dt.timedelta(minutes=1, seconds=2):
+                self._close_minute()
+
+    def on_option_price(self, expiry: dt.date, strike: float, opt: str, ltp: float, bid: float, ask: float, at: dt.datetime) -> None:
+        with self.lock:
+            self.book.on_tick(self.symbol, expiry, strike, opt, ltp, bid, ask, at)
+
+    def _close_minute(self) -> None:
+        c, self.minute = self.minute, None
+        if self.last and c.ts <= self.last:
+            return  # already known from the backfill
+        self.store.save_candles(self.symbol, [c])
+        self.last = c.ts
+        for o in list(self.running):
+            result = o.update(c)
+            if result:
+                self.running.remove(o)
+                self.store.save_setup("live", o.setup, outcome=result)
+                self.outcomes.append((o.setup.score, result))
+        for s in self.finder.on_candle(c):
+            self._found(s)
+
+    def _found(self, s: Setup) -> None:
+        now = self.clock()
+        self.running.append(Outcome(s))
+        prob = probabilities(self.outcomes, s.score)
+        pick, reason = self.book.pick(s, now)
+        card = {"probability": prob, "plays": s.plays, "traded": False, "reason": reason,
+                "valid_until": (s.found_at + VALID_FOR).isoformat()}
+        if pick:
+            play = choose_play(s.plays, prob)
+            risk = pick.entry - pick.stop
+            card |= {"traded": True, "option": f"{pick.contract.strike:g} {pick.contract.opt}", "expiry": pick.contract.expiry.isoformat(),
+                     "entry": pick.entry, "stop": pick.stop, "play": play,
+                     "targets": {str(n): round(pick.entry + n * risk, 2) for n in s.plays}}
+        self.store.save_setup("live", s, card=card)
+        log.info("%s setup %s score %d: %s", self.symbol, s.side, s.score, reason or f"1:{card['play']} plan sent")
+        if pick:
+            self.send_plan({"planId": s.id, "symbol": self.symbol, "option": card["option"], "expiry": card["expiry"],
+                            "entry": pick.entry, "stop": pick.stop, "play": play, "score": s.score,
+                            "validUntil": card["valid_until"]})
+
+    def cards(self) -> dict:
+        today = self.clock().date()
+        with self.lock:
+            return {"symbol": self.symbol, "history": len(self.outcomes), "last_candle": self.last.isoformat() if self.last else None,
+                    "cards": self.store.cards(self.symbol, today), "not_taken": dict(self.finder.why_not.most_common(8))}

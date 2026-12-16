@@ -1,6 +1,5 @@
 package com.pietrader.integration;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.broker.BrokerAdapter;
 import com.pietrader.broker.angel.AngelInstrument;
@@ -26,7 +25,8 @@ import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,20 +35,22 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * From a Python signal to a closed paper trade through the real gateway classes.
+ * From a Python trade plan to a closed paper trade through the real gateway classes.
  * Only the outside is replaced: Kafka, the broker, Redis (a map) and, except in
  * {@link #withTheRealRiskEngine}, the Risk Engine (a small HTTP server).
  */
 class FullPipelineTest {
 
-    private final ObjectMapper mapper = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private final ObjectMapper mapper = new com.pietrader.config.JacksonConfig().objectMapper();
     private final BrokerAdapter broker = mock(BrokerAdapter.class);
+    private final TradeJournalFacade journal = mock(TradeJournalFacade.class);
     private final Map<String, String> store = new ConcurrentHashMap<>();
     private final Map<Object, Object> waiting = new ConcurrentHashMap<>();
     private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     private volatile String answer = "{\"allowed\":true,\"reasons\":[]}";
     private volatile int closeStatus = 200;
 
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private HttpServer engine;
     private MarketStateBuilder prices;
     private ModeManager mode;
@@ -56,7 +58,7 @@ class FullPipelineTest {
     private PositionManager positions;
     private RiskEngineClient risk;
     private ExitEngine exits;
-    private AnalyticsConsumer consumer;
+    private TradePlanConsumer consumer;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -95,7 +97,9 @@ class FullPipelineTest {
 
         KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
         AngelTokenService tokens = mock(AngelTokenService.class);
-        when(tokens.getTokenMap()).thenReturn(Map.of("near", contract(3), "far", contract(30), "old", contract(-1)));
+        when(tokens.getTokenInfo("near")).thenReturn(contract(3));
+        when(tokens.getTokenInfo("far")).thenReturn(contract(30));
+        when(tokens.getTokenInfo("today")).thenReturn(contract(0));
         prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens);
 
         var sizing = new PositionSizingEngine(6, new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
@@ -105,23 +109,18 @@ class FullPipelineTest {
         risk = new RiskEngineClient(url, key, client, redis, mapper);
         positions = new PositionManager(states, new PositionEventProducer(kafka, mapper), redis, mapper, stateMachine, risk);
         var orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, prices, risk);
-        ReflectionTestUtils.setField(orders, "slPercent", 10.0);
-        ReflectionTestUtils.setField(orders, "riskReward", 3);
-        var squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), mock(AlertProducer.class));
-        exits = new ExitEngine(positions, squareOff, prices, mock(TradeJournalFacade.class));
-        ReflectionTestUtils.setField(exits, "timeExitStr", "23:59:59");
-        ReflectionTestUtils.setField(exits, "trailingActivatePct", 20.0);
-        ReflectionTestUtils.setField(exits, "trailingLockPct", 10.0);
-        orchestrator = new TradingOrchestrator(mode, new ExecutionGate(), orders, positions, exits,
-            mock(TradeJournalFacade.class), mock(StatsService.class), stateMachine, squareOff);
-        ReflectionTestUtils.setField(orchestrator, "minConfidence", 65);
-        consumer = new AnalyticsConsumer(orchestrator, mock(TradeSignalService.class), states, redis, mapper,
-            mock(BreakoutTriggerEngine.class), stateMachine);
+        ReflectionTestUtils.setField(orders, "maxRiskPercent", 10.0);
+        var squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), mock(AlertProducer.class),
+            journal, sizing);
+        exits = new ExitEngine(positions, squareOff, prices);
+        ReflectionTestUtils.setField(exits, "timeExit", "23:59:59");
+        orchestrator = new TradingOrchestrator(mode, orders, positions, journal, stateMachine, squareOff);
+        consumer = new TradePlanConsumer(orchestrator);
     }
 
     private static AngelInstrument contract(int days) {
         var c = new AngelInstrument();
-        c.setExpiry(LocalDate.now().plusDays(days).format(DateTimeFormatter.ofPattern("ddMMMyyyy", Locale.ENGLISH)).toUpperCase());
+        c.setExpiryDate(LocalDate.now(INDIA).plusDays(days));
         return c;
     }
 
@@ -134,49 +133,117 @@ class FullPipelineTest {
         return r.getErrorMessage() == null ? r.getStatus() : r.getErrorMessage();
     }
 
-    private static String signal(int confidence, boolean ready) {
+    private String planId;
+
+    /** Entry 50, stop 45: 1R is 5 rupees, 1,950 for 6 lots. */
+    private String plan(int play) { return plan(play, 50, 45, 5); }
+
+    private String plan(int play, double entry, double stop, int minutesLeft) {
+        planId = UUID.randomUUID().toString();
         return """
-            {"market_context":{"symbol":"NIFTY","spot":23114.5,"session":{"is_market":true,"session":"MARKET"}},
-             "auto_trade_decision":{"auto_trade_decision":{"action":"EXECUTE","option":"23000 PE","direction":"BUY_PE"}},
-             "execution_layer":{"final_execution":{"execution_ready":%s}},"execution_timing":{"entry_signal":"EXECUTE"},
-             "confidence":{"confidence_score":%d}}""".formatted(ready, confidence);
+            {"planId":"%s","symbol":"NIFTY","option":"23000 PE","expiry":"%s","entry":%s,"stop":%s,"play":%d,"score":75,"validUntil":"%s"}"""
+            .formatted(planId, LocalDate.now(INDIA).plusDays(3), entry, stop, play, LocalDateTime.now(INDIA).plusMinutes(minutesLeft));
     }
 
-    @Test
-    void a_signal_is_priced_from_the_option_checked_and_its_loss_is_reported() {
-        price("far", 120); price("old", 1); price("near", 50);
-        consumer.consume(signal(80, true));
-
-        assertThat(calls).hasSize(1);
-        assertThat(calls.getFirst()).startsWith("/api/risk/decision key ")
-            .contains("\"clientId\":\"owner@example.com\"", "\"qty\":390", "\"lotSize\":65", "\"entryPremium\":50.00",
-                "\"stopPremium\":45.00", "\"targetPremium\":65.00", "\"expiry\":\"" + LocalDate.now().plusDays(3) + "\"");
-        TradeState p = positions.getPosition("NIFTY");
-        assertThat(p.getEntryPrice()).isEqualTo(50);
-        assertThat(p.getQuantity()).isEqualTo(390);
-
-        consumer.consume(signal(60, true)); // a second signal does not open a second position
-        assertThat(calls).hasSize(1);
-
-        price("near", 44);
+    private TradeState at(double price) {
+        price("near", price);
         exits.runExitChecks();
+        return positions.getPosition("NIFTY");
+    }
+
+    private void closedWith(String reason, double pnl) {
         assertThat(positions.hasActivePosition("NIFTY")).isFalse();
-        assertThat(calls.getLast()).contains("/trades/" + p.getTradeId() + "/close").contains("\"pnlInr\":-2340.00");
+        assertThat(calls.getLast()).contains("/trades/" + planId + "/close").contains("\"pnlInr\":" + String.format("%.2f", pnl));
+        verify(journal).recordExit(eq("NIFTY"), anyDouble(), eq(reason), eq(pnl));
         assertThat(waiting).isEmpty();
         verifyNoInteractions(broker);
     }
 
     @Test
-    void the_target_is_three_times_the_risk() {
+    void a_plan_is_priced_from_its_own_option_checked_and_its_loss_is_reported() {
+        price("far", 120); price("today", 1); price("near", 50);
+        consumer.consume(plan(3));
+        assertThat(calls).hasSize(1);
+        assertThat(calls.getFirst()).startsWith("/api/risk/decision key ").contains("\"tradeId\":\"" + planId,
+            "\"clientId\":\"owner@example.com\"", "\"qty\":390", "\"entryPremium\":50.00", "\"stopPremium\":45.00",
+            "\"targetPremium\":65.00", "\"expiry\":\"" + LocalDate.now(INDIA).plusDays(3) + "\"");
+        String first = planId;
+        consumer.consume(plan(3)); // a second plan does not open a second position
+        assertThat(calls).hasSize(1);
+        planId = first;
+        at(44);
+        closedWith("STOP_LOSS", -2340);
+    }
+
+    @Test
+    void play_1_to_3() {
         price("near", 50);
-        consumer.consume(signal(70, true));
-        price("near", 59.9); // the trailing stop starts at +20%
+        consumer.consume(plan(3));
+        assertThat(at(54.9).getSl()).isEqualTo(45);
+        assertThat(at(55).getSl()).as("1:1 → stop at the buying price").isEqualTo(50);
+        TradeState p = at(60);
+        assertThat(p.getQuantity()).as("1:2 → 2 of 6 lots booked").isEqualTo(4 * 65);
+        assertThat(p.getSl()).isEqualTo(55);
+        assertThat(p.getBookedPnl()).isEqualTo(1300);
+        assertThat(at(64.9).getQuantity()).isEqualTo(4 * 65);
+        at(65);
+        closedWith("TARGET_1_TO_3", 1300 + 15 * 260);
+    }
+
+    @Test
+    void after_1_to_1_the_trade_is_free_and_after_1_to_2_it_is_in_profit() {
+        price("near", 50);
+        consumer.consume(plan(3));
+        at(55); at(50);
+        closedWith("STOP_AT_ENTRY", 0);
+
+        reset(journal);
+        consumer.consume(plan(3)); // enters at 50 again
+        at(61); // a jump past both steps does both
+        at(55);
+        closedWith("STOP_IN_PROFIT", 11 * 130 + 5 * 260);
+    }
+
+    @Test
+    void play_1_to_6_and_1_to_10_book_half_on_the_way() {
+        price("near", 50);
+        consumer.consume(plan(6));
+        assertThat(at(60).getQuantity()).as("nothing is booked at 1:2").isEqualTo(390);
+        assertThat(at(65).getQuantity()).isEqualTo(195);
+        at(80);
+        closedWith("TARGET_1_TO_6", 15 * 195 + 30 * 195);
+
+        reset(journal);
+        price("near", 50);
+        consumer.consume(plan(10));
+        assertThat(at(74).getQuantity()).isEqualTo(390);
+        assertThat(at(75).getSl()).isEqualTo(55);
+        at(100);
+        closedWith("TARGET_1_TO_10", 25 * 195 + 50 * 195);
+    }
+
+    @Test
+    void the_day_end_closes_everything_even_without_a_price() {
+        price("near", 50);
+        consumer.consume(plan(3));
+        at(52);
+        ReflectionTestUtils.setField(exits, "timeExit", "00:00");
+        ReflectionTestUtils.setField(prices, "tickCache", new ConcurrentHashMap<>());
         exits.runExitChecks();
-        assertThat(positions.hasActivePosition("NIFTY")).isTrue();
-        assertThat(force()).contains("already open");
-        price("near", 65);
-        exits.runExitChecks();
-        assertThat(calls.getLast()).contains("\"pnlInr\":5850.00");
+        closedWith("DAY_END", 780);
+    }
+
+    @Test
+    void plans_that_are_old_chased_too_risky_or_broken_are_not_traded() {
+        price("near", 50);
+        consumer.consume(plan(3, 50, 45, -1));
+        consumer.consume(plan(3, 48, 44, 5));      // 50 is more than a quarter of the risk above 48
+        consumer.consume(plan(3, 50, 44.9, 5));    // 10.2% of the price
+        consumer.consume(plan(4));
+        consumer.consume(plan(3).replace("\"stop\":45.0,", ""));
+        consumer.consume("not json");
+        assertThat(calls).isEmpty();
+        assertThat(positions.getActiveSymbols()).isEmpty();
     }
 
     @Test
@@ -207,16 +274,14 @@ class FullPipelineTest {
     }
 
     @Test
-    void no_order_without_a_live_price_a_good_signal_or_in_a_live_mode() {
-        consumer.consume(signal(80, true));
+    void no_order_without_a_live_price_or_in_a_live_mode() {
+        consumer.consume(plan(3));
         price("near", 50);
-        consumer.consume(signal(80, false));
-        consumer.consume(signal(60, true));
         assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "SELL").getErrorMessage()).contains("only buys");
         assertThat(orchestrator.forceExecute("NIFTY", "23050 PE", "BUY").getErrorMessage()).contains("No live price");
         for (String live : List.of("MANUAL", "SEMI_AUTO", "AUTO")) {
             mode.setMode(live);
-            consumer.consume(signal(80, true));
+            consumer.consume(plan(3));
             assertThat(force()).contains("locked");
         }
         assertThat(calls).isEmpty();
@@ -236,7 +301,7 @@ class FullPipelineTest {
                 .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString("{\"approvedInr\":30000}")).build(),
                 HttpResponse.BodyHandlers.discarding());
         }
-        consumer.consume(signal(80, true));
+        consumer.consume(plan(3));
         assertThat(positions.hasActivePosition("NIFTY")).isTrue();
         assertThat(risk.today().openRiskInr()).isEqualTo(1950);
         price("near", 42); // falls through the 45 stop: 3,120 lost, past the 3,000 limit

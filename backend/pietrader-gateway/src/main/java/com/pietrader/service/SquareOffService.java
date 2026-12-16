@@ -1,7 +1,10 @@
 package com.pietrader.service;
 
 import com.pietrader.broker.model.OrderResponse;
+import com.pietrader.execution.PlayBook;
 import com.pietrader.execution.PositionManager;
+import com.pietrader.execution.PositionSizingEngine;
+import com.pietrader.execution.TradeJournalFacade;
 import com.pietrader.kafka.AlertProducer;
 import com.pietrader.state.TradeState;
 import lombok.RequiredArgsConstructor;
@@ -11,40 +14,61 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 
+/** The only way out of a position, in part or in full. One sale at a time. */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class SquareOffService {
 
-    private final PositionManager    positionManager;
-    private final BrokerOrderService brokerOrderService;
-    private final PaperTradeService  paperTradeService;
-    private final AlertProducer      alertProducer;
+    private final PositionManager      positionManager;
+    private final BrokerOrderService   brokerOrderService;
+    private final PaperTradeService    paperTradeService;
+    private final AlertProducer        alertProducer;
+    private final TradeJournalFacade   journal;
+    private final PositionSizingEngine sizing;
 
-    public OrderResponse squareOff(String symbol, String reason) {
-        TradeState state = positionManager.getPosition(symbol);
-        if (state == null || !state.isTradeActive()) {
+    public synchronized OrderResponse squareOff(String symbol, String reason) {
+        TradeState p = positionManager.getPosition(symbol);
+        if (p == null || !p.isTradeActive()) {
             log.info("ℹ️ No active position for {}", symbol);
             return OrderResponse.builder().status("NO_POSITION").symbol(symbol).build();
         }
-        String strike   = state.getStrike();
-        int    quantity = state.getQuantity();
-        double ltp      = state.getCurrentPrice();
-
-        log.warn("🚪 SQUAREOFF → {} {} qty={} reason={}", symbol, strike, quantity, reason);
-        OrderResponse resp = state.getMode() == null || "PAPER".equals(state.getMode())
-            ? paperTradeService.squareOff(symbol, strike, quantity, ltp)
-            : brokerOrderService.squareOff(symbol, strike, quantity);
-
-        if ("SUCCESS".equals(resp.getStatus()) || "PAPER".equals(resp.getStatus())) {
-            double exitPrice = resp.getPrice() > 0 ? resp.getPrice() : ltp;
-            double pnl       = computePnl(state, exitPrice);
-            positionManager.closePosition(symbol, exitPrice, reason, pnl);
+        OrderResponse resp = sell(p, p.getQuantity(), reason);
+        if (sold(resp)) {
+            double exit = priceOf(resp, p);
+            double pnl  = p.getBookedPnl() + (exit - p.getEntryPrice()) * p.getQuantity();
+            positionManager.closePosition(symbol, exit, reason, pnl);
+            journal.recordExit(symbol, exit, reason, pnl);
             alertProducer.warn("SQUAREOFF", symbol + " closed → " + reason + " pnl=₹" + String.format("%.2f", pnl));
         } else {
             alertProducer.critical("SQUAREOFF_FAILED", symbol + " exit FAILED: " + resp.getErrorMessage());
         }
         return resp;
+    }
+
+    /** Books part of the position and moves the stop up. @return false if the sale failed; the stop then stays. */
+    public synchronized boolean takeStep(String symbol, PlayBook.Step step) {
+        TradeState p = positionManager.getPosition(symbol);
+        if (p == null || !p.isTradeActive()) return false;
+        if (step.share() > 0) {
+            int lot  = sizing.lotSize(symbol);
+            int lots = Math.max(1, (int) Math.floor(p.getInitialQuantity() / lot * step.share() + 1e-9));
+            int quantity = lots * lot;
+            if (quantity < p.getQuantity()) { // a single lot stays whole until its target or stop
+                OrderResponse resp = sell(p, quantity, "BOOK_AT_1_TO_" + step.atR());
+                if (!sold(resp)) {
+                    alertProducer.critical("BOOKING_FAILED", symbol + ": " + resp.getErrorMessage());
+                    return false;
+                }
+                p.setBookedPnl(p.getBookedPnl() + (priceOf(resp, p) - p.getEntryPrice()) * quantity);
+                p.setQuantity(p.getQuantity() - quantity);
+            }
+        }
+        p.setSl(Math.round((p.getEntryPrice() + step.stopR() * p.getRiskPerUnit()) * 100) / 100.0);
+        p.setStepsDone(p.getStepsDone() + 1);
+        positionManager.save(p);
+        log.info("🪜 [{}] 1:{} reached → stop {} | {} left | booked ₹{}", symbol, step.atR(), p.getSl(), p.getQuantity(), p.getBookedPnl());
+        return true;
     }
 
     public List<OrderResponse> squareOffAll(String reason) {
@@ -56,10 +80,18 @@ public class SquareOffService {
         return results;
     }
 
-    private double computePnl(TradeState state, double exitPrice) {
-        double diff = "SELL".equalsIgnoreCase(state.getDirection())
-            ? state.getEntryPrice() - exitPrice : exitPrice - state.getEntryPrice();
-        int qty = state.getQuantity();
-        return diff * qty;
+    private OrderResponse sell(TradeState p, int quantity, String reason) {
+        log.warn("🚪 SELL → {} {} qty={} reason={}", p.getSymbol(), p.getStrike(), quantity, reason);
+        return p.getMode() == null || "PAPER".equals(p.getMode())
+            ? paperTradeService.squareOff(p.getSymbol(), p.getStrike(), quantity, p.getCurrentPrice())
+            : brokerOrderService.squareOff(p.getSymbol(), p.getStrike(), quantity);
+    }
+
+    private static boolean sold(OrderResponse r) {
+        return "SUCCESS".equals(r.getStatus()) || "PAPER".equals(r.getStatus());
+    }
+
+    private static double priceOf(OrderResponse r, TradeState p) {
+        return r.getPrice() > 0 ? r.getPrice() : p.getCurrentPrice();
     }
 }

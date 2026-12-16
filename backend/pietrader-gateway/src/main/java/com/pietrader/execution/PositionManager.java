@@ -1,7 +1,6 @@
 package com.pietrader.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.kafka.PositionEventProducer;
 import com.pietrader.risk.RiskEngineClient;
@@ -45,7 +44,7 @@ public class PositionManager {
 
     // ── openPosition (unchanged) ──────────────────────────────────────────────
 
-    public void openPosition(Trade trade, OptionAnalyticsDTO dto) {
+    public void openPosition(Trade trade) {
         if (trade == null || !trade.isSuccess()) return;
 
         TradeState state = new TradeState();
@@ -57,6 +56,10 @@ public class PositionManager {
         state.setSl(trade.getSl());
         state.setTarget(trade.getTarget());
         state.setQuantity(trade.getQuantity());
+        state.setInitialQuantity(trade.getQuantity());
+        state.setRiskPerUnit(trade.getEntryPrice() - trade.getSl());
+        state.setPlay(trade.getPlay());
+        state.setExpiry(trade.getExpiry());
         state.setOrderId(trade.getOrderId());
         state.setTradeId(trade.getTradeId());
         state.setMode(trade.getMode().name());
@@ -80,15 +83,11 @@ public class PositionManager {
                 trade.getEntryPrice(), trade.getSl(), trade.getTarget());
     }
 
-    // ── updateSl (unchanged) ─────────────────────────────────────────────────
-
-    public void updateSl(String symbol, double newSl) {
-        TradeState state = stateManager.getPosition(symbol);
-        if (state == null) return;
-        state.setSl(newSl);
-        state.setTrailingSl(newSl);
+    /** Keeps the changes a step of the play made. */
+    public void save(TradeState state) {
+        state.updatePnl();
         state.setLastUpdateTime(System.currentTimeMillis());
-        stateManager.savePosition(symbol, state);
+        stateManager.savePosition(state.getSymbol(), state);
     }
 
     // ── updatePnl (unchanged) ────────────────────────────────────────────────

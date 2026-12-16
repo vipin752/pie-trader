@@ -1,8 +1,5 @@
 import requests
-import urllib3
 import time
-
-urllib3.disable_warnings()
 
 BASE = "https://www.nseindia.com"
 OPTION_PAGE = "https://www.nseindia.com/option-chain"
@@ -15,44 +12,36 @@ HEADERS = {
     "Referer": OPTION_PAGE
 }
 
-EXPIRY_MAP = {
-    "NIFTY": "24-Mar-2026",
-    "BANKNIFTY": "30-Mar-2026",
-    "MIDCPNIFTY": "30-Mar-2026",
-    "FINNIFTY": "30-Mar-2026"
-}
-
-
 class NSEOptionScraper:
 
     def __init__(self):
 
         self.session = requests.Session()
-        self.session.verify = False
         self.session.headers.update(HEADERS)
 
-        self._warmup()
+        self._ready = False
 
     def _warmup(self):
 
-        self.session.get(BASE)
+        self.session.get(BASE, timeout=10)
         time.sleep(1)
 
-        self.session.get(OPTION_PAGE)
+        self.session.get(OPTION_PAGE, timeout=10)
         time.sleep(1)
 
     def fetch(self, symbol):
 
         symbol = symbol.upper()
 
-        expiry = EXPIRY_MAP.get(symbol)
-
-        if not expiry:
-            raise Exception(f"Unsupported symbol {symbol}")
+        if not self._ready:
+            self._warmup()
+            self._ready = True
+        contracts = self.session.get(f"{BASE}/api/option-chain-contract-info?symbol={symbol}", timeout=10).json()
+        expiry = contracts["expiryDates"][0]
 
         url = API.format(symbol=symbol, expiry=expiry)
 
-        r = self.session.get(url)
+        r = self.session.get(url, timeout=10)
 
         if r.status_code != 200:
             raise Exception("NSE request failed")

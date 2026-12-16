@@ -21,9 +21,7 @@ Java WebSocket → pie.market.ticks (Kafka)
 ```bash
 cd analytics
 pip install -r requirements.txt
-
-# Copy contract master from Java (one-time):
-cp ../backend/src/main/resources/angel/OpenAPIScripMaster.json angel_feed/
+pip install -e "..[live]"
 
 # Start:
 uvicorn app:app --host 0.0.0.0 --port 8000 --reload
@@ -31,7 +29,10 @@ uvicorn app:app --host 0.0.0.0 --port 8000 --reload
 
 ## Data Mode
 - **LIVE** (default): reads ticks from `pie.market.ticks` Kafka topic (published by Java Angel WebSocket)
-- **NSE fallback**: used when live adapter not ready, fetches directly from NSE API
+- **NSE**: also reads the NSE website when there are no live prices; for testing only
+
+Trades come from the chart engine (`chart_intelligence.py`, `pie_trader/live`). The
+option engine here is background information. See `docs/LOCAL_SETUP.md`, Step 4.
 
 ## Key Endpoints
 - `GET /health` — service health + chain stats
@@ -45,7 +46,6 @@ uvicorn app:app --host 0.0.0.0 --port 8000 --reload
 ## Environment Variables
 ```
 DATA_MODE=LIVE              # LIVE | NSE
-CONTRACT_FILE_PATH=angel_feed/OpenAPIScripMaster.json
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 POSTGRES_URL=postgresql://pietrader:<your-own-password>@localhost:5432/pietrader
 ```

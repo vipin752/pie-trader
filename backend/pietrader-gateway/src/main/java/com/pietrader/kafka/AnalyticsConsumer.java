@@ -3,7 +3,6 @@ package com.pietrader.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.BreakoutTriggerEngine;
-import com.pietrader.execution.ExecutionService;
 import com.pietrader.execution.TradeStateMachine;
 import com.pietrader.execution.model.TriggerResult;
 import com.pietrader.service.TradeSignalService;
@@ -46,7 +45,6 @@ import java.time.Duration;
 @Slf4j
 public class AnalyticsConsumer {
 
-    private final ExecutionService       executionService;
     private final TradeSignalService     tradeSignalService;
     private final TradeStateManager      stateManager;
     private final StringRedisTemplate    redis;
@@ -156,16 +154,6 @@ public class AnalyticsConsumer {
 	    tradeSignalService.process(dto);
 	} catch (Exception e) {
 	    log.error("❌ DB save failed: {}", e.getMessage(), e);
-	}
-
-	// ── STEP 6: EXECUTION ENGINE ───────────────────────────────────────
-	// If BreakoutTriggerEngine mutated dto → execution_ready=true + action=EXECUTE
-	// → ExecutionGate.check() passes all gates → TradingOrchestrator places order
-	// → TradingOrchestrator calls stateMachine.onTradePlaced() after success
-	try {
-	    executionService.execute(dto);
-	} catch (Exception e) {
-	    log.error("❌ Execution failed: {}", e.getMessage(), e);
 	}
     }
 }

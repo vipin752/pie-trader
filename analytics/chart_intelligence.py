@@ -1,0 +1,83 @@
+"""Runs the chart engine (pie_trader.live) inside this service.
+
+Prices and past candles come from the Java gateway over Kafka; trade plans go
+back the same way. The option engine in option_intelligence/ is background
+information and never opens a trade.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import os
+import threading
+import time
+
+from kafka_utils.kafka_producer import KafkaProducerService
+from kafka_utils.topics import TRADE_PLANS_TOPIC
+from pie_trader.auto.candles import Candle
+from pie_trader.live.service import INDIA, Intelligence, now_india
+from pie_trader.live.store import Store
+
+logger = logging.getLogger(__name__)
+INDICES = [s.strip().upper() for s in os.getenv("PIE_INDICES", "NIFTY").split(",") if s.strip()]
+
+
+class ChartIntelligence:
+    def __init__(self, postgres_url: str):
+        self._url = postgres_url
+        self._engines: dict[str, Intelligence] = {}
+        self._producer = None
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, name="ChartIntelligence", daemon=True).start()
+
+    def _run(self) -> None:
+        while not self._engines:
+            try:
+                store = Store(self._url)
+                self._engines = {s: Intelligence(s, store, self._send_plan) for s in INDICES}
+                logger.info("✅ Chart engine ready for %s", ", ".join(INDICES))
+            except Exception as e:
+                logger.error("❌ Chart engine is waiting for the database: %s", e)
+                time.sleep(10)
+        while True:
+            time.sleep(1)
+            for engine in self._engines.values():
+                try:
+                    engine.tick_clock()
+                except Exception:
+                    logger.exception("❌ Chart engine, %s", engine.symbol)
+
+    def _send_plan(self, plan: dict) -> None:
+        if self._producer is None:
+            self._producer = KafkaProducerService()
+        self._producer.send(TRADE_PLANS_TOPIC, plan, key=plan["symbol"])
+        self._producer.flush()
+
+    def on_tick(self, tick: dict) -> None:
+        engine = self._engines.get(tick["symbol"].upper())
+        if engine is None:
+            return
+        now = now_india()
+        at = dt.datetime.fromtimestamp(tick["timestamp"] / 1000, INDIA).replace(tzinfo=None)
+        if abs(now - at) > dt.timedelta(seconds=60):
+            return  # a price from before the market opened, or a wrong clock
+        if tick["optionType"] == "SPOT":
+            engine.on_index_price(tick["ltp"], at)
+        elif tick.get("expiry"):
+            engine.on_option_price(dt.date.fromisoformat(tick["expiry"]), tick["strike"], tick["optionType"],
+                                   tick["ltp"], tick["bid"], tick["ask"], at)
+
+    def on_history(self, message: dict) -> None:
+        """{"symbol", "candles": [[time, open, high, low, close, volume]], "last"}"""
+        if message["symbol"] not in INDICES:
+            return
+        while message["symbol"] not in self._engines:
+            time.sleep(1)  # messages keep their order, so wait for the database here
+        self._engines[message["symbol"]].on_history(
+            [Candle(dt.datetime.fromisoformat(t).replace(tzinfo=None), o, h, l, c, v) for t, o, h, l, c, v in message["candles"]],
+            message["last"])
+
+    def plays(self, symbol: str) -> dict | None:
+        engine = self._engines.get(symbol.upper())
+        return engine.cards() if engine else None

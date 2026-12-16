@@ -16,6 +16,8 @@ public class Trade {
     private double    entryPrice;
     private double    sl;
     private double    target;
+    private int       play;
+    private java.time.LocalDate expiry;
     private long      entryTime;
     private TradeMode mode;
     private int       confidence;

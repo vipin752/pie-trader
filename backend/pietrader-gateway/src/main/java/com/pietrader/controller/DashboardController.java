@@ -3,7 +3,7 @@ package com.pietrader.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.ModeManager;
-import com.pietrader.execution.ExecutionService;
+import com.pietrader.execution.TradingOrchestrator;
 import com.pietrader.risk.RiskEngineClient;
 import com.pietrader.execution.PositionManager;
 import com.pietrader.journal.TradeJournalService;
@@ -46,7 +46,7 @@ public class DashboardController {
     private final PositionManager     positionManager;
     private final TradeStateManager   stateManager;
     private final ModeManager         modeManager;
-    private final ExecutionService    executionService;
+    private final TradingOrchestrator    executionService;
     private final RiskEngineClient    riskEngine;
     private final SquareOffService    squareOffService;
     private final TradeJournalService journalService;

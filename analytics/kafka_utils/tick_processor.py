@@ -42,6 +42,7 @@ class TickProcessor:
             "symbol":     raw.get("symbol", ""),
             "strike":     strike,
             "optionType": raw.get("optionType", ""),
+            "expiry":     raw.get("expiry"),
             "ltp":        float(raw.get("ltp", 0.0)),
             "bid":        float(raw.get("bid", 0.0)),
             "ask":        float(raw.get("ask", 0.0)),

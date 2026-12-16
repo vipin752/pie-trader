@@ -15,4 +15,7 @@ public class KafkaConfig {
     @Bean public NewTopic positionEventsTopic()  { return TopicBuilder.name("pie.position.events").partitions(1).replicas(1).build(); }
     @Bean public NewTopic squareOffTopic()       { return TopicBuilder.name("pie.squareoff.signals").partitions(1).replicas(1).build(); }
     @Bean public NewTopic alertsTopic()          { return TopicBuilder.name("pie.alerts").partitions(1).replicas(1).build(); }
+    // One partition each: candles and plans must arrive in order.
+    @Bean public NewTopic marketCandlesTopic()   { return TopicBuilder.name("pie.market.candles").partitions(1).replicas(1).build(); }
+    @Bean public NewTopic tradePlansTopic()      { return TopicBuilder.name("pie.trade.plans").partitions(1).replicas(1).build(); }
 }

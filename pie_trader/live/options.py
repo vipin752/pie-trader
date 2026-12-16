@@ -1,0 +1,92 @@
+"""The option chart: live prices of every strike, and which one to buy."""
+from __future__ import annotations
+
+import datetime as dt
+from collections import deque
+from dataclasses import dataclass, field
+
+from ..auto.options import OptionContract, bs_price
+
+MAX_RISK_PCT = 10.0      # entry ₹100 → stop no lower than ₹90
+MAX_SPREAD_PCT = 3.0
+MAX_AGE = dt.timedelta(seconds=10)
+
+
+@dataclass
+class _Quote:
+    ltp: float
+    bid: float
+    ask: float
+    at: dt.datetime
+    minutes: deque = field(default_factory=lambda: deque(maxlen=200))  # (minute, last price)
+
+
+@dataclass
+class Pick:
+    contract: OptionContract
+    entry: float
+    stop: float
+
+    @property
+    def risk_pct(self) -> float:
+        return (self.entry - self.stop) / self.entry * 100
+
+
+class OptionBook:
+    def __init__(self):
+        self.quotes: dict[OptionContract, _Quote] = {}
+
+    def on_tick(self, symbol: str, expiry: dt.date, strike: float, opt: str, ltp: float, bid: float, ask: float, at: dt.datetime):
+        if ltp <= 0:
+            return
+        q = self.quotes.setdefault(OptionContract(symbol, expiry, strike, opt), _Quote(ltp, bid, ask, at))
+        q.ltp, q.bid, q.ask, q.at = ltp, bid, ask, at
+        minute = at.replace(second=0, microsecond=0)
+        if q.minutes and q.minutes[-1][0] == minute:
+            q.minutes[-1] = (minute, ltp)
+        else:
+            q.minutes.append((minute, ltp))
+
+    def pick(self, setup, now: dt.datetime) -> tuple[Pick | None, str]:
+        """The strike nearest the money that passes every check, or why none does."""
+        live = [(c, q) for c, q in self.quotes.items()
+                if c.underlying == setup.symbol and c.opt == setup.side and c.expiry > now.date() and now - q.at <= MAX_AGE]
+        if not live:
+            return None, "No live option price."
+        expiry = min(c.expiry for c, _ in live)
+        near = sorted(((c, q) for c, q in live if c.expiry == expiry), key=lambda cq: abs(cq[0].strike - setup.entry))[:7]
+        reason = ""
+        for c, q in near:
+            pick, why = self._check(c, q, setup, now)
+            if pick:
+                return pick, ""
+            reason = reason or f"{c.strike:g} {c.opt}: {why}"
+        return None, reason
+
+    def _check(self, c: OptionContract, q: _Quote, setup, now) -> tuple[Pick | None, str]:
+        if q.bid > 0 and q.ask > 0 and (q.ask - q.bid) / q.ltp * 100 > MAX_SPREAD_PCT:
+            return None, "the gap between buy and sell price is too wide."
+        before = [p for m, p in q.minutes if m <= setup.touched_at]
+        if not before:
+            return None, "its chart is too short to confirm."
+        if q.ltp <= before[-1] and setup.risk > 0:
+            return None, "the option has not risen since price touched the order block."
+        iv = implied_volatility(setup.entry, c, now, q.ltp)
+        if iv is None:
+            return None, "its price does not fit the index price."
+        pick = Pick(c, q.ltp, bs_price(setup.stop, c, now, iv))
+        if pick.risk_pct > MAX_RISK_PCT:
+            return None, f"the stop risks {pick.risk_pct:.0f}% of its price; the most allowed is {MAX_RISK_PCT:.0f}%."
+        if pick.stop >= pick.entry:
+            return None, "no room for a stop."
+        return pick, ""
+
+
+def implied_volatility(spot: float, c: OptionContract, now: dt.datetime, price: float) -> float | None:
+    lo, hi = 0.01, 2.0
+    if not bs_price(spot, c, now, lo) <= price <= bs_price(spot, c, now, hi):
+        return None
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if bs_price(spot, c, now, mid) < price else (lo, mid)
+    return (lo + hi) / 2

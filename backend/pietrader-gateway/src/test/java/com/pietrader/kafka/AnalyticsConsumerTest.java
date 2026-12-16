@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pietrader.dto.OptionAnalyticsDTO;
-import com.pietrader.execution.ExecutionService;
 import com.pietrader.service.TradeSignalService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,7 +16,6 @@ import static org.mockito.Mockito.*;
 @DisplayName("AnalyticsConsumer — Kafka Message Processing Tests")
 class AnalyticsConsumerTest {
 
-    @Mock ExecutionService   executionService;
     @Mock TradeSignalService tradeSignalService;
 
     @InjectMocks AnalyticsConsumer consumer;
@@ -36,26 +34,24 @@ class AnalyticsConsumerTest {
 
     // ── DESERIALIZATION ───────────────────────────────────────────────────────
 
-    @Test @DisplayName("Valid EXECUTE signal: saves to DB AND executes (both called)")
-    void validExecuteSignal_callsBothDbAndExecution() {
+    @Test @DisplayName("Valid EXECUTE signal: saved to the database")
+    void validExecuteSignal_isSaved() {
         String json = buildSignalJson("EXECUTE", "23000 PE", 75);
         consumer.consume(json);
         verify(tradeSignalService, times(1)).process(any(OptionAnalyticsDTO.class));
-        verify(executionService, times(1)).execute(any(OptionAnalyticsDTO.class));
     }
 
-    @Test @DisplayName("Valid WAIT signal: saves to DB AND passes to execution (gate 1 blocks)")
-    void validWaitSignal_callsDbAndExecution() {
+    @Test @DisplayName("Valid WAIT signal: saved to the database")
+    void validWaitSignal_isSaved() {
         String json = buildSignalJson("WAIT", null, 50);
         consumer.consume(json);
         verify(tradeSignalService, times(1)).process(any(OptionAnalyticsDTO.class));
-        verify(executionService, times(1)).execute(any(OptionAnalyticsDTO.class));
     }
 
     @Test @DisplayName("Invalid JSON: does not call DB or execution")
     void invalidJson_doesNotCallServices() {
         consumer.consume("this is not json {{{");
-        verifyNoInteractions(tradeSignalService, executionService);
+        verifyNoInteractions(tradeSignalService);
     }
 
     @Test @DisplayName("Empty message: does not crash")
@@ -63,22 +59,10 @@ class AnalyticsConsumerTest {
         Assertions.assertDoesNotThrow(() -> consumer.consume("{}"));
     }
 
-    @Test @DisplayName("DB save failure does NOT block execution")
-    void dbSaveFailure_doesNotBlockExecution() {
+    @Test @DisplayName("DB save failure does not stop the consumer")
+    void dbSaveFailure_doesNotThrow() {
         doThrow(new RuntimeException("DB error")).when(tradeSignalService).process(any());
-        String json = buildSignalJson("EXECUTE", "23200 CE", 80);
-        consumer.consume(json);
-        // DB failed but execution must still be called
-        verify(executionService, times(1)).execute(any(OptionAnalyticsDTO.class));
-    }
-
-    @Test @DisplayName("Execution failure does NOT affect DB save")
-    void executionFailure_doesNotAffectDbSave() {
-        doThrow(new RuntimeException("Execution error")).when(executionService).execute(any());
-        String json = buildSignalJson("EXECUTE", "23000 PE", 70);
-        consumer.consume(json);
-        // Execution failed but DB save must still have been called
-        verify(tradeSignalService, times(1)).process(any(OptionAnalyticsDTO.class));
+        Assertions.assertDoesNotThrow(() -> consumer.consume(buildSignalJson("EXECUTE", "23200 CE", 80)));
     }
 
     @Test @DisplayName("gamma_flip as float (23150.0) deserializes without error")

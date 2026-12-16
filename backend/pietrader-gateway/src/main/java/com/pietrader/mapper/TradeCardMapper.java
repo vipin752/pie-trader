@@ -52,8 +52,8 @@ public class TradeCardMapper {
 
     private final PositionSizingEngine   sizing;
 
-    @Value("${trading.risk.reward:3}")   private int    riskReward;
-    @Value("${trading.sl.percent:25.0}") private double slPct;
+    @Value("${trading.card.risk.reward:3}")   private int    riskReward;
+    @Value("${trading.max-risk-percent}") private double slPct;
 
     /**
      * Main entry — returns null-safe trade card map.

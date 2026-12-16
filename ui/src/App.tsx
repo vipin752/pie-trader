@@ -58,6 +58,7 @@ import {
   pieApi,
   type SessionInfo,
 } from './services/pieApiClient';
+import { PlayCards } from './components/PlayCards';
 import { BrokerConnections } from './components/BrokerConnections';
 import { ProfileForm } from './components/ProfileForm';
 import { OnboardingShell } from './components/views/OnboardingShell';
@@ -708,6 +709,11 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'dashboard' && access.isOwner && (
+          <div className="mb-6">
+            <PlayCards />
+          </div>
+        )}
         {activeTab === 'dashboard' && (
           <DashboardView
             insideTab={insideTabsState.dashboard}

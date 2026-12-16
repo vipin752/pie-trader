@@ -72,6 +72,36 @@ export interface SessionInfo {
   brokerStepDone: boolean;
 }
 
+export interface PlayCard {
+  id: string;
+  side: 'CE' | 'PE';
+  found_at: string;
+  score: number;
+  detail: { plays: number[]; evidence: Record<string, boolean | null> };
+  card: {
+    traded: boolean;
+    reason: string;
+    valid_until: string;
+    option?: string;
+    entry?: number;
+    stop?: number;
+    play?: number;
+    targets?: Record<string, number>;
+    probability: {
+      history: number;
+      basis: string;
+      plays: Record<string, { probability: number; low: number; high: number; average_r: number } | null>;
+    };
+  };
+  outcome: Record<string, { r: number; hit: boolean }> | null;
+}
+export interface TodaysPlays {
+  symbol: string;
+  history: number;
+  last_candle: string | null;
+  cards: PlayCard[];
+}
+
 export interface TraderProfileInput {
   approvedCapitalInr: number;
   /** Must be true when the amount is new or changed. */
@@ -124,6 +154,7 @@ export const pieApi = {
     post<{ ok: true }>('/api/subscription/confirm', body),
   getBrokerStatus: () => apiRequest<{ connected: boolean; clientId: string }>('/api/broker/status'),
   connectBroker: (totp: string) => post<{ ok: true }>('/api/broker/login', { totp }),
+  getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),
   getLivePrices: () => apiRequest<LivePrices>('/api/broker/prices'),
 
   getAuthOptions: () => apiRequest<{ signInReady: boolean; registrationReady: boolean }>('/api/auth/options'),

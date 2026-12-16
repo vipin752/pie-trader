@@ -9,6 +9,7 @@ public class AngelInstrument {
     private String symbol;
     private String name;
     private String expiry;
+    private java.time.LocalDate expiryDate; // null for an index
     private String strike;
     private String instrumentType;
     private String exchSeg;

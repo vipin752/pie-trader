@@ -1,0 +1,62 @@
+-- Everything the intelligence system remembers. Safe to run on every start.
+CREATE SCHEMA IF NOT EXISTS intelligence;
+SET search_path = intelligence;
+
+-- One-minute candles, IST. `symbol` is an index; every other timeframe is built from these.
+CREATE TABLE IF NOT EXISTS candles (
+    symbol  TEXT NOT NULL,
+    ts      TIMESTAMP NOT NULL,
+    open    DOUBLE PRECISION NOT NULL,
+    high    DOUBLE PRECISION NOT NULL,
+    low     DOUBLE PRECISION NOT NULL,
+    close   DOUBLE PRECISION NOT NULL,
+    volume  DOUBLE PRECISION NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, ts)
+);
+
+-- Every setup found, live or by replaying history, and how it ended.
+-- Probabilities come only from rows with an outcome.
+CREATE TABLE IF NOT EXISTS setups (
+    id        UUID NOT NULL,    -- the same setup has one id, live and in a replay
+    source    TEXT NOT NULL CHECK (source IN ('live', 'history')),
+    symbol    TEXT NOT NULL,
+    side      TEXT NOT NULL CHECK (side IN ('CE', 'PE')),
+    found_at  TIMESTAMP NOT NULL,
+    score     INT NOT NULL,
+    detail    JSONB NOT NULL,   -- entry, stop, levels, evidence
+    card      JSONB,            -- live only: the option, the plays, or why it was not traded
+    outcome   JSONB,            -- per play: result in R and whether the target was reached
+    PRIMARY KEY (source, id)
+);
+
+-- Net cash-market buying in ₹ crore, as published after each session.
+CREATE TABLE IF NOT EXISTS fii_dii (
+    day     DATE PRIMARY KEY,
+    fii_cr  DOUBLE PRECISION NOT NULL,
+    dii_cr  DOUBLE PRECISION NOT NULL
+);
+
+-- Written by analytics/storage/postgres_client.py.
+CREATE TABLE IF NOT EXISTS option_chain_snapshots (
+    token TEXT NOT NULL, ltp DOUBLE PRECISION, bid DOUBLE PRECISION, ask DOUBLE PRECISION,
+    bid_qty BIGINT, ask_qty BIGINT, volume BIGINT, oi BIGINT, timestamp TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (token, timestamp)
+);
+CREATE TABLE IF NOT EXISTS analytics_result (
+    id BIGSERIAL PRIMARY KEY, symbol TEXT NOT NULL, action TEXT, confidence DOUBLE PRECISION,
+    regime TEXT, spot DOUBLE PRECISION, recorded_at BIGINT NOT NULL, raw_json JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS analytics_result_when ON analytics_result (symbol, recorded_at);
+CREATE TABLE IF NOT EXISTS regime_log (
+    id BIGSERIAL PRIMARY KEY, symbol TEXT NOT NULL, regime TEXT, iv_regime TEXT, pcr DOUBLE PRECISION,
+    spot DOUBLE PRECISION, gamma_flip DOUBLE PRECISION, fear_index DOUBLE PRECISION, session_phase TEXT,
+    recorded_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS probability_log (
+    id BIGSERIAL PRIMARY KEY, symbol TEXT NOT NULL, win_probability DOUBLE PRECISION,
+    confidence DOUBLE PRECISION, direction TEXT, recorded_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS market_state (
+    id BIGSERIAL PRIMARY KEY, symbol TEXT NOT NULL, spot DOUBLE PRECISION, atm DOUBLE PRECISION,
+    iv DOUBLE PRECISION, pcr DOUBLE PRECISION, regime TEXT, recorded_at BIGINT NOT NULL, raw_json JSONB NOT NULL
+);

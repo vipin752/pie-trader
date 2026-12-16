@@ -1,0 +1,282 @@
+"""Finds trades on the index chart.
+
+1. A 15-minute order block: the last opposite candle before a 15-minute break
+   of structure.
+2. Price comes back into it for the first time.
+3. A 3 or 5-minute candle then breaks structure away from it. That is the entry.
+4. The stop is beyond the order block. The nearest liquidity must be at least
+   three times that distance away, or there is no trade.
+
+Only closed candles are used, so live and replay give the same setups.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections import Counter, deque
+from dataclasses import dataclass, field
+
+from ..auto.candles import Candle
+from ..auto.direction import MarketDirectionEngine
+from ..auto.smc import SMC
+from ..auto.structure import Structure
+
+MIN_R = 3.0
+NAMESPACE = uuid.UUID("6f1d0f0e-7d0c-4a53-9a41-2f1f5d6c7b10")
+
+# What each piece of evidence adds to the score out of 100. The order block and
+# the confirmation are required, so every setup starts with both.
+WEIGHTS = {
+    "order_block_15m": 20, "confirmation": 15, "liquidity_sweep": 20, "daily_trend": 10, "weekly_trend": 10,
+    "discount_or_premium": 10, "fair_value_gap": 10, "fii_dii": 5,
+}
+
+
+@dataclass
+class FinderConfig:
+    first_entry: dt.time = dt.time(9, 30)
+    last_entry: dt.time = dt.time(14, 45)
+    tap_minutes: int = 90            # confirmation must come this soon after price reaches the block
+    sweep_minutes: int = 120         # a sweep this recent counts as evidence
+    buffer_pct: float = 0.0002       # stop sits this far beyond the block
+    min_stop_pct: float = 0.0005
+    max_stop_pct: float = 0.006
+    major_levels_only: bool = False  # True: ignore 15-minute swings when measuring room to the target
+
+
+@dataclass
+class Setup:
+    symbol: str
+    side: str                        # CE | PE
+    found_at: dt.datetime            # when the confirming candle closed
+    entry: float
+    stop: float
+    zone: tuple[float, float]
+    touched_at: dt.datetime
+    timeframe: int                   # 3 or 5, the confirming chart
+    first_level: tuple[str, float]
+    far_level: tuple[str, float]
+    evidence: dict                   # name → True | False | None (not known)
+
+    @property
+    def id(self) -> str:
+        return str(uuid.uuid5(NAMESPACE, f"{self.symbol}|{self.side}|{self.found_at}"))
+
+    @property
+    def risk(self) -> float:
+        return abs(self.entry - self.stop)
+
+    @property
+    def score(self) -> int:
+        return sum(WEIGHTS[k] for k, v in self.evidence.items() if v)
+
+    @property
+    def plays(self) -> list[int]:
+        far = abs(self.far_level[1] - self.entry) / self.risk
+        return [n for n in (3, 6, 10) if n == 3 or far >= n]
+
+    def detail(self) -> dict:
+        return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],
+                "timeframe": self.timeframe, "first_level": list(self.first_level), "far_level": list(self.far_level),
+                "evidence": self.evidence, "plays": self.plays}
+
+
+class Bars:
+    """Builds one timeframe from one-minute candles; returns a bar the moment it closes."""
+
+    def __init__(self, minutes: int):
+        self.minutes, self.bar, self.key = minutes, None, None
+
+    def add(self, c: Candle) -> list[Candle]:
+        slot = (c.ts.hour * 60 + c.ts.minute - 555) // self.minutes
+        key, closed = (c.ts.date(), slot), []
+        if self.bar and key != self.key:  # the bar's last minute had no candle
+            closed.append(self.bar)
+            self.bar = None
+        if self.bar is None:
+            self.key, self.bar = key, Candle(c.ts, c.open, c.high, c.low, c.close, c.volume)
+        else:
+            b = self.bar
+            b.high, b.low, b.close, b.volume = max(b.high, c.high), min(b.low, c.low), c.close, b.volume + c.volume
+        if (c.ts.hour * 60 + c.ts.minute - 555 + 1) % self.minutes == 0:
+            closed.append(self.bar)
+            self.bar = None
+        return closed
+
+
+@dataclass
+class Level:
+    name: str
+    price: float
+    top: bool
+    swept: bool = False
+
+
+class Levels:
+    """Highs and lows of yesterday, the last five days and last week, with sweeps."""
+
+    def __init__(self):
+        self.days: deque = deque(maxlen=5)  # finished days: (high, low)
+        self.day = self.week = None
+        self.today, self.this_week, self.last_week = None, None, None
+        self.levels: list[Level] = []
+
+    def update(self, c: Candle) -> list[Level]:
+        """Returns the levels this candle swept: traded through, closed back."""
+        if c.ts.date() != self.day:
+            if self.today:
+                self.days.append(tuple(self.today))
+            week = c.ts.date().isocalendar()[:2]
+            if week != self.week:
+                self.last_week, self.this_week, self.week = self.this_week, None, week
+            self.day, self.today = c.ts.date(), None
+            self._rebuild()
+        swept = []
+        for lv in self.levels:
+            if not lv.swept and (c.high > lv.price > c.close if lv.top else c.low < lv.price < c.close):
+                lv.swept = True
+                swept.append(lv)
+        for box in ("today", "this_week"):
+            hi, lo = getattr(self, box) or (c.high, c.low)
+            setattr(self, box, [max(hi, c.high), min(lo, c.low)])
+        return swept
+
+    def _rebuild(self):
+        self.levels = []
+        if self.days:
+            self._pair("Yesterday", *self.days[-1])
+        if len(self.days) == 5:
+            self._pair("5-day", max(d[0] for d in self.days), min(d[1] for d in self.days))
+        if self.last_week:
+            self._pair("Last week", *self.last_week)
+
+    def _pair(self, name, high, low):
+        self.levels += [Level(f"{name} high", high, True), Level(f"{name} low", low, False)]
+
+
+@dataclass
+class _Tap:
+    since: dt.datetime
+    extreme: float
+
+
+def _key(z) -> tuple:
+    return z.created_idx, z.direction
+
+
+class Finder:
+    def __init__(self, symbol: str, cfg: FinderConfig | None = None, fii_dii: dict | None = None):
+        self.symbol, self.cfg = symbol, cfg or FinderConfig()
+        self.fii_dii = fii_dii if fii_dii is not None else {}
+        self.bars = {tf: Bars(tf) for tf in (3, 5, 15)}
+        self.chart = {tf: Structure(2, 2) for tf in (3, 5, 15)}
+        self.smc = SMC(self.chart[15])
+        self.direction = MarketDirectionEngine(timeframes=("D", "W"))
+        self.levels = Levels()
+        self.sweeps: deque = deque(maxlen=50)   # (when, side it favours, name)
+        self.taps: dict[tuple, _Tap] = {}
+        self.done: set[tuple] = set()             # order blocks already used up
+        self.why_not: Counter = Counter()
+
+    def on_candle(self, c: Candle) -> list[Setup]:
+        """Feed every one-minute candle in order."""
+        end = c.ts + dt.timedelta(minutes=1)
+        self.direction.update(c)
+        for lv in self.levels.update(c):
+            self.sweeps.append((end, "PE" if lv.top else "CE", f"{lv.name} swept"))
+        self._track_blocks(c)
+
+        for bar in self.bars[15].add(c):
+            events = self.chart[15].update(bar)
+            self.smc.update(bar, events)
+            for e in events:
+                if e.kind == "SWEEP":
+                    self.sweeps.append((end, "CE" if e.direction == "up" else "PE", "15-minute swing swept"))
+        found = []
+        for tf in (3, 5):
+            for bar in self.bars[tf].add(c):
+                for e in self.chart[tf].update(bar):
+                    if e.kind in ("BOS", "CHOCH"):
+                        s = self._confirm("CE" if e.direction == "up" else "PE", tf, bar.close, end)
+                        if s:
+                            found.append(s)
+        return found
+
+    def _blocks(self, side: str):
+        want = "up" if side == "CE" else "down"
+        return [z for z in self.smc.obs if z.direction == want and not z.invalidated and _key(z) not in self.done]
+
+    def _track_blocks(self, c: Candle):
+        live = {_key(z) for z in self.smc.obs}
+        self.done &= live
+        self.taps = {k: t for k, t in self.taps.items() if k in live}
+        for side in ("CE", "PE"):
+            up = side == "CE"
+            for z in self._blocks(side):
+                tap = self.taps.get(_key(z))
+                if tap is None:
+                    if c.low <= z.top if up else c.high >= z.bottom:
+                        self.taps[_key(z)] = _Tap(c.ts, c.low if up else c.high)
+                    continue
+                tap.extreme = min(tap.extreme, c.low) if up else max(tap.extreme, c.high)
+                if c.ts - tap.since > dt.timedelta(minutes=self.cfg.tap_minutes):
+                    self.done.add(_key(z))  # it had its chance; a second visit is not a fresh block
+
+    def _confirm(self, side: str, tf: int, entry: float, now: dt.datetime) -> Setup | None:
+        cfg, up = self.cfg, side == "CE"
+        zones = [z for z in self._blocks(side) if _key(z) in self.taps and self.taps[_key(z)].since < now - dt.timedelta(minutes=tf)]
+        if not zones:
+            return None
+        if not cfg.first_entry <= now.time() <= cfg.last_entry:
+            return self._no("outside entry hours")
+        z = zones[-1]
+        tap = self.taps[_key(z)]
+        buffer = entry * cfg.buffer_pct
+        stop = min(z.bottom, tap.extreme) - buffer if up else max(z.top, tap.extreme) + buffer
+        risk = entry - stop if up else stop - entry
+        if risk < entry * cfg.min_stop_pct:
+            return self._no("stop too close")
+        if risk > entry * cfg.max_stop_pct:
+            return self._no("stop too far")
+
+        daily, weekly = (self._trend(tf_) for tf_ in ("D", "W"))
+        if daily not in (None, side):
+            return self._no("against the daily trend")
+        ahead = [(lv.name, lv.price) for lv in self.levels.levels if lv.top == up and not lv.swept]
+        if not cfg.major_levels_only:
+            ahead += [("15-minute swing", s.price) for s in (self.chart[15].highs if up else self.chart[15].lows)[-12:] if not s.taken]
+        ahead = sorted((lv for lv in ahead if (lv[1] - entry) * (1 if up else -1) > 0), key=lambda lv: abs(lv[1] - entry))
+        if not ahead:
+            return self._no("no level ahead to aim at")
+        if abs(ahead[0][1] - entry) < MIN_R * risk:
+            return self._no("less than 1:3 to the next level")
+
+        self.done.add(_key(z))
+        swept = next((n for t, s, n in reversed(self.sweeps) if s == side and now - t <= dt.timedelta(minutes=cfg.sweep_minutes)), None)
+        mid = (z.top + z.bottom) / 2
+        discount = self.smc.in_discount(mid)
+        gap = any(g.direction == z.direction and not g.invalidated and g.bottom <= z.top and g.top >= z.bottom for g in self.smc.fvgs)
+        return Setup(self.symbol, side, now, entry, stop, (z.bottom, z.top), tap.since, tf, ahead[0], ahead[-1], {
+            "order_block_15m": True,
+            "confirmation": True,
+            "liquidity_sweep": swept is not None,
+            "daily_trend": None if daily is None else True,
+            "weekly_trend": None if weekly is None else weekly == side,
+            "discount_or_premium": None if discount is None else discount == up,
+            "fair_value_gap": gap,
+            "fii_dii": self._institutions(side, now.date()),
+        })
+
+    def _no(self, reason: str) -> None:
+        self.why_not[reason] += 1
+
+    def _trend(self, tf) -> str | None:
+        d = self.direction.read()[tf].direction
+        return {"up": "CE", "down": "PE"}.get(d)
+
+    def _institutions(self, side: str, today: dt.date) -> bool | None:
+        """The last published day before this one: today's figures come out after the close."""
+        days = [d for d in self.fii_dii if d < today and (today - d).days <= 5]
+        if not days:
+            return None
+        return (sum(self.fii_dii[max(days)]) > 0) == (side == "CE")

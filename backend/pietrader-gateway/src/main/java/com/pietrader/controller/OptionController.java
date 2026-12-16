@@ -48,13 +48,12 @@ public class OptionController
 
     /**
      * CR-002: command, not a query — explicitly triggers a fetch + signal
-     * persistence + execution cycle for `symbol`, still gated by
-     * ExecutionGate/RiskManager exactly as the Kafka path is. This used to
+     * persistence cycle for `symbol`. Trades come only from pie.trade.plans. This used to
      * be GET /api/options/summary itself; a financial side effect must
      * never be reachable from a GET (master prompt CR-002 / Section 9).
      */
     @PostMapping("/trigger")
-    @Operation(summary = "Manually trigger a fetch + execution cycle (command, not read-only)")
+    @Operation(summary = "Manually trigger a fetch and save cycle (command, not read-only)")
     public ResponseEntity<String> triggerAnalyticsCycle(@RequestParam(defaultValue = "NIFTY") String symbol)
     {
 	String result = optionService.triggerAnalyticsCycle(symbol);

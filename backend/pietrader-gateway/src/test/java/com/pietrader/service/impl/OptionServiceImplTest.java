@@ -3,7 +3,6 @@ package com.pietrader.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.client.PythonAnalyticsClient;
 import com.pietrader.dto.OptionAnalyticsDTO;
-import com.pietrader.execution.ExecutionService;
 import com.pietrader.service.TradeSignalService;
 import com.pietrader.state.TradeStateManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,7 +40,6 @@ class OptionServiceImplTest {
 
     @Mock PythonAnalyticsClient client;
     @Mock TradeSignalService    tradeSignalService;
-    @Mock ExecutionService      executionService;
     @Mock TradeStateManager     stateManager;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -54,7 +52,7 @@ class OptionServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new OptionServiceImpl(client, tradeSignalService, executionService, stateManager, objectMapper);
+        service = new OptionServiceImpl(client, tradeSignalService, stateManager, objectMapper);
     }
 
     @Test
@@ -67,7 +65,6 @@ class OptionServiceImplTest {
         service.getOptionSummary(SYMBOL);
         service.getOptionSummary(SYMBOL);
 
-        verifyNoInteractions(executionService);
         verifyNoInteractions(tradeSignalService);
     }
 
@@ -84,7 +81,6 @@ class OptionServiceImplTest {
         assertThat(result).isEqualTo(ANALYTICS_JSON);
         verify(stateManager).cacheSignal(SYMBOL, ANALYTICS_JSON);
         verify(stateManager, never()).hasActivePosition(anyString());
-        verifyNoInteractions(executionService);
     }
 
     @Test
@@ -95,7 +91,6 @@ class OptionServiceImplTest {
         String result = service.getOptionSummary(SYMBOL);
 
         assertThat(result).contains("EMPTY_RESPONSE");
-        verifyNoInteractions(executionService);
         verifyNoInteractions(tradeSignalService);
     }
 
@@ -109,7 +104,6 @@ class OptionServiceImplTest {
 
         assertThat(result).isEqualTo(ANALYTICS_JSON);
         verify(tradeSignalService).process(any(OptionAnalyticsDTO.class));
-        verify(executionService).execute(any(OptionAnalyticsDTO.class));
     }
 
     @Test
@@ -120,7 +114,6 @@ class OptionServiceImplTest {
         String result = service.triggerAnalyticsCycle(SYMBOL);
 
         assertThat(result).contains("TRADE_ALREADY_ACTIVE");
-        verifyNoInteractions(executionService);
         verifyNoInteractions(client);
     }
 }

@@ -63,61 +63,33 @@ class AngelTokenServiceTest {
         assertThat(service.getOptions("nifty").size()).isEqualTo(service.getOptions("NIFTY").size());
     }
 
-    @Test @DisplayName("getNearestExpiry not null for NIFTY")
-    void nearestExpiryNotNull() {
-        String exp = service.getNearestExpiry("NIFTY");
-        assertThat(exp).isNotNull().isNotEmpty();
-        System.out.println("✅ Nearest expiry: " + exp);
+    @Test @DisplayName("Nearest expiry is the first real date after today, not the first in alphabetical order")
+    void nearestExpiry() throws Exception {
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        var format = java.time.format.DateTimeFormatter.ofPattern("ddMMMyyyy", java.util.Locale.ENGLISH);
+        var rows = new java.util.ArrayList<java.util.Map<String, Object>>();
+        for (int days : new int[]{-30, 0, 400, 7, 35})
+            rows.add(java.util.Map.of("token", "T" + days, "symbol", "X" + days + "CE", "name", "NIFTY", "strike", "2600000.000000",
+                "expiry", today.plusDays(days).format(format).toUpperCase(), "instrumenttype", "OPTIDX", "exch_seg", "NFO"));
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "parseAndIndex", rows);
+        assertThat(service.getNearestExpiry("NIFTY")).contains(today.plusDays(7));
+        assertThat(service.getTokensForStrikeRange("NIFTY", 26100, 500)).containsExactly("T7");
+        assertThat(service.getNearestExpiry("UNKNOWN_XYZ")).isEmpty();
     }
 
-    @Test @DisplayName("getNearestExpiry is lexicographically first")
-    void nearestExpiryIsFirst() {
-        String exp = service.getNearestExpiry("NIFTY");
-        String min = service.getOptions("NIFTY").stream().map(AngelInstrument::getExpiry).distinct().sorted().findFirst().orElse(null);
-        assertThat(exp).isEqualTo(min);
+    @Test @DisplayName("Index tokens: both are subscribed, history uses the 99926 one")
+    void indexTokens() {
+        assertThat(service.getSpotTokens("NIFTY")).containsExactlyInAnyOrder("26000", "99926000");
+        assertThat(service.getIndexToken("NIFTY")).isEqualTo("99926000");
+        assertThat(service.getIndexToken("BANKNIFTY")).isEqualTo("99926009");
+        assertThat(service.getIndexToken("UNKNOWN_XYZ")).isNull();
     }
 
-    @Test @DisplayName("getNearestExpiry null for unknown symbol")
-    void nearestExpiryNullUnknown() { assertThat(service.getNearestExpiry("UNKNOWN_XYZ")).isNull(); }
-
-    @Test @DisplayName("getTokensForStrikeRange returns tokens for NIFTY ±500")
-    void tokensForRange() {
-        int atm = getAtm("NIFTY");
-        List<String> tokens = service.getTokensForStrikeRange("NIFTY", atm, 500);
-        assertThat(tokens).isNotEmpty();
-        System.out.println("✅ Tokens in ±500 of " + atm + ": " + tokens.size());
-    }
-
-    @Test @DisplayName("Range tokens all belong to nearest expiry")
-    void rangeTokensNearestExpiry() {
-        String exp = service.getNearestExpiry("NIFTY");
-        service.getTokensForStrikeRange("NIFTY", getAtm("NIFTY"), 500).forEach(t -> {
-            AngelInstrument i = service.getTokenInfo(t);
-            assertThat(i).isNotNull();
-            assertThat(i.getExpiry()).isEqualTo(exp);
-        });
-    }
-
-    @Test @DisplayName("findToken returns token for valid PE strike")
-    void findTokenValidPe() {
-        AngelInstrument s = service.getOptions("NIFTY").stream()
-            .filter(i -> "PE".equals(i.getOptionType()) && i.getExpiry().equals(service.getNearestExpiry("NIFTY")))
-            .findFirst().orElse(null);
-        org.assertj.core.api.Assumptions.assumeThat(s).isNotNull();
-        assertThat(service.findToken("NIFTY", s.getStrikePrice() + " PE")).isNotNull();
-    }
-
-    @Test @DisplayName("findToken returns null for invalid strike")
-    void findTokenInvalid() { assertThat(service.findToken("NIFTY", "9999999 PE")).isNull(); }
-
-    @Test @DisplayName("findTradingSymbol returns full name ending in PE/CE")
-    void findTradingSymbolFull() {
-        AngelInstrument s = service.getOptions("NIFTY").stream()
-            .filter(i -> "PE".equals(i.getOptionType()) && i.getExpiry().equals(service.getNearestExpiry("NIFTY")))
-            .findFirst().orElse(null);
-        org.assertj.core.api.Assumptions.assumeThat(s).isNotNull();
-        String sym = service.findTradingSymbol("NIFTY", s.getStrikePrice() + " PE");
-        assertThat(sym).isNotNull().endsWith("PE");
+    @Test @DisplayName("A failed download keeps the list already loaded")
+    void refreshFailureKeepsList() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "contractMasterUrl", "file:///missing");
+        service.refresh();
+        assertThat(service.getOptions("NIFTY")).isNotEmpty();
     }
 
     @Test @DisplayName("loadFromUrl downloads contract (network test)")

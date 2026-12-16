@@ -1,7 +1,7 @@
 package com.pietrader.controller;
 
 import com.pietrader.broker.model.OrderResponse;
-import com.pietrader.execution.ExecutionService;
+import com.pietrader.execution.TradingOrchestrator;
 import com.pietrader.state.TradeState;
 import com.pietrader.state.TradeStateManager;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,7 +24,7 @@ import java.util.Map;
 @Tag(name = "Execution", description = "Trade execution endpoints")
 public class ExecutionController {
 
-    private final ExecutionService  executionService;
+    private final TradingOrchestrator  executionService;
     private final TradeStateManager stateManager;
 
     // ── FORCE EXECUTE ───────────────────────────────────────────────────────

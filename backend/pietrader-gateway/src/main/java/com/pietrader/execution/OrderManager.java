@@ -1,7 +1,6 @@
 package com.pietrader.execution;
 
 import com.pietrader.broker.model.OrderResponse;
-import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.model.Trade;
 import com.pietrader.execution.model.TradeMode;
 import com.pietrader.service.BrokerOrderService;
@@ -18,6 +17,8 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * The only way to open a position. Automatic, manual and forced orders all end
@@ -36,8 +37,11 @@ public class OrderManager {
     private final RiskEngineClient   riskEngine;
 
     @Value("${trading.live.enabled}") private boolean liveEnabled;
-    @Value("${trading.sl.percent}")   private double  slPercent;
-    @Value("${trading.risk.reward}")  private int     riskReward;
+    @Value("${trading.max-risk-percent}") private double maxRiskPercent;
+
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+    /** A plan may be entered up to this share of its risk above its own price. */
+    private static final double CHASE = 0.25;
 
     public Trade execute(TradeRequest req) {
         log.info("📋 OrderManager.execute → {} {} {} mode={}", req.getSymbol(), req.getStrike(), req.getDirection(), req.getMode());
@@ -45,14 +49,28 @@ public class OrderManager {
         if (!paper && !liveEnabled) return refused(req, "Live orders are locked. Switch to PAPER.");
         if (req.getDirection().startsWith("SELL")) return refused(req, "PIE Trader only buys options.");
 
-        LiveOption option = marketData.liveOption(req.getSymbol(), req.getStrike()).orElse(null);
+        TradePlan plan = req.getPlan();
+        int play = plan == null ? 3 : plan.play();
+        if (!PlayBook.has(play)) return refused(req, "Unknown play 1:" + play + ".");
+        if (plan != null && LocalDateTime.now(INDIA).isAfter(plan.validUntil())) return refused(req, "The plan is too old.");
+
+        LiveOption option = marketData.liveOption(req.getSymbol(), req.getStrike(), plan == null ? null : plan.expiry()).orElse(null);
         if (option == null) return refused(req, "No live price for " + req.getSymbol() + " " + req.getStrike() + ".");
 
         int lotSize  = sizing.lotSize(req.getSymbol());
         int quantity = sizing.getLots() * lotSize;
         BigDecimal entry  = BigDecimal.valueOf(option.ltp()).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal stop   = entry.multiply(BigDecimal.valueOf(1 - slPercent / 100)).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal target = entry.add(entry.subtract(stop).multiply(BigDecimal.valueOf(riskReward)));
+        BigDecimal stop   = plan == null
+            ? entry.multiply(BigDecimal.valueOf(1 - maxRiskPercent / 100)).setScale(2, RoundingMode.HALF_UP)
+            : BigDecimal.valueOf(plan.stop()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal risk   = entry.subtract(stop);
+        if (plan != null && entry.doubleValue() > plan.entry() + CHASE * (plan.entry() - plan.stop())) {
+            return refused(req, "The price has already moved away from the plan.");
+        }
+        if (risk.doubleValue() > entry.doubleValue() * maxRiskPercent / 100 + 0.005) {
+            return refused(req, "The stop risks more than " + Math.round(maxRiskPercent) + "% of the option price.");
+        }
+        BigDecimal target = entry.add(risk.multiply(BigDecimal.valueOf(play)));
 
         String refusal = riskEngine.refusal(new RiskEngineClient.Order(
             req.getTradeId(), req.getSymbol(), req.getStrike(), quantity, lotSize, entry, stop, target, option.expiry()));
@@ -73,11 +91,11 @@ public class OrderManager {
             .lots(sizing.getLots()).quantity(quantity)
             .entryPrice(resp.getPrice() > 0 ? resp.getPrice() : entry.doubleValue())
             .sl(stop.doubleValue()).target(target.doubleValue())
+            .play(play).expiry(option.expiry())
             .entryTime(System.currentTimeMillis())
             .mode(req.getMode()).confidence(req.getConfidence())
-            .regime(resolveRegime(req.getDto()))
             .tradeType("INTRADAY")
-            .strategy(resolveStrategy(req.getDto()))
+            .strategy(plan == null ? "MANUAL" : "ORDER_BLOCK_1_TO_" + play)
             .success(true).build();
     }
 
@@ -89,28 +107,6 @@ public class OrderManager {
             .success(false).failureReason(reason).build();
     }
 
-    /** HistoricalContextDTO.regime — MarketContextDTO has NO regime field */
-    private String resolveRegime(OptionAnalyticsDTO dto) {
-        try {
-            if (dto != null && dto.getHistoricalContext() != null) {
-                String r = dto.getHistoricalContext().getRegime();
-                if (r != null) return r;
-            }
-        } catch (Exception ignored) {}
-        return "UNKNOWN";
-    }
-
-    /** TradeSignalDTO.strategy — TradeSignalDTO has NO tradeType field */
-    private String resolveStrategy(OptionAnalyticsDTO dto) {
-        try {
-            if (dto != null && dto.getTradeSignal() != null) {
-                String s = dto.getTradeSignal().getStrategy();
-                if (s != null) return s;
-            }
-        } catch (Exception ignored) {}
-        return "MOMENTUM";
-    }
-
     @Getter @Builder
     public static class TradeRequest {
         private String             tradeId;
@@ -119,6 +115,6 @@ public class OrderManager {
         private String             direction;
         private int                confidence;
         private TradeMode          mode;
-        private OptionAnalyticsDTO dto;
+        private TradePlan          plan;
     }
 }

@@ -61,6 +61,7 @@ before(async () => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(json));
       };
+      if (req.url === '/plays/NIFTY') return send(200, { symbol: 'NIFTY', history: 0, last_candle: null, cards: [] });
       if (req.url?.startsWith('/api/risk/')) {
         risk.approvals.push({ path: req.url, key: req.headers['x-risk-key'], body });
         return send(risk.status, {});
@@ -150,6 +151,7 @@ before(async () => {
       PIE_REGISTRAR_CLIENT_SECRET: 's',
       PIE_GATEWAY_URL: standIn,
       PIE_RISK_ENGINE_URL: standIn,
+      PIE_ANALYTICS_URL: standIn,
       PIE_RISK_KEY: RISK_KEY,
       PIE_PAYMENTS_ENABLED: '',
       CUSTOM_OIDC_CLIENT_ID: 'pie-trader-web',
@@ -400,12 +402,13 @@ test('PLAN-2: a paid plan cannot be taken for free, and payment routes are off',
 test('BROKER-1: only the owner reaches the broker; a missing price is not invented', async () => {
   resetIdp();
   const user = await login();
-  for (const url of ['/api/broker/status', '/api/broker/prices']) assert.equal((await call(url, user)).status, 403);
+  for (const url of ['/api/broker/status', '/api/broker/prices', '/api/broker/plays']) assert.equal((await call(url, user)).status, 403);
   assert.equal((await call('/api/broker/login', user, 'POST', { totp: '123456' })).status, 403);
 
   idp.permissions = ['trader.read', 'trader.ops', 'trader.admin'];
   const owner = await login();
   assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: 'A1' });
+  assert.equal(((await (await call('/api/broker/plays', owner)).json()) as { symbol: string }).symbol, 'NIFTY');
   const { prices } = (await (await call('/api/broker/prices', owner)).json()) as { prices: { price: number | null }[] };
   assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null]);
   const calls = idp.gatewayAuth.length;

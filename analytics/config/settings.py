@@ -18,24 +18,13 @@ class Settings:
     KAFKA_CONSUMER_GROUP    = "pie-analytics-group"
 
     # ── POSTGRES ───────────────────────────────────────────────────────────────
-    POSTGRES_URL = os.getenv(
-        "POSTGRES_URL",
-        "postgresql://pietrader:pietrader@2024@localhost:5432/pietrader"
-    )
+    # No default: a made-up password would only hide that this is not set.
+    POSTGRES_URL = os.getenv("POSTGRES_URL", "")
 
     # ── DATA MODE ──────────────────────────────────────────────────────────────
-    # LIVE = use ticks from Java WS (pie.market.ticks)
-    # NSE  = use NSE scraper (fallback / testing)
+    # LIVE = prices from the Java gateway (pie.market.ticks), and nothing else
+    # NSE  = also read nseindia.com when there are no live prices. For testing only.
     DATA_MODE = os.getenv("DATA_MODE", "LIVE")
-
-    # ── CONTRACT FILE ──────────────────────────────────────────────────────────
-    # Path to local OpenAPIScripMaster.json (copy from Java resources)
-    CONTRACT_FILE_PATH = os.getenv(
-        "CONTRACT_FILE_PATH",
-        "angel_feed/OpenAPIScripMaster.json"
-    )
-    # Fallback URL if local file not found
-    CONTRACT_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 
 
 # Backward compat

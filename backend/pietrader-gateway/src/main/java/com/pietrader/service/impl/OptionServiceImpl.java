@@ -3,7 +3,6 @@ package com.pietrader.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pietrader.client.PythonAnalyticsClient;
 import com.pietrader.dto.OptionAnalyticsDTO;
-import com.pietrader.execution.ExecutionService;
 import com.pietrader.service.OptionService;
 import com.pietrader.service.TradeSignalService;
 import com.pietrader.state.TradeStateManager;
@@ -23,7 +22,6 @@ public class OptionServiceImpl implements OptionService {
 
     private final PythonAnalyticsClient client;
     private final TradeSignalService    tradeSignalService;
-    private final ExecutionService      executionService;
     private final TradeStateManager     stateManager;
     private final ObjectMapper          objectMapper;
 
@@ -75,10 +73,6 @@ public class OptionServiceImpl implements OptionService {
 
             // Save to DB
             tradeSignalService.process(dto);
-
-            // Run execution engine — still gated by ExecutionGate/RiskManager
-            // exactly as the Kafka AnalyticsConsumer path is.
-            executionService.execute(dto);
 
             return response;
 

@@ -14,8 +14,6 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -95,11 +93,9 @@ public class MarketStateBuilder {
     public record LiveOption(double ltp, LocalDate expiry) {}
 
     private static final long MAX_PRICE_AGE_MS = 10_000;
-    private static final DateTimeFormatter ANGEL_EXPIRY = new DateTimeFormatterBuilder()
-	    .parseCaseInsensitive().appendPattern("ddMMMyyyy").toFormatter(Locale.ENGLISH);
 
-    /** Empty unless the broker sent a price in the last 10 seconds. The nearest expiry wins. */
-    public Optional<LiveOption> liveOption(String symbol, String strike) {
+    /** Empty unless the broker sent a price in the last 10 seconds. With no expiry given, the nearest after today wins. */
+    public Optional<LiveOption> liveOption(String symbol, String strike, LocalDate expiry) {
 	String[] parts = strike == null ? new String[0] : strike.trim().split("\\s+");
 	if (parts.length != 2) return Optional.empty();
 	long oldest = System.currentTimeMillis() - MAX_PRICE_AGE_MS;
@@ -109,16 +105,12 @@ public class MarketStateBuilder {
 		.filter(e -> parts[0].equals(String.valueOf(toInt(e.getValue().get("strike")))))
 		.filter(e -> (long) e.getValue().get("receivedAt") >= oldest && toDouble(e.getValue().get("ltp")) > 0)
 		.flatMap(e -> expiryOf(e.getKey()).map(x -> new LiveOption(toDouble(e.getValue().get("ltp")), x)).stream())
-		.filter(o -> !o.expiry().isBefore(today))
+		.filter(o -> expiry == null ? o.expiry().isAfter(today) : o.expiry().equals(expiry))
 		.min(Comparator.comparing(LiveOption::expiry));
     }
 
     private Optional<LocalDate> expiryOf(String token) {
-	try {
-	    return Optional.of(LocalDate.parse(tokenService.getTokenMap().get(token).getExpiry(), ANGEL_EXPIRY));
-	} catch (Exception unknownContract) {
-	    return Optional.empty();
-	}
+	return Optional.ofNullable(tokenService.getTokenInfo(token)).map(i -> i.getExpiryDate());
     }
 
     // ─────────────────────────────────────────────────────────────────────────

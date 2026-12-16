@@ -20,7 +20,13 @@ public class TradeState {
     private String  lastStrategy;
     private double  sl;
     private double  target;
-    private int     quantity;
+    private int     quantity;        // still open
+    private int     initialQuantity;
+    private double  riskPerUnit;     // entry minus the first stop
+    private int     play;            // 3, 6 or 10
+    private int     stepsDone;
+    private double  bookedPnl;
+    private java.time.LocalDate expiry;
     private String  orderId;
     private String  tradeId;
     private String  mode;            // the mode it was opened in; it must be closed the same way
@@ -47,7 +53,7 @@ public class TradeState {
         if (entryPrice == null || entryPrice <= 0 || quantity <= 0) return;
         double diff = "SELL".equalsIgnoreCase(direction)
             ? entryPrice - currentPrice : currentPrice - entryPrice;
-        this.pnl = diff * quantity;
+        this.pnl = bookedPnl + diff * quantity;
     }
 
     public void updateRR() {
