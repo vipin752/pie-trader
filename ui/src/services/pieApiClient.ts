@@ -146,7 +146,7 @@ const post = <T>(url: string, body: unknown = {}) =>
 
 export const pieApi = {
   getSession: () => apiRequest<SessionInfo>('/api/auth/session'),
-  createAccount: (body: { name: string; email: string; mobile: string; acceptTerms: boolean }) =>
+  createAccount: (body: { name: string; email: string; mobile: string; password: string; acceptTerms: boolean }) =>
     post<{ message: string }>('/api/account/register', body),
   getSubscription: () => apiRequest<SubscriptionInfo>('/api/subscription'),
   activatePlan: (planId: string) => post<{ ok: true }>('/api/subscription/activate', { planId }),

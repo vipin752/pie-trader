@@ -330,16 +330,18 @@ test('DESK-1: no orders on sample prices, and no pretend broker connection', asy
   assert.equal((await call('/api/desk/kill-switch', token, 'POST')).status, 200, 'the kill switch always works');
 });
 
-const person = { name: 'Asha Rao', email: 'asha@example.com', mobile: '+91 98765 43210', acceptTerms: true };
+const person = { name: 'Asha Rao', email: 'asha@example.com', mobile: '+91 98765 43210', password: 'correct horse 42', acceptTerms: true };
 const register = (patch: Record<string, unknown> = {}) => call('/api/account/register', undefined, 'POST', { ...person, ...patch });
 
-test('REGISTER-1: a new user is created without access or password and gets one email', async () => {
+test('REGISTER-1: a new user is created without access, keeps the chosen password and gets one email', async () => {
   resetIdp();
   const resp = await register();
   assert.equal(resp.status, 202);
   const user = idp.created[0];
   assert.deepEqual([user.email, user.firstName, user.lastName, user.emailVerified], ['asha@example.com', 'Asha', 'Rao', false]);
-  assert.ok(!('credentials' in user) && !('realmRoles' in user) && !('clientRoles' in user));
+  assert.deepEqual(user.credentials, [{ type: 'password', value: 'correct horse 42', temporary: false }]);
+  assert.deepEqual(user.requiredActions, ['VERIFY_EMAIL']);
+  assert.ok(!('realmRoles' in user) && !('clientRoles' in user));
   assert.equal(idp.emails.length, 1);
   assert.equal(idp.roleChanges.length, 0);
 });
@@ -357,7 +359,7 @@ test('REGISTER-2: existing emails get the same answer; only unfinished ones get 
 
 test('REGISTER-3: bad details are refused and an outage is reported, not hidden', async () => {
   resetIdp();
-  for (const patch of [{ name: 'A' }, { name: '<b>x</b>' }, { email: 'nope' }, { mobile: '12345' }, { mobile: '1234567890' }, { acceptTerms: false }, { email: ['a@b.co'] }]) {
+  for (const patch of [{ name: 'A' }, { name: '<b>x</b>' }, { email: 'nope' }, { mobile: '12345' }, { mobile: '1234567890' }, { acceptTerms: false }, { email: ['a@b.co'] }, { password: 'short' }, { password: undefined }, { password: ['x'] }, { password: 'Asha@example.com' }]) {
     assert.equal((await register(patch)).status, 400, JSON.stringify(patch));
   }
   assert.equal(idp.created.length, 0);

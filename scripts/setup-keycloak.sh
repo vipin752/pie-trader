@@ -73,9 +73,29 @@ tar -C "$ROOT/infrastructure/keycloak/themes" -cf - pie-trader |
   docker exec -i "$KEYCLOAK" tar -C /opt/keycloak/themes -xf - 2>/dev/null ||
   (cd "$ROOT/infrastructure/keycloak/themes" && docker cp pie-trader "$KEYCLOAK:/opt/keycloak/themes/")
 
+# Real email if SMTP_HOST is set in infrastructure/.env, otherwise the local inbox
+smtp() { sed -n "s/^SMTP_$1=//p" "$ROOT/infrastructure/.env" 2>/dev/null | tr -d '\r"\\' | tail -1; }
+SMTP_HOST="$(smtp HOST)"
+if [ -n "$SMTP_HOST" ]; then
+  SMTP_PORT="$(smtp PORT)"; SMTP_PORT="${SMTP_PORT:-587}"
+  SMTP_USER="$(smtp USER)"
+  SMTP_FROM="$(smtp FROM)"
+  SMTP_PASSWORD="$(smtp PASSWORD)"
+  [ -n "$SMTP_USER" ] && [ -n "$SMTP_PASSWORD" ] || fail "Set SMTP_USER and SMTP_PASSWORD in infrastructure/.env"
+  SSL=false; STARTTLS=true
+  [ "$SMTP_PORT" != 465 ] || { SSL=true; STARTTLS=false; }
+  # Google shows its app passwords in groups of four; the spaces are not part of it
+  [ "$SMTP_HOST" != smtp.gmail.com ] || SMTP_PASSWORD="${SMTP_PASSWORD// /}"
+  MAIL="{ \"host\": \"$SMTP_HOST\", \"port\": \"$SMTP_PORT\", \"from\": \"${SMTP_FROM:-$SMTP_USER}\", \"fromDisplayName\": \"PIE Trader\", \"auth\": \"true\", \"user\": \"$SMTP_USER\", \"password\": \"$SMTP_PASSWORD\", \"ssl\": \"$SSL\", \"starttls\": \"$STARTTLS\" }"
+  INBOX="Emails are sent through $SMTP_HOST"
+else
+  MAIL='{ "host": "mailpit", "port": "1025", "from": "no-reply@pietrader.in", "fromDisplayName": "PIE Trader", "auth": "false", "ssl": "false", "starttls": "false" }'
+  INBOX='Emails arrive at http://localhost:8025, not in real inboxes'
+fi
+
 say "Realm"
 kc get "realms/$REALM" >/dev/null 2>&1 || kc create realms -s "realm=$REALM" -s enabled=true
-kc update "realms/$REALM" -f - <<'JSON'
+kc update "realms/$REALM" -f - <<JSON
 {
   "displayName": "PIE Trader",
   "registrationAllowed": false,
@@ -91,7 +111,7 @@ kc update "realms/$REALM" -f - <<'JSON'
   "refreshTokenMaxReuse": 0,
   "loginTheme": "pie-trader",
   "emailTheme": "pie-trader",
-  "smtpServer": { "host": "mailpit", "port": "1025", "from": "no-reply@pietrader.in", "fromDisplayName": "PIE Trader", "auth": "false", "ssl": "false", "starttls": "false" }
+  "smtpServer": $MAIL
 }
 JSON
 
@@ -232,4 +252,4 @@ if [ -d "$(dirname "$GENAI_ENV")" ]; then
   set_env "$GENAI_ENV" PIE_TRADER_CLIENT_SECRET "$GENAI_SECRET"
 fi
 
-printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\nEmails arrive at http://localhost:8025\n'
+printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\n%s\n' "$INBOX"

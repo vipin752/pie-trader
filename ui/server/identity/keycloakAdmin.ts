@@ -2,8 +2,8 @@
  * Creates users and switches plan access on or off in Keycloak, so people
  * register on PIE Trader's own page and never see Keycloak's admin side.
  *
- * Uses the pie-registrar service client. Passwords never pass through here:
- * Keycloak emails the user a link to verify the address and set one.
+ * Uses the pie-registrar service client. A new user's password is handed
+ * straight to Keycloak, which hashes it. It is never stored or logged here.
  */
 
 /** The only role this service may grant. Trading and admin roles are given by
@@ -90,11 +90,13 @@ async function admin(method: string, path: string, body?: unknown, allow: number
 }
 
 /**
- * Registers a user, or re-sends the email to one who never finished.
+ * Registers a user, or re-sends the email to one who never finished. The
+ * second time the password is chosen from the emailed link instead: otherwise
+ * someone could register another person's address first and know its password.
  * An already verified account is left alone, and the caller is not told, so
  * this cannot be used to find out who has an account.
  */
-export async function registerUser(params: { email: string; firstName: string; lastName: string; returnUrl: string }): Promise<void> {
+export async function registerUser(params: { email: string; firstName: string; lastName: string; password: string; returnUrl: string }): Promise<void> {
   const created = await admin(
     'POST',
     '/users',
@@ -105,10 +107,12 @@ export async function registerUser(params: { email: string; firstName: string; l
       lastName: params.lastName,
       enabled: true,
       emailVerified: false,
-      requiredActions: ['VERIFY_EMAIL', 'UPDATE_PASSWORD'],
+      requiredActions: ['VERIFY_EMAIL'],
+      credentials: [{ type: 'password', value: params.password, temporary: false }],
     },
     [409]
   );
+  let actions = ['VERIFY_EMAIL'];
   let userId = created.headers.get('location')?.split('/').pop() ?? '';
   if (created.status === 409) {
     const found = (await (
@@ -116,13 +120,14 @@ export async function registerUser(params: { email: string; firstName: string; l
     ).json()) as { id: string; emailVerified?: boolean; enabled?: boolean }[];
     if (!found[0] || found[0].emailVerified || !found[0].enabled) return;
     userId = found[0].id;
+    actions = ['VERIFY_EMAIL', 'UPDATE_PASSWORD'];
   }
   const query = new URLSearchParams({
     client_id: readConfig()!.webClientId,
     redirect_uri: params.returnUrl,
     lifespan: String(24 * 60 * 60),
   });
-  await admin('PUT', `/users/${encodeURIComponent(userId)}/execute-actions-email?${query}`, ['VERIFY_EMAIL', 'UPDATE_PASSWORD']);
+  await admin('PUT', `/users/${encodeURIComponent(userId)}/execute-actions-email?${query}`, actions);
 }
 
 /** Turns workspace access on or off for a user. Safe to repeat. */

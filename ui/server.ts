@@ -284,10 +284,14 @@ app.post(
     const name = text(req.body?.name);
     const email = text(req.body?.email).toLowerCase();
     const mobile = text(req.body?.mobile).replace(/^\+91|[\s-]/g, '');
+    const password: unknown = req.body?.password;
     let problem = '';
     if (name.length < 2 || name.length > 80 || /[<>&"]/.test(name)) problem = 'Enter your full name.';
     else if (email.length > 254 || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(email)) problem = 'Enter a valid email address.';
     else if (!/^[6-9]\d{9}$/.test(mobile)) problem = 'Enter a 10-digit Indian mobile number.';
+    // The same rule as passwordPolicy in scripts/setup-keycloak.sh.
+    else if (typeof password !== 'string' || password.length < 12 || password.length > 128) problem = 'Use a password of 12 to 128 characters.';
+    else if (password.toLowerCase() === email) problem = 'Your password cannot be your email.';
     else if (req.body?.acceptTerms !== true) problem = 'Please accept the terms and privacy notice.';
     if (problem) {
       res.status(400).json({ error: problem });
@@ -298,11 +302,11 @@ app.post(
       return;
     }
     const [firstName, ...rest] = name.split(' ');
-    await registerUser({ email, firstName, lastName: rest.join(' ') || firstName, returnUrl: `${resolveAppBaseUrl(req)}/` });
+    await registerUser({ email, password: password as string, firstName, lastName: rest.join(' ') || firstName, returnUrl: `${resolveAppBaseUrl(req)}/` });
     authoritativeDb.saveRegistration({ email, name, mobile, registeredAt: new Date().toISOString(), consentVersion: CONSENT_VERSION });
     // The same answer for a new and an existing email.
     res.status(202).json({
-      message: 'Check your email for a link to verify your address and set a password. If you already have an account, sign in or use Forgot password.',
+      message: 'Open the link in the email we sent you to verify your address, then sign in. If you already have an account, sign in or use Forgot password.',
     });
   })
 );

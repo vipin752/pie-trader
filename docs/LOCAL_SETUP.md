@@ -387,9 +387,10 @@ Open `http://localhost:3000`. A new visitor sees **Register** first.
 
 **How a new user joins**
 
-1. **Register** on the PIE Trader page: name, email, mobile. No password yet.
-2. Open the email (locally, all mail lands at `http://localhost:8025`), verify
-   the address and set a password.
+1. **Register** on the PIE Trader page: name, email, mobile and a password.
+2. Open the email and verify the address. Locally, mail lands at
+   `http://localhost:8025`; for real inboxes fill `SMTP_*` in
+   `infrastructure/.env` and run `scripts/setup-keycloak.sh` again.
 3. **Sign in**. Keycloak checks the password on its own page, then returns.
 4. Choose the free **Demo** plan, save a **trader profile**, then **connect a
    broker** or skip. The workspace opens.

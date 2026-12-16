@@ -4,12 +4,13 @@ import { pieApi } from '../services/pieApiClient';
 const inputClass =
   'w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500';
 
-/** Creates a PIE Trader account. The password is set from the emailed link. */
+/** Creates a PIE Trader account. The emailed link then verifies the address. */
 export const RegisterForm: React.FC<{ onSignIn: () => void }> = ({ onSignIn }) => {
-  const [form, setForm] = useState({ name: '', email: '', mobile: '', acceptTerms: false });
+  const [form, setForm] = useState({ name: '', email: '', mobile: '', password: '', acceptTerms: false });
   const [error, setError] = useState('');
   const [sentMessage, setSentMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   if (sentMessage) {
     return (
@@ -40,7 +41,7 @@ export const RegisterForm: React.FC<{ onSignIn: () => void }> = ({ onSignIn }) =
     }
   };
 
-  const field = (key: 'name' | 'email' | 'mobile', label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
+  const field = (key: 'name' | 'email' | 'mobile' | 'password', label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 space-y-1.5">
       <span>{label}</span>
       <input
@@ -58,6 +59,17 @@ export const RegisterForm: React.FC<{ onSignIn: () => void }> = ({ onSignIn }) =
       {field('name', 'Full name', { autoComplete: 'name', maxLength: 80 })}
       {field('email', 'Email', { type: 'email', autoComplete: 'email' })}
       {field('mobile', 'Mobile number', { type: 'tel', autoComplete: 'tel-national', placeholder: '10-digit number' })}
+      {field('password', 'Password', {
+        type: showPassword ? 'text' : 'password',
+        autoComplete: 'new-password',
+        minLength: 12,
+        maxLength: 128,
+        placeholder: 'At least 12 characters',
+      })}
+      <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+        <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
+        <span>Show password</span>
+      </label>
       <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed cursor-pointer">
         <input
           type="checkbox"
