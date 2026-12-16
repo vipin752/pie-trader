@@ -205,6 +205,7 @@ if [ -n "$POSTMAN" ]; then
     CLIENT=postman@test.local
     set_env "$GATEWAY_ENV" PIE_TRADING_CLIENT "$CLIENT" ''
   fi
+  set_env "$GATEWAY_ENV" PIE_DOCS_PUBLIC true '' # opens Swagger in the browser
   PM_SECRET="$(secret "$PM")"
   TOKEN="$(curl -fsS "$OIDC/token" -d grant_type=client_credentials -d client_id=pie-trader-postman \
     --data-urlencode "client_secret=$PM_SECRET" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"

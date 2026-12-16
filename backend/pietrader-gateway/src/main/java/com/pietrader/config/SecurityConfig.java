@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -51,6 +53,10 @@ public class SecurityConfig {
     @Value("${pie.trader.security.allowed-origin}")
     private String allowedOrigin;
 
+    /** Opens Swagger in a browser without a login. For a local machine only. */
+    @Value("${pie.docs.public:false}")
+    private boolean publicDocs;
+
     @Bean
     public JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
@@ -79,10 +85,14 @@ public class SecurityConfig {
                 // ── Never expose ──────────────────────────────────────────
                 .requestMatchers("/test/redis/**").denyAll()
 
+                // ── API pages: they only describe the API; every call in them still needs a token
+                .requestMatchers(HttpMethod.GET, "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**", "/v3/api-docs/**")
+                    .access((user, context) -> new AuthorizationDecision(publicDocs || AuthorityAuthorizationManager
+                        .hasAuthority("PERM_trader.ops").authorize(user, context).isGranted()))
+
                 // ── Operations / diagnostics ──────────────────────────────
                 .requestMatchers(
-                    "/api/system/**", "/actuator/**",
-                    "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**", "/v3/api-docs/**"
+                    "/api/system/**", "/actuator/**"
                 ).hasAuthority("PERM_trader.ops")
                 .requestMatchers(HttpMethod.POST, "/api/options/test-kafka/{symbol}").hasAuthority("PERM_trader.ops")
                 .requestMatchers(HttpMethod.GET, "/api/broker/status", "/api/broker/test/ltp").hasAuthority("PERM_trader.ops")

@@ -47,14 +47,17 @@ public class AngelStartupRunner implements CommandLineRunner {
             try { connectWithTotp(generateTotp(totpSecret)); }
             catch (Exception e) { log.warn("⚠️ Auto-login failed: {} — POST /api/broker/login", e.getMessage()); }
         } else {
-            log.info("⏳ Waiting for TOTP. POST http://localhost:8080/api/broker/login  Body: {\"totp\":\"123456\"}");
+            log.info("⏳ Waiting for TOTP. POST http://localhost:8080/api/broker/login  Body: {\"clientCode\":\"...\",\"pin\":\"...\",\"totp\":\"123456\"}");
         }
     }
 
-    /** Called by AngelLoginController when TOTP submitted via REST */
+    /** With the client code and PIN from .env. */
     public void connectWithTotp(String totp) {
-        log.info("🔐 Logging in (clientId={})...", sessionManager.getClientId());
-        sessionManager.login(totp);
+        connect(sessionManager.getClientId(), sessionManager.getPassword(), totp);
+    }
+
+    public void connect(String clientCode, String pin, String totp) {
+        sessionManager.login(clientCode, pin, totp);
         if (sessionManager.getFeedToken() == null)
             throw new RuntimeException("Login failed — feedToken is null. Check credentials.");
         log.info("✅ Login OK");

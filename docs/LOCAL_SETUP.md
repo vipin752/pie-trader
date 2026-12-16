@@ -328,6 +328,12 @@ Import the two PIE Trader collections and
 **PIE Trader local**. It sets the local addresses, so the collections need no
 editing, and a login that lasts 8 hours. Run the line again for a new one.
 
+Swagger works with the same login: open <http://localhost:8080/swagger-ui.html>,
+click **Authorize**, and paste the `access_token` value from that file. Then run
+`POST /api/broker/login` with `clientCode`, `pin` and a fresh `totp`. The gateway
+keeps Angel One's token and uses it for every later broker call. The PIN is not
+saved. `ANGELONE_API_KEY` must be set in the gateway's `.env`.
+
 `/api/risk` needs an approved amount. Save it in the UI, or:
 
 ```bash

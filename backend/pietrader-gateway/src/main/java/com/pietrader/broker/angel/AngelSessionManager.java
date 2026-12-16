@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 /**
  * Angel One Session Manager.
@@ -41,27 +42,31 @@ public class AngelSessionManager {
 
     public String getTotpSecret() { return totpSecret; }
     private long    lastLoginTime = 0;
+    private boolean maintaining;
 
-    private static final String BASE_URL = "https://apiconnect.angelbroking.com";
+    @Value("${angel.base.url}") private String baseUrl;
     private final ObjectMapper  mapper   = new ObjectMapper();
 
-    // ── LOGIN (called by AngelStartupRunner with TOTP from stdin) ─────────────
+    // ── LOGIN ─────────────────────────────────────────────────────────────────
+    /** With the client code and PIN from .env. */
     public void login(String totp) {
-        log.info("🔐 Angel login → clientId={}", clientId);
+        login(clientId, password, totp);
+    }
+
+    /** The PIN is used for this one request and not kept. */
+    public synchronized void login(String clientCode, String pin, String totp) {
+        log.info("🔐 Angel login → clientId={}", clientCode);
         try {
-            String body = String.format(
-                "{\"clientcode\":\"%s\",\"password\":\"%s\",\"totp\":\"%s\"}",
-                clientId, password, totp
-            );
+            String body = mapper.writeValueAsString(Map.of("clientcode", clientCode, "password", pin, "totp", totp));
 
             String response = post(
-                BASE_URL + "/rest/auth/angelbroking/user/v1/loginByPassword",
+                baseUrl + "/rest/auth/angelbroking/user/v1/loginByPassword",
                 body
             );
 
             JsonNode root = mapper.readTree(response);
             if (!root.path("status").asBoolean()) {
-                throw new RuntimeException("Login failed: " + root.path("message").asText());
+                throw new IllegalStateException(root.path("message").asText("refused"));
             }
 
             JsonNode data = root.path("data");
@@ -69,12 +74,13 @@ public class AngelSessionManager {
             refreshToken = data.path("refreshToken").asText();
             feedToken    = data.path("feedToken").asText();
             lastLoginTime = System.currentTimeMillis();
+            clientId     = clientCode;
 
             log.info("✅ Angel login success. feedToken acquired.");
 
         } catch (Exception e) {
             log.error("❌ Angel login failed: {}", e.getMessage());
-            throw new RuntimeException("Angel login failed", e);
+            throw new RuntimeException("Angel One login failed: " + e.getMessage(), e);
         }
     }
 
@@ -83,8 +89,8 @@ public class AngelSessionManager {
         log.info("🔄 Refreshing JWT...");
         try {
             String response = postWithAuth(
-                BASE_URL + "/rest/auth/angelbroking/jwt/v1/generateTokens",
-                "{}"
+                baseUrl + "/rest/auth/angelbroking/jwt/v1/generateTokens",
+                mapper.writeValueAsString(Map.of("refreshToken", refreshToken))
             );
 
             JsonNode root = mapper.readTree(response);
@@ -102,7 +108,9 @@ public class AngelSessionManager {
     }
 
     // ── SESSION MAINTENANCE LOOP ──────────────────────────────────────────────
-    public void startSessionMaintenance() {
+    public synchronized void startSessionMaintenance() {
+        if (maintaining) return;
+        maintaining = true;
         Thread.ofVirtual().name("AngelSessionMaintainer").start(() -> {
             while (!Thread.currentThread().isInterrupted()) {
                 try {

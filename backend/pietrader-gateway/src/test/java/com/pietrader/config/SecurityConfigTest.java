@@ -231,4 +231,11 @@ class SecurityConfigTest {
         mockMvc.perform(request(HttpMethod.GET, "/api/dashboard").with(jwt()))
             .andExpect(status().isForbidden());
     }
+
+    @Test
+    @DisplayName("Swagger is closed to anyone without a login unless pie.docs.public is on")
+    void swagger_is_closed_by_default() throws Exception {
+        for (String page : new String[] {"/swagger-ui.html", "/swagger-ui/index.html", "/api-docs"})
+            mockMvc.perform(request(HttpMethod.GET, page)).andExpect(status().isUnauthorized());
+    }
 }
