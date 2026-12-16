@@ -44,6 +44,9 @@ def main(argv=None):
     f.add_argument("--fii", type=float, required=True, help="Net; negative for selling")
     f.add_argument("--dii", type=float, required=True)
 
+    h = sub.add_parser("past", help="Run the chart engine over the stored candles and report how its option trades ended")
+    h.add_argument("--symbol", default="NIFTY")
+
     w = sub.add_parser("webhook", help="TradingView webhook listener (signals only; paper unless a live broker is configured)")
     w.add_argument("--secret", required=True)
     w.add_argument("--port", type=int, default=8787)
@@ -55,6 +58,8 @@ def main(argv=None):
         return _portfolio(args)
     if args.cmd == "fiidii":
         return _fii_dii(args)
+    if args.cmd == "past":
+        return _past(args)
     if args.cmd == "webhook":
         return _webhook(args)
 
@@ -158,8 +163,7 @@ def _portfolio(args):
               f"· portfolio-blocked {res.engine.skips.get('portfolio', 0)}")
 
 
-def _fii_dii(args):
-    import datetime as dt
+def _store():
     import os
 
     from .live.store import Store
@@ -167,8 +171,27 @@ def _fii_dii(args):
     url = os.environ.get("POSTGRES_URL")
     if not url:
         raise SystemExit("Set POSTGRES_URL first, the same value as for the analytics service.")
+    return Store(url)
+
+
+def _past(args):
+    from .live.backtest import run, summary
+    from .live.context import Vix
+    from .live.service import VIX
+
+    store = _store()
+    candles = store.candles(args.symbol)
+    if not candles:
+        raise SystemExit("No candles stored yet. Connect Angel One first.")
+    print(f"{args.symbol}, {candles[0].ts:%d %b %Y} to {candles[-1].ts:%d %b %Y}. Option prices are modelled from the index and India VIX.")
+    print(summary(run(args.symbol, candles, Vix(store.candles(VIX)))))
+
+
+def _fii_dii(args):
+    import datetime as dt
+
     day = dt.date.fromisoformat(args.day)
-    Store(url).save_fii_dii(day, args.fii, args.dii)
+    _store().save_fii_dii(day, args.fii, args.dii)
     print(f"Saved for {day:%d %b %Y}: FII {args.fii:+,.0f} crore, DII {args.dii:+,.0f} crore. "
           "Used from the next start or Angel One login.")
 

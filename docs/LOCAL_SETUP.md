@@ -293,6 +293,10 @@ It creates its own tables in the `intelligence` schema.
 out, and how past ones ended. The owner sees the same on the dashboard. A
 percentage appears only after 30 finished setups.
 
+To run the engine again over every stored day, with option prices modelled from
+the index and India VIX: `pie past`. One-minute candles of every live strike are
+saved in `intelligence.option_candles` from the first day you connect.
+
 FII and DII figures are entered once a day, in ₹ crore:
 
 ```bash

@@ -44,6 +44,7 @@ class FinderConfig:
     buffer_pct: float = 0.0002       # stop sits this far beyond the block
     min_stop_pct: float = 0.0005
     max_stop_pct: float = 0.006
+    refined_stop: bool = False       # True: stop beyond the low (high) made inside the block, not beyond the whole block
     major_levels_only: bool = False  # True: ignore 15-minute swings when measuring room to the target
 
 
@@ -290,7 +291,8 @@ class Finder:
         z = zones[-1]
         tap = self.taps[_key(z)]
         buffer = entry * cfg.buffer_pct
-        stop = min(z.bottom, tap.extreme) - buffer if up else max(z.top, tap.extreme) + buffer
+        edge = tap.extreme if cfg.refined_stop else min(z.bottom, tap.extreme) if up else max(z.top, tap.extreme)
+        stop = edge - buffer if up else edge + buffer
         risk = entry - stop if up else stop - entry
         if risk < entry * cfg.min_stop_pct:
             return self._no("stop too close")

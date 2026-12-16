@@ -122,6 +122,7 @@ class Intelligence:
         if self.vix and self.vix[0] >= c.ts:
             self.finder.vix.add(c.ts, self.vix[1])
             self.store.save_candles(VIX, [Candle(c.ts, *[self.vix[1]] * 4)])
+        self.store.save_option_candles(self.book.take_finished(c.ts + dt.timedelta(minutes=1)))
         if self.last and c.ts <= self.last:
             return  # already known from the backfill
         self.store.save_candles(self.symbol, [c])

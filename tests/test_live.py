@@ -12,6 +12,7 @@ from pie_trader.auto.candles import Candle
 from pie_trader.auto.smc import SMC
 from pie_trader.auto.structure import Structure
 from pie_trader.auto.options import OptionContract, bs_price
+from pie_trader.live import backtest
 from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
 from pie_trader.live.options import OptionBook, implied_volatility
@@ -324,6 +325,7 @@ class Memory:
     def outcomes(self, _): return []
     def replace_history(self, *_): pass
     def save_setup(self, *_, **__): pass
+    def save_option_candles(self, rows): self.options = getattr(self, "options", []) + rows
 
 
 def test_live_volume_comes_from_the_future_and_is_never_guessed():
@@ -415,6 +417,52 @@ def test_implied_volatility_round_trip():
     assert implied_volatility(26010, c, T, 0.01) is None
 
 
+def test_every_strike_gets_its_own_chart():
+    clock, store = [T], Memory()
+    svc = Intelligence("NIFTY", store, lambda p: None, clock=lambda: clock[0])
+    for second, price in ((0, 100), (20, 108), (40, 97), (59, 103), (61, 104)):
+        at = T + dt.timedelta(seconds=second)
+        svc.on_index_price(26000, at)
+        svc.on_option_price(EXP, 26000, "CE", price, price, price, at)
+    svc.on_option_price(EXP, 26100, "PE", 80, 80, 80, T + dt.timedelta(seconds=62))
+    clock[0] = T + dt.timedelta(minutes=2, seconds=3)
+    svc.tick_clock()
+    assert [(o.strike, o.opt, c.open, c.high, c.low, c.close) for o, c in store.options] \
+        == [(26000, "CE", 100, 108, 97, 103), (26000, "CE", 104, 104, 104, 104), (26100, "PE", 80, 80, 80, 80)]
+
+
+# ── past candles, trading the option ──
+def test_expiry_days():
+    d = dt.date
+    assert [backtest.expiry_after(x) for x in (d(2018, 6, 5), d(2018, 6, 28), d(2021, 6, 4), d(2021, 6, 10), d(2025, 8, 28), d(2026, 12, 16), d(2026, 12, 22))] \
+        == [d(2018, 6, 28), d(2018, 7, 26), d(2021, 6, 10), d(2021, 6, 17), d(2025, 9, 2), d(2026, 12, 22), d(2026, 12, 29)]
+
+
+def test_the_option_trade_follows_the_plan_after_costs():
+    s = setup(entry=26010.0, stop=25995.0, far=26500.0)
+    t = backtest._choose(s, 14, 25990.0)
+    assert t.contract.strike == 26000 and 0 < (t.entry - t.stop) / t.entry <= 0.10
+    risk = t.entry - t.stop
+    up = backtest._Open(t, 14)
+    assert up.update(Candle(T, 26010, 26400, 26005, 26390), 14, set())
+    assert t.result[3]["hit"] and t.result[3]["r"] == pytest.approx(2 / 3 + 2 - backtest.COST / risk, abs=0.01)
+    lost = backtest._choose(s, 14, 25990.0)
+    backtest._Open(lost, 14).update(Candle(T, 26010, 26012, 25900, 25905), 14, set())
+    assert lost.result[3]["r"] == pytest.approx(-1 - backtest.COST / risk, abs=0.01)
+    assert backtest._choose(setup(entry=26010.0, stop=25800.0), 14, 25990.0).why_not.startswith("the stop risks")
+
+
+def test_a_run_never_looks_ahead_and_needs_vix():
+    cs = minutes(120, 1)
+    vix = Vix([Candle(c.ts, 14, 14, 14, 14) for c in cs])
+    cfg = backtest.FinderConfig(major_levels_only=True, refined_stop=True)
+    key = lambda ts: [(t.setup.id, t.entry, t.result) for t in ts if t.setup.found_at.date() < cs[len(cs) // 2].ts.date()]
+    all_ = backtest.run("N", cs, vix, cfg)
+    assert key(all_) and key(all_) == key(backtest.run("N", cs[:len(cs) // 2], vix, cfg))
+    assert {t.why_not for t in backtest.run("N", cs, Vix(), cfg)} == {"India VIX is not known"}
+    assert "Setups found" in backtest.summary(all_)
+
+
 # ── the whole service on a real database: set PIE_TEST_DB_URL ──
 @pytest.fixture
 def store():
@@ -453,6 +501,10 @@ def test_live_prices_give_the_same_setups_as_replay_and_are_remembered(store):
     store.save_candles(name, [Candle(cs[0].ts, 1, 1, 1, 1, 900)])
     store.save_candles(name, [cs[0]])  # a reload without volume keeps the volume already known
     assert store.candles(name)[0].volume == 900 and store.candles(name)[0].close == cs[0].close
+    one = (OptionContract(name, EXP, 26000, "CE"), Candle(T, 1, 2, 0.5, 1.5))
+    store.save_option_candles([one])
+    store.save_option_candles([one])
+    assert store._run(lambda cur: cur.execute("SELECT count(*) FROM option_candles WHERE symbol = %s", (name,)) or cur.fetchone()) == (1,)
     again = Intelligence(name, store, plans.append, clock=lambda: clock[0])  # a restart
     assert len(again.outcomes) == len(finished)
     store._run(lambda cur: cur.execute("UPDATE setups SET outcome = NULL WHERE source = 'live' AND symbol = %s", (name,)))

@@ -66,6 +66,12 @@ class Store:
             return [Candle(*r) for r in cur.fetchall()]
         return self._run(work)
 
+    def save_option_candles(self, rows: list[tuple]) -> None:
+        """(contract, candle) pairs."""
+        if rows:
+            values = [(o.underlying, o.expiry, o.strike, o.opt, c.ts, c.open, c.high, c.low, c.close) for o, c in rows]
+            self._run(lambda cur: execute_values(cur, "INSERT INTO option_candles VALUES %s ON CONFLICT DO NOTHING", values, page_size=2000))
+
     def save_setup(self, source: str, setup, card: dict | None = None, outcome: dict | None = None) -> None:
         self._run(lambda cur: cur.execute("""
             INSERT INTO setups (id, source, symbol, side, found_at, score, detail, card, outcome)

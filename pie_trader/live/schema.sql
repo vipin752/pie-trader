@@ -15,6 +15,15 @@ CREATE TABLE IF NOT EXISTS candles (
     PRIMARY KEY (symbol, ts)
 );
 
+-- The option chart: one-minute candles of every strike we receive, kept because
+-- brokers give no history for expired contracts.
+CREATE TABLE IF NOT EXISTS option_candles (
+    symbol TEXT NOT NULL, expiry DATE NOT NULL, strike DOUBLE PRECISION NOT NULL, opt TEXT NOT NULL CHECK (opt IN ('CE', 'PE')),
+    ts TIMESTAMP NOT NULL,
+    open DOUBLE PRECISION NOT NULL, high DOUBLE PRECISION NOT NULL, low DOUBLE PRECISION NOT NULL, close DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (symbol, expiry, strike, opt, ts)
+);
+
 -- Every setup found, live or by replaying history, and how it ended.
 -- Probabilities come only from rows with an outcome.
 CREATE TABLE IF NOT EXISTS setups (

@@ -5,6 +5,7 @@ import datetime as dt
 from collections import deque
 from dataclasses import dataclass, field
 
+from ..auto.candles import Candle
 from ..auto.options import OptionContract, bs_price
 
 MAX_RISK_PCT = 10.0      # entry ₹100 → stop no lower than ₹90
@@ -19,6 +20,7 @@ class _Quote:
     ask: float
     at: dt.datetime
     minutes: deque = field(default_factory=lambda: deque(maxlen=200))  # (minute, last price)
+    candle: Candle | None = None
 
 
 @dataclass
@@ -35,17 +37,35 @@ class Pick:
 class OptionBook:
     def __init__(self):
         self.quotes: dict[OptionContract, _Quote] = {}
+        self.finished: list[tuple[OptionContract, Candle]] = []
 
     def on_tick(self, symbol: str, expiry: dt.date, strike: float, opt: str, ltp: float, bid: float, ask: float, at: dt.datetime):
         if ltp <= 0:
             return
-        q = self.quotes.setdefault(OptionContract(symbol, expiry, strike, opt), _Quote(ltp, bid, ask, at))
+        contract = OptionContract(symbol, expiry, strike, opt)
+        q = self.quotes.setdefault(contract, _Quote(ltp, bid, ask, at))
         q.ltp, q.bid, q.ask, q.at = ltp, bid, ask, at
         minute = at.replace(second=0, microsecond=0)
         if q.minutes and q.minutes[-1][0] == minute:
             q.minutes[-1] = (minute, ltp)
         else:
             q.minutes.append((minute, ltp))
+        if q.candle and q.candle.ts == minute:
+            k = q.candle
+            k.high, k.low, k.close = max(k.high, ltp), min(k.low, ltp), ltp
+        else:
+            if q.candle:
+                self.finished.append((contract, q.candle))
+            q.candle = Candle(minute, ltp, ltp, ltp, ltp)
+
+    def take_finished(self, before: dt.datetime) -> list[tuple[OptionContract, Candle]]:
+        """Every strike's candles that ended by `before`, once each."""
+        for c, q in self.quotes.items():
+            if q.candle and q.candle.ts < before:
+                self.finished.append((c, q.candle))
+                q.candle = None
+        out, self.finished = self.finished, []
+        return out
 
     def pick(self, setup, now: dt.datetime) -> tuple[Pick | None, str]:
         """The strike nearest the money that passes every check, or why none does."""
