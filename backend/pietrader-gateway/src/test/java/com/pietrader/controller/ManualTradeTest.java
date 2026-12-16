@@ -20,7 +20,7 @@ class ManualTradeTest {
         when(mode.currentMode()).thenReturn(TradeMode.PAPER);
         when(orders.forceExecute("NIFTY", "26000 CE", "BUY"))
             .thenReturn(OrderResponse.builder().status("FAILED").errorMessage("No live price.").build());
-        var controller = new DashboardController(null, null, mode, orders, null, null, null, null, null, null, null);
+        var controller = new DashboardController(null, null, mode, orders, null, null, null, null, null, null, null, null);
 
         var body = controller.manualTrade(Map.of("symbol", "NIFTY", "strike", "26000 CE")).getBody();
 

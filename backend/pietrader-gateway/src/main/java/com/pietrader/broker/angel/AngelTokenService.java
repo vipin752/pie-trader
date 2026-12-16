@@ -27,6 +27,7 @@ import java.util.stream.Collectors;
  *   token=26009  → BANKNIFTY  instrumenttype=""      exch_seg=NSE
  *   token=26037  → FINNIFTY   instrumenttype=""      exch_seg=NSE
  *   token=26074  → MIDCPNIFTY instrumenttype=""      exch_seg=NSE
+ *   token=99919000 → SENSEX   instrumenttype=AMXIDX  exch_seg=BSE (its only token)
  * (AMXIDX variants 99926000/99926009 also exist but shorter tokens are preferred)
  *
  * Old code: if (!OPTIDX) continue → these tokens were NEVER loaded into tokenMap.
@@ -39,8 +40,12 @@ import java.util.stream.Collectors;
 public class AngelTokenService {
 
     private static final Set<String> SUPPORTED_SPOT_NAMES = Set.of(
-            "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIA VIX"
+            "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "INDIA VIX"
     );
+
+    // NSE and BSE: index and option segments
+    private static boolean isIndexSegment(String exchSeg)  { return "NSE".equalsIgnoreCase(exchSeg) || "BSE".equalsIgnoreCase(exchSeg); }
+    private static boolean isOptionSegment(String exchSeg) { return "NFO".equalsIgnoreCase(exchSeg) || "BFO".equalsIgnoreCase(exchSeg); }
 
     // instrumenttype values that identify spot/index feed tokens (NOT options, NOT futures)
     private static final Set<String> SPOT_INSTRUMENT_TYPES = Set.of(
@@ -134,8 +139,8 @@ public class AngelTokenService {
             String token      = (String) item.get("token");
             if (token == null || token.isBlank()) continue;
 
-            // ── OPTION TOKENS (NFO OPTIDX) — unchanged, zero regression ─────
-            if ("OPTIDX".equalsIgnoreCase(instrument) && "NFO".equalsIgnoreCase(exchSeg)) {
+            // ── OPTION TOKENS (OPTIDX; NFO, or BFO for SENSEX) ─────────────
+            if ("OPTIDX".equalsIgnoreCase(instrument) && isOptionSegment(exchSeg)) {
                 AngelInstrument inst = new AngelInstrument();
                 inst.setToken(token);
                 inst.setSymbol((String) item.get("symbol"));
@@ -163,7 +168,7 @@ public class AngelTokenService {
                 continue;
             }
 
-            if ("FUTIDX".equalsIgnoreCase(instrument) && "NFO".equalsIgnoreCase(exchSeg)) {
+            if ("FUTIDX".equalsIgnoreCase(instrument) && isOptionSegment(exchSeg)) {
                 AngelInstrument future = new AngelInstrument();
                 future.setToken(token);
                 future.setSymbol((String) item.get("symbol"));
@@ -178,11 +183,11 @@ public class AngelTokenService {
                 continue;
             }
 
-            // ── FIX: SPOT TOKENS (NSE, empty or AMXIDX instrumenttype) ───────
+            // ── FIX: SPOT TOKENS (NSE or BSE, empty or AMXIDX instrumenttype) ───────
             // These tokens deliver index spot price via Angel SmartStream WebSocket.
-            // Condition: exch_seg=NSE + name matches a supported symbol
+            // Condition: exch_seg=NSE or BSE + name matches a supported symbol
             //            + instrumenttype is "" or "AMXIDX" (NOT options/futures)
-            if ("NSE".equalsIgnoreCase(exchSeg) && SPOT_INSTRUMENT_TYPES.contains(instrument)) {
+            if (isIndexSegment(exchSeg) && SPOT_INSTRUMENT_TYPES.contains(instrument)) {
                 String name = (String) item.get("name");
                 if (name == null) continue;
                 String nameUpper = name.toUpperCase();
@@ -194,7 +199,7 @@ public class AngelTokenService {
                 spot.setSymbol(nameUpper);
                 spot.setOptionType("SPOT");    // Python LiveOptionChain checks optionType=="SPOT"
                 spot.setInstrumentType(instrument);
-                spot.setExchSeg("NSE");
+                spot.setExchSeg(exchSeg.toUpperCase());
                 spot.setStrikePrice(0);
 
                 // Register in tokenMap so WebSocket tick lookup works

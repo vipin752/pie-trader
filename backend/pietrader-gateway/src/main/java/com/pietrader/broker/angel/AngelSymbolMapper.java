@@ -48,7 +48,7 @@ public class AngelSymbolMapper {
 	List<Map<String, Object>> filtered =
 		instruments.stream()
 			.filter(i ->
-				"NFO".equals(i.get("exch_seg")) &&
+				("NFO".equals(i.get("exch_seg")) || "BFO".equals(i.get("exch_seg"))) &&
 					symbol.equalsIgnoreCase((String) i.get("name")) &&
 					type.equalsIgnoreCase((String) i.get("symbol").toString().substring(i.get("symbol").toString().length() - 2))
 			)
@@ -64,6 +64,7 @@ public class AngelSymbolMapper {
 		Map<String, String> result = new HashMap<>();
 		result.put("symboltoken", (String) i.get("token"));
 		result.put("tradingsymbol", (String) i.get("symbol"));
+		result.put("exchange", (String) i.get("exch_seg"));
 
 		return result;
 	    }

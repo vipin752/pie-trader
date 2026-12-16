@@ -1,23 +1,13 @@
-STRIKE_GAPS = {
-    "NIFTY":      50,
-    "BANKNIFTY":  100,
-    "FINNIFTY":   50,
-    "MIDCPNIFTY": 25
-}
+from option_intelligence.config.contract_config import CONTRACT_CONFIG
 
-LOT_SIZES = {
-    "NIFTY":      75,
-    "BANKNIFTY":  15,
-    "FINNIFTY":   40,
-    "MIDCPNIFTY": 75
-}
+# One place for every index: option_intelligence/config/contract_config.py
+SUPPORTED_SYMBOLS = list(CONTRACT_CONFIG)
+STRIKE_GAPS = {symbol: contract["strike_gap"] for symbol, contract in CONTRACT_CONFIG.items()}
 
 SNAPSHOT_INTERVAL_MINUTES = 15
 
 # Number of strikes around ATM to subscribe
 ATM_STRIKE_RANGE = 10
-
-SUPPORTED_SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]
 
 # Angel exchange types
 EXCHANGE_NFO = 2

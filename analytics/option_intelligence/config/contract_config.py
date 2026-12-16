@@ -34,17 +34,25 @@ CONTRACT_CONFIG = {
     },
 
     "FINNIFTY": {
-        "lot_size": 40,
+        "lot_size": 60,
         "tick_size": 0.05,
         "strike_gap": 50,
         "index_name": "NIFTY FIN SERVICE",
     },
 
     "MIDCPNIFTY": {
-        "lot_size": 75,
+        "lot_size": 120,
         "tick_size": 0.05,
         "strike_gap": 25,
         "index_name": "NIFTY MIDCAP SELECT",
+    },
+
+    "SENSEX": {  # trades on BSE, so NSE has no option chain for it
+        "lot_size": 20,
+        "tick_size": 0.05,
+        "strike_gap": 100,
+        "index_name": "SENSEX",
+        "exchange": "BSE",
     },
 }
 

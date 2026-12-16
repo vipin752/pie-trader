@@ -4,6 +4,7 @@ import com.pietrader.broker.angel.AngelSessionManager;
 import com.pietrader.broker.angel.AngelWebSocketClient;
 import com.pietrader.client.PythonAnalyticsClient;
 import com.pietrader.execution.PositionManager;
+import com.pietrader.marketdata.WatchedIndices;
 import com.pietrader.state.TradeStateManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,14 +47,13 @@ public class SystemHealthService
     private final DataSource dataSource;
     private final TradeStateManager stateManager;
     private final PositionManager positionManager;
+    private final WatchedIndices indices;
 
     @Value("${PYTHON_ANALYTICS_URL:http://localhost:8000}")
     private String pythonUrl;
 
     private static final DateTimeFormatter IST_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
 	    .withZone(ZoneId.of("Asia/Kolkata"));
-
-    private static final List<String> SYMBOLS = List.of("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY");
 
     private static final List<String> KAFKA_TOPICS = List.of("pie.market.ticks", "pie.analytics.results",
 	    "pie.trade.events", "pie.position.events", "pie.squareoff.signals", "pie.alerts");
@@ -247,7 +247,7 @@ public class SystemHealthService
 	    // Show key state summary
 	    Map<String, Object> keys = new LinkedHashMap<>();
 	    keys.put("trade_mode", stateManager.getMode());
-	    for(String sym : List.of("NIFTY", "BANKNIFTY"))
+	    for(String sym : indices.symbols())
 	    {
 		keys.put("lock_" + sym, stateManager.isLocked(sym));
 		keys.put("position_" + sym, stateManager.hasActivePosition(sym));
@@ -310,7 +310,7 @@ public class SystemHealthService
     private Map<String, Object> buildGateState()
     {
 	Map<String, Object> gates = new LinkedHashMap<>();
-	for(String sym : SYMBOLS)
+	for(String sym : indices.symbols())
 	{
 	    Map<String, Object> g = new LinkedHashMap<>();
 	    boolean hasPos = stateManager.hasActivePosition(sym);
@@ -388,7 +388,7 @@ public class SystemHealthService
 	try
 	{
 	    // Check across all symbols
-	    for(String sym : SYMBOLS)
+	    for(String sym : indices.symbols())
 	    {
 		Long t = stateManager.getLastTradeTime(sym);
 		if(t != null && t > 0)

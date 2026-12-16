@@ -73,7 +73,6 @@ public class BreakoutTriggerEngine {
 
     @Value("${trading.min.confidence:65}")        private int    minConfidence;
     @Value("${trading.breakout.ready.pct:0.5}")   private double readyDistancePct;   // 0.5% of spot
-    @Value("${trading.strike.gap:50}")            private int    strikeGap;
 
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     // Lunch break — avoid low-volume false breakouts

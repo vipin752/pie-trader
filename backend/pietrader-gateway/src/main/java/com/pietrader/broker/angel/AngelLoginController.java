@@ -44,6 +44,7 @@ public class AngelLoginController {
         res.put("clientId",   sessionManager.getClientId());
         res.put("feedToken",  connected ? "acquired" : "not_acquired");
         res.put("wsEnabled",  startupRunner.isPresent());
+        res.put("watching",   startupRunner.map(AngelStartupRunner::getWatching).orElse(java.util.List.of()));
         res.put("loginPage",  sessionManager.getLoginPage());
         res.put("message",    connected
             ? "✅ Angel One connected"
@@ -102,11 +103,12 @@ public class AngelLoginController {
     @GetMapping("/test/ltp")
     public ResponseEntity<Map<String, Object>> testLtp(
             @RequestParam(defaultValue = "Nifty 50") String symbol,
-            @RequestParam(defaultValue = "26000")    String token) {
+            @RequestParam(defaultValue = "26000")    String token,
+            @RequestParam(defaultValue = "NSE")      String exchange) {
         try {
             String b = String.format(
-                "{\"exchange\":\"NSE\",\"tradingsymbol\":\"%s\",\"symboltoken\":\"%s\"}",
-                symbol, token);
+                "{\"exchange\":\"%s\",\"tradingsymbol\":\"%s\",\"symboltoken\":\"%s\"}",
+                "BSE".equalsIgnoreCase(exchange) ? "BSE" : "NSE", symbol, token);
             var node = restClient.post("/rest/secure/angelbroking/order/v1/getLtpData", b);
             if (node != null && node.path("status").asBoolean())
                 return ResponseEntity.ok(Map.of(

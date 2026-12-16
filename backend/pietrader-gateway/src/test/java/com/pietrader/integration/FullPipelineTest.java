@@ -7,6 +7,7 @@ import com.pietrader.broker.angel.AngelTokenService;
 import com.pietrader.execution.*;
 import com.pietrader.kafka.*;
 import com.pietrader.marketdata.MarketStateBuilder;
+import com.pietrader.marketdata.WatchedIndices;
 import com.pietrader.marketdata.kafka.MarketStateKafkaProducer;
 import com.pietrader.risk.RiskEngineClient;
 import com.pietrader.service.*;
@@ -100,7 +101,9 @@ class FullPipelineTest {
         when(tokens.getTokenInfo("near")).thenReturn(contract(3));
         when(tokens.getTokenInfo("far")).thenReturn(contract(30));
         when(tokens.getTokenInfo("today")).thenReturn(contract(0));
-        prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens);
+        prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens, new WatchedIndices(new MockEnvironment()
+            .withProperty("angel.watch.symbols", "NIFTY").withProperty("angel.index.symbol.NIFTY", "Nifty 50").withProperty("angel.strike.gap.NIFTY", "50")
+            .withProperty("angel.atm.range.NIFTY", "500").withProperty("trading.lot-size.NIFTY", "65")));
 
         var sizing = new PositionSizingEngine(6, new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
         mode = new ModeManager("PAPER");

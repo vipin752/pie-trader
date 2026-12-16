@@ -1,5 +1,7 @@
 package com.pietrader.broker.angel;
 
+import com.pietrader.marketdata.WatchedIndices;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 
 /**
  * PIE TRADER — AngelStartupRunner
@@ -31,12 +34,14 @@ public class AngelStartupRunner implements CommandLineRunner {
     private final AngelWebSocketClient webSocketClient;
     private final AngelRestClient      restClient;
     private final AngelHistoryService  history;
+    private final WatchedIndices       indices;
 
     @Value("${angel.startup.auto:false}")
     private boolean autoStart;
 
-    private static final String[] WATCH_SYMBOLS = {"NIFTY", "BANKNIFTY"};
-    private static final int      ATM_RANGE     = 500;
+    /** Indices whose prices were subscribed at the last login. */
+    @Getter
+    private volatile List<String> watching = List.of();
 
     @Override
     public void run(String... args) {
@@ -71,12 +76,20 @@ public class AngelStartupRunner implements CommandLineRunner {
         tokenService.refresh();
         List<String> allTokens = new ArrayList<>(tokenService.getSpotTokens("INDIA VIX"));
 
-        for (String symbol : WATCH_SYMBOLS) {
-            int atm = getAtm(symbol);
+        List<String> started = new ArrayList<>();
+        for (String symbol : indices.symbols()) {
+            OptionalInt found = getAtm(symbol);
+            if (found.isEmpty()) {
+                // One index without a price must not stop the others.
+                log.error("❌ No {} price from Angel One, so its options cannot be chosen. Not followed until the next login", symbol);
+                continue;
+            }
+            int atm = found.getAsInt();
+            started.add(symbol);
             log.info("📊 {} ATM={}", symbol, atm);
 
-            // Option tokens (unchanged)
-            List<String> optionTokens = tokenService.getTokensForStrikeRange(symbol, atm, ATM_RANGE);
+            // Option tokens
+            List<String> optionTokens = tokenService.getTokensForStrikeRange(symbol, atm, indices.get(symbol).strikeRange());
             log.info("   {} option tokens for {}", optionTokens.size(), symbol);
             allTokens.addAll(optionTokens);
 
@@ -85,25 +98,24 @@ public class AngelStartupRunner implements CommandLineRunner {
                 () -> log.warn("⚠️ No {} future in the contract list: volume will not be known", symbol));
         }
 
-        if (allTokens.isEmpty()) {
-            log.warn("⚠️ No tokens found — check angel/OpenAPIScripMaster.json in resources");
-            return;
-        }
+        if (started.isEmpty()) throw new IllegalStateException("Angel One gave no price for any of " + indices.symbols());
 
         webSocketClient.connect(allTokens);
-        Thread.ofVirtual().start(() -> { history.send("INDIA VIX"); for (String symbol : WATCH_SYMBOLS) history.send(symbol); });
-        log.info("✅ WebSocket LIVE — {} tokens subscribed → Kafka pie.market.ticks", allTokens.size());
+        Thread.ofVirtual().start(() -> { history.send("INDIA VIX"); started.forEach(history::send); });
+        watching = List.copyOf(started);
+        log.info("✅ WebSocket LIVE for {} — {} tokens subscribed → Kafka pie.market.ticks", started, allTokens.size());
     }
 
-    private int getAtm(String symbol) {
+    /** Empty without a price: guessing one would subscribe to strikes far from the market. */
+    private OptionalInt getAtm(String symbol) {
+        WatchedIndices.Index index = indices.get(symbol);
+        String token = tokenService.getIndexToken(symbol);
+        if (token == null) return OptionalInt.empty();
         var node = restClient.post("/rest/secure/angelbroking/order/v1/getLtpData", String.format(
-            "{\"exchange\":\"NSE\",\"tradingsymbol\":\"%s\",\"symboltoken\":\"%s\"}",
-            "BANKNIFTY".equals(symbol) ? "Nifty Bank" : "Nifty 50", tokenService.getIndexToken(symbol)));
+            "{\"exchange\":\"%s\",\"tradingsymbol\":\"%s\",\"symboltoken\":\"%s\"}",
+            tokenService.getTokenInfo(token).getExchSeg(), index.brokerName(), token));
         double ltp = node == null ? 0 : node.path("data").path("ltp").asDouble();
-        // Guessing a price here would subscribe to strikes far from the market.
-        if (ltp <= 0) throw new IllegalStateException("No " + symbol + " price from Angel One, so its options cannot be chosen");
-        int gap = "BANKNIFTY".equals(symbol) ? 100 : 50;
-        return (int) (Math.round(ltp / gap) * gap);
+        return ltp > 0 ? OptionalInt.of(index.atm(ltp)) : OptionalInt.empty();
     }
 
     private String generateTotp(String secret) throws Exception {

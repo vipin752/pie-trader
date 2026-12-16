@@ -22,7 +22,8 @@ import java.util.TreeMap;
 public class AngelWebSocketClient {
 
     private static final String WS_URL = "wss://smartapisocket.angelone.in/smart-stream";
-    private static final int NSE_INDEX = 1, NSE_OPTIONS = 2;
+    /** Angel One's number for each segment; a price never comes if it is wrong. */
+    private static final Map<String, Integer> EXCHANGE_TYPE = Map.of("NSE", 1, "NFO", 2, "BSE", 3, "BFO", 4);
 
     private final AngelSessionManager sessionManager;
     private final AngelTickPublisher  tickPublisher;
@@ -72,7 +73,12 @@ public class AngelWebSocketClient {
         Map<Integer, List<String>> byExchange = new TreeMap<>();
         for (String token : tokens) {
             AngelInstrument i = tokenService.getTokenInfo(token);
-            byExchange.computeIfAbsent(i != null && "SPOT".equals(i.getOptionType()) ? NSE_INDEX : NSE_OPTIONS, x -> new java.util.ArrayList<>()).add(token);
+            Integer type = i == null || i.getExchSeg() == null ? null : EXCHANGE_TYPE.get(i.getExchSeg().toUpperCase());
+            if (type == null) {
+                log.error("❌ Token {} has no known exchange; not subscribed", token);
+                continue;
+            }
+            byExchange.computeIfAbsent(type, x -> new java.util.ArrayList<>()).add(token);
         }
         List<Map<String, Object>> list = byExchange.entrySet().stream()
             .map(e -> Map.<String, Object>of("exchangeType", e.getKey(), "tokens", e.getValue())).toList();

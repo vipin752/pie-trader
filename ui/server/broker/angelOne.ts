@@ -7,12 +7,13 @@ import type { IndexSymbol } from '../../src/types/pie';
 
 const gatewayUrl = () => (process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080').replace(/\/$/, '');
 
-// Names and tokens match angel.index.symbol.* and angel.spot.token.* in the gateway.
-const INDICES: { index: IndexSymbol; symbol: string; token: string }[] = [
+// Names match angel.index.symbol.* in the gateway. SENSEX trades on BSE.
+const INDICES: { index: IndexSymbol; symbol: string; token: string; exchange?: 'BSE' }[] = [
   { index: 'NIFTY 50', symbol: 'Nifty 50', token: '26000' },
   { index: 'BANKNIFTY', symbol: 'Nifty Bank', token: '26009' },
   { index: 'FINNIFTY', symbol: 'Nifty Fin Service', token: '26037' },
   { index: 'MIDCPNIFTY', symbol: 'NIFTY MID SELECT', token: '26074' },
+  { index: 'SENSEX', symbol: 'SENSEX', token: '99919000', exchange: 'BSE' },
 ];
 const CACHE_MS = 3_000;
 
@@ -78,8 +79,8 @@ export function livePrices(token: string): Promise<LivePrices> {
 
 async function loadPrices(token: string): Promise<LivePrices> {
   const prices = await Promise.all(
-    INDICES.map(async ({ index, symbol, token: instrument }) => {
-      const body = await gateway(`/api/broker/test/ltp?symbol=${encodeURIComponent(symbol)}&token=${instrument}`, token);
+    INDICES.map(async ({ index, symbol, token: instrument, exchange = 'NSE' }) => {
+      const body = await gateway(`/api/broker/test/ltp?symbol=${encodeURIComponent(symbol)}&token=${instrument}&exchange=${exchange}`, token);
       const price = body.success === true && typeof body.ltp === 'number' && body.ltp > 0 ? body.ltp : null;
       return { index, price };
     })

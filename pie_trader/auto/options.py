@@ -27,8 +27,8 @@ class Underlying:
 UNDERLYINGS = {
     "NIFTY": Underlying("NIFTY", 65, 50, 1, 0.13),
     "BANKNIFTY": Underlying("BANKNIFTY", 30, 100, 1, 0.15),       # monthly-only in practice at times — verify
-    "FINNIFTY": Underlying("FINNIFTY", 40, 50, 1, 0.14),          # NSE has suspended/relisted this contract before — verify it is even listed
-    "MIDCPNIFTY": Underlying("MIDCPNIFTY", 75, 25, 1, 0.16),      # verify current listing and lot size
+    "FINNIFTY": Underlying("FINNIFTY", 60, 50, 1, 0.14),          # NSE has suspended/relisted this contract before — verify it is even listed
+    "MIDCPNIFTY": Underlying("MIDCPNIFTY", 120, 25, 1, 0.16),      # verify current listing and lot size
     "SENSEX": Underlying("SENSEX", 20, 100, 3, 0.14),             # BSE
 }
 

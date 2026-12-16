@@ -72,7 +72,7 @@ public class AngelBrokerAdapter implements BrokerAdapter {
             body.put("tradingsymbol",   tradingSymbol);
             body.put("symboltoken",     symbolToken);
             body.put("transactiontype", side);
-            body.put("exchange",        "NFO");
+            body.put("exchange",        instrument.get("exchange"));
             body.put("ordertype",       req.getOrderType() != null ? req.getOrderType() : "MARKET");
             body.put("producttype",     req.getProductType() != null ? req.getProductType() : "INTRADAY");
             body.put("duration",        "DAY");

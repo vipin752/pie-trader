@@ -45,12 +45,12 @@ public class MarketStateBuilder {
 
     private final MarketStateKafkaProducer producer;
     private final AngelTokenService        tokenService;
+    private final WatchedIndices           indices;
 
     @Value("${trading.market.open:09:20}")  private String marketOpenStr;
     @Value("${trading.market.close:15:20}") private String marketCloseStr;
 
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
-    private static final List<String> SUPPORTED = List.of("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY");
 
     // Tick accumulator: symbol → token → tick map
     // Updated by onTick() on every WebSocket tick
@@ -76,7 +76,7 @@ public class MarketStateBuilder {
 
 	    if (symbol.isEmpty() || token.isEmpty()) return;
 	    if ("FUT".equals(optionType)) return; // used for volume in Python, not part of the option chain
-	    if (!SUPPORTED.contains(symbol) && !"SPOT".equals(optionType)) return;
+	    if (!indices.contains(symbol) && !"SPOT".equals(optionType)) return;
 
 	    Map<String, Object> received = new HashMap<>(tickMap);
 	    received.put("receivedAt", System.currentTimeMillis());
@@ -123,7 +123,7 @@ public class MarketStateBuilder {
     public void buildAndPublish() {
 	if (!isMarketHours()) return;
 
-	for (String symbol : SUPPORTED) {
+	for (String symbol : indices.symbols()) {
 	    try {
 		Map<String, Map<String, Object>> symbolTicks = tickCache.get(symbol);
 		if (symbolTicks == null || symbolTicks.isEmpty()) continue;
@@ -183,8 +183,8 @@ public class MarketStateBuilder {
 	if (spot <= 0 || chain.isEmpty()) return null;
 
 	// ATM
-	int strikeGap = symbol.equals("BANKNIFTY") ? 100 : 50;
-	atm = (int)(Math.round(spot / strikeGap) * strikeGap);
+	int strikeGap = indices.get(symbol).strikeGap();
+	atm = indices.get(symbol).atm(spot);
 
 	// ATM IV
 	double[] atmRow = chain.get(atm);

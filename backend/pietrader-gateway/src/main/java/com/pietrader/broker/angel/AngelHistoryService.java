@@ -69,7 +69,7 @@ public class AngelHistoryService {
     }
 
     private int sendRange(String symbol, String token, LocalDateTime from, LocalDateTime to) throws Exception {
-        List<JsonNode> candles = fetch("NSE", token, from, to);
+        List<JsonNode> candles = fetch(tokens.getTokenInfo(token).getExchSeg(), token, from, to);
         Map<String, JsonNode> volume = futureVolume(symbol, from, to);
         for (JsonNode c : candles) {
             JsonNode v = volume.get(c.path(0).asText());
@@ -89,7 +89,7 @@ public class AngelHistoryService {
         if (to.isBefore(near)) return Map.of();
         Thread.sleep(pauseMs);
         try {
-            return fetch("NFO", future.getToken(), from.isBefore(near) ? near : from, to).stream()
+            return fetch(future.getExchSeg(), future.getToken(), from.isBefore(near) ? near : from, to).stream()
                 .collect(Collectors.toMap(c -> c.path(0).asText(), c -> c.path(5), (a, b) -> b));
         } catch (Exception e) {
             log.warn("⚠️ {} volume not loaded from {}: {}", symbol, future.getSymbol(), e.getMessage());

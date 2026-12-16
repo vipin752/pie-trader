@@ -315,6 +315,14 @@ there (`infrastructure/docker-compose.yml`) — set
 `PYTHON_ANALYTICS_URL=http://localhost:8001` in the gateway's `.env` to
 match if you go that route.
 
+### Which indices are followed
+
+`angel.watch.symbols` in the gateway's `application.properties`: NIFTY,
+BANKNIFTY, FINNIFTY, MIDCPNIFTY and SENSEX (on BSE). To change the list on one
+computer, set `ANGEL_WATCH_SYMBOLS=NIFTY,SENSEX` in the gateway's `.env`. After a
+broker login `GET /api/broker/status` shows them under `watching`. Trade plans
+still come only for the indices in Python's `PIE_INDICES`, which is `NIFTY`.
+
 ### Look into the database
 
 Everything is in one PostgreSQL server:

@@ -34,6 +34,7 @@ from kafka import KafkaProducer
 
 from config.settings import Settings
 from option_intelligence.ingestion.nse_option_scraper import NSEOptionScraper
+from option_intelligence.config.contract_config import CONTRACT_CONFIG
 from option_intelligence.engine.option_engine import OptionEngine
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ class OptionService:
 
             # ── LAYER 2: NSE scraper fallback ─────────────────────────────────
             # Used when: LIVE not set, LIVE returned None, or LIVE threw an error
-            if not chain and Settings.DATA_MODE == "NSE":
+            if not chain and Settings.DATA_MODE == "NSE" and CONTRACT_CONFIG.get(symbol, {}).get("exchange", "NSE") == "NSE":
                 reason = live_error or (
                     "LIVE chain not ready (spot/ticks not flowing yet)"
                     if self.data_mode == "LIVE"

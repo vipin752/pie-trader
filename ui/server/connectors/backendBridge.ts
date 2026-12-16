@@ -147,16 +147,15 @@ export async function probeBackendServices(
 }
 
 // backend/pietrader-gateway's DashboardController (the real, existing
-// contract — see com.pietrader.mapper.TradeCardMapper) only knows these 4
-// index symbols today; SENSEX isn't wired on that side yet, so it always
-// uses local data until the gateway adds it (see Trade Card UI Spec decisions).
-function toGatewaySymbol(indexSymbol: IndexSymbol): string | null {
-  const map: Record<IndexSymbol, string | null> = {
+// contract — see com.pietrader.mapper.TradeCardMapper) knows the indices in
+// its angel.watch.symbols setting.
+function toGatewaySymbol(indexSymbol: IndexSymbol): string {
+  const map: Record<IndexSymbol, string> = {
     'NIFTY 50': 'NIFTY',
     BANKNIFTY: 'BANKNIFTY',
     FINNIFTY: 'FINNIFTY',
     MIDCPNIFTY: 'MIDCPNIFTY',
-    SENSEX: null,
+    SENSEX: 'SENSEX',
   };
   return map[indexSymbol];
 }

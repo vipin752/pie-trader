@@ -27,9 +27,9 @@ class AngelFeedTest {
     @BeforeEach
     void contracts() {
         var option = new AngelInstrument();
-        option.setName("NIFTY"); option.setOptionType("CE"); option.setStrikePrice(26000); option.setExpiryDate(LocalDate.of(2026, 12, 22));
+        option.setName("NIFTY"); option.setOptionType("CE"); option.setStrikePrice(26000); option.setExpiryDate(LocalDate.of(2026, 12, 22)); option.setExchSeg("NFO");
         var index = new AngelInstrument();
-        index.setName("NIFTY"); index.setOptionType("SPOT");
+        index.setName("NIFTY"); index.setOptionType("SPOT"); index.setExchSeg("NSE");
         when(tokens.getTokenInfo("54321")).thenReturn(option);
         when(tokens.getTokenInfo("99926000")).thenReturn(index);
         when(tokens.getIndexToken("NIFTY")).thenReturn("99926000");
@@ -92,7 +92,7 @@ class AngelFeedTest {
         var angel = mock(AngelRestClient.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
         var future = new AngelInstrument();
-        future.setToken("35001"); future.setSymbol("NIFTYFUT"); future.setExpiryDate(LocalDate.now().plusDays(10));
+        future.setToken("35001"); future.setSymbol("NIFTYFUT"); future.setExpiryDate(LocalDate.now().plusDays(10)); future.setExchSeg("NFO");
         when(tokens.getNearFuture("NIFTY")).thenReturn(Optional.of(future));
         List<JsonNode> asked = new ArrayList<>();
         when(angel.post(anyString(), anyString())).thenAnswer(i -> {

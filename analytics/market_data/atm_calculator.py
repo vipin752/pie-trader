@@ -4,7 +4,7 @@ from config.constants import STRIKE_GAPS
 class ATMCalculator:
 
     def __init__(self):
-        self.last_spot = {s: 0.0 for s in ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]}
+        self.last_spot = {s: 0.0 for s in STRIKE_GAPS}
 
     def update_spot(self, symbol: str, spot: float):
         self.last_spot[symbol.upper()] = spot

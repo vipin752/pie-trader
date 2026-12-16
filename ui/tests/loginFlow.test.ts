@@ -134,6 +134,7 @@ before(async () => {
         idp.gatewayAuth.push(String(req.headers.authorization));
         if (url.includes('/status')) return send(200, { connected: true, clientId: 'A1' });
         if (url.includes('/test/ltp')) {
+          if (url.includes('99919000') && url.includes('exchange=BSE')) return send(200, { success: true, ltp: 80123.5 });
           return send(200, url.includes('26000') ? { success: true, ltp: 24650.4 } : { success: false });
         }
         return send(200, { success: true });
@@ -573,7 +574,7 @@ test('BROKER-1: only the owner reaches the broker; a missing price is not invent
   assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: 'A1' });
   assert.equal(((await (await call('/api/broker/plays', owner)).json()) as { symbol: string }).symbol, 'NIFTY');
   const { prices } = (await (await call('/api/broker/prices', owner)).json()) as { prices: { price: number | null }[] };
-  assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null]);
+  assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null, 80123.5]);
   const calls = idp.gatewayAuth.length;
   await Promise.all(Array.from({ length: 10 }, () => call('/api/broker/prices', owner)));
   assert.equal(idp.gatewayAuth.length, calls, 'prices are shared between open tabs');

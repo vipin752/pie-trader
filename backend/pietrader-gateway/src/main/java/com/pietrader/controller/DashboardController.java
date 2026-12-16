@@ -1,6 +1,7 @@
 package com.pietrader.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pietrader.marketdata.WatchedIndices;
 import com.pietrader.dto.OptionAnalyticsDTO;
 import com.pietrader.execution.ModeManager;
 import com.pietrader.execution.TradingOrchestrator;
@@ -54,9 +55,7 @@ public class DashboardController {
     private final TradeCardMapper     tradeCardMapper;
     private final ObjectMapper        objectMapper;
     private final OptionService       optionService;  // FIX: HTTP fallback when cache empty
-
-    private static final List<String> SYMBOLS =
-            List.of("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY");
+    private final WatchedIndices      indices;
 
     // ─────────────────────────────────────────────────────────────────────────
     // DASHBOARD (unchanged)
@@ -71,7 +70,7 @@ public class DashboardController {
         res.put("timestamp",       System.currentTimeMillis());
         res.put("activePositions", positionManager.getActiveSymbols().size());
         List<Map<String, Object>> syms = new ArrayList<>();
-        for (String s : SYMBOLS) syms.add(symSummary(s));
+        for (String s : indices.symbols()) syms.add(symSummary(s));
         res.put("symbols", syms);
         return ResponseEntity.ok(res);
     }
@@ -196,7 +195,7 @@ public class DashboardController {
             return ResponseEntity.status(503).build(); // Never show limits we cannot confirm.
         }
         List<Map<String, Object>> result = new ArrayList<>();
-        for (String s : SYMBOLS) {
+        for (String s : indices.symbols()) {
             result.add(Map.ofEntries(
                     Map.entry("symbol",             s),
                     Map.entry("dailyPnl",           stateManager.getDailyPnl(s)),
