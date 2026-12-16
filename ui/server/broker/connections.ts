@@ -21,7 +21,7 @@ export const PROVIDERS = [
     apiFee: 'No API or data fee',
     can: ['Live index prices', 'Read your client ID and exchanges'],
     signIn:
-      "Keep your client ID, PIN and authenticator app (TOTP) ready. You enter them on Angel One's page, not here. Angel One ends the connection daily, so you sign in again each trading day.",
+      "On Angel One's page, choose mobile number (OTP), client ID or authenticator app (TOTP), then enter your PIN. Nothing is typed here. Angel One ends the connection daily, so you sign in again each trading day.",
   },
   { id: 'kite', name: 'Zerodha Kite', apiFee: '₹500 a month per API key for live prices', can: [], signIn: '' },
   { id: 'upstox', name: 'Upstox', apiFee: 'No API or data fee; ₹10 per API order until 31 Dec 2026', can: [], signIn: '' },

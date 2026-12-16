@@ -412,7 +412,7 @@ never sees the PIN. Set it up once:
 2. Put its API key in `ui/.env` as `ANGEL_PUBLISHER_API_KEY`, with
    `ANGEL_PUBLIC_IP`, and restart the UI.
 3. In PIE Trader: **Brokers → Sign in at Angel One**.
-   Angel One's page asks for your client ID, PIN and TOTP. It ends the
+   Angel One's page lets you choose mobile OTP, client ID or TOTP, then asks for your PIN. It ends the
    connection daily, so sign in again each trading day.
 
 Tokens are stored encrypted with `PIE_VAULT_KEY`. Prices come from each trader's
