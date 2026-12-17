@@ -78,7 +78,7 @@ package-lock.json
 .DS_Store
 *.pem
 *.sh
-!scripts/setup-keycloak.sh
+!scripts/*.sh
 
 # debug
 npm-debug.log*
@@ -115,6 +115,7 @@ postgres-data/
 *.sql
 !**/db/migration/*.sql
 !pie_trader/live/schema.sql
+!ui/server/store/migrations/*.sql
 
 ############################################
 # LOG FILES
