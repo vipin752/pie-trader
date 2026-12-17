@@ -17,7 +17,7 @@ from pie_trader.live.dayplan import DayPlan
 from pie_trader.live.patterns import pattern
 from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
-from pie_trader.live.options import OptionBook, implied_volatility, strikes_to_try
+from pie_trader.live.options import OptionBook, OptionCandle, implied_volatility, strikes_to_try, writers
 from pie_trader.live.plays import MIN_HISTORY, Outcome, choose_play, probabilities
 from pie_trader.live.service import Intelligence, replay
 from pie_trader.live.store import Store
@@ -59,19 +59,16 @@ def test_after_booking_at_1_to_2_the_stop_stays_at_the_buying_price():
     assert follow(setup(), (99, 121, 120), (101, 119, 112), (100, 112, 105))["3"] == {"r": round(4 / 3, 2), "hit": False}
 
 
-def test_1_to_6_and_1_to_10_book_three_then_two_then_one_lot():
+def test_1_to_6_books_3_2_1_lots_and_1_to_10_books_3_5_1_1():
     r = follow(setup(), (99, 131, 130), (129, 161, 160), (159, 201, 200))
     assert r["6"] == {"r": round((3 * 3 + 2 * 5 + 6) / 6, 2), "hit": True}
-    assert r["10"] == {"r": round((3 * 5 + 2 * 8 + 10) / 6, 2), "hit": True}
+    assert r["10"] == {"r": round((3 * 3 + 5 * 5 + 8 + 10) / 10, 2), "hit": True}
 
 
-def test_a_lot_booked_between_half_and_the_target_is_kept_when_the_price_turns():
-    r = follow(setup(), (99, 131, 130), (129, 151, 150), (100, 149, 105))
-    assert r["6"] == {"r": round((3 * 3 + 2 * 5 + 1) / 6, 2), "hit": False}
-
-
-def test_in_1_to_10_the_stop_moves_to_1_to_3_at_1_to_5():
-    assert follow(setup(), (99, 151, 150), (120, 149, 125))["10"] == {"r": round((3 * 5 + 3 * 3) / 6, 2), "hit": False}
+def test_what_is_booked_is_kept_and_the_stop_stays_at_the_buying_price():
+    r = follow(setup(), (99, 131, 130), (129, 151, 150), (99, 149, 105))
+    assert r["6"] == {"r": round((3 * 3 + 2 * 5) / 6, 2), "hit": False}
+    assert r["10"] == {"r": round((3 * 3 + 5 * 5) / 10, 2), "hit": False}
 
 
 def test_a_put_is_the_mirror_image_and_a_candle_that_touches_both_counts_as_a_loss():
@@ -96,7 +93,7 @@ def test_after_half_is_booked_the_three_minute_chart_ends_the_big_plays():
     assert "6" not in o.result and o.result["3"]["hit"]
     minute(130, 141, 132, {"CE"})
     assert o.result["6"] == {"r": round((3 * 3 + 3 * 3.2) / 6, 2), "hit": False}
-    assert "10" not in o.result                                     # its half is at 1:5
+    assert "10" not in o.result                                     # it has booked 3 of 10 lots only
 
 
 def trail(side, rows):
@@ -332,6 +329,7 @@ class Memory:
     def outcomes(self, _): return []
     def replace_history(self, *_): pass
     def save_setup(self, *_, **__): pass
+    def cards(self, *_): return []
     def save_option_candles(self, rows): self.options = getattr(self, "options", []) + rows
 
 
@@ -404,8 +402,8 @@ def index_setup(stop, level=None, quiet=False, side="CE"):
 
 
 def test_picks_the_first_strike_in_the_money_whose_stop_is_within_ten_percent():
-    pick, why = book(25990, 26010).pick(index_setup(25995.0), T)
-    assert why == "" and pick.contract.strike == 25950 and 0 < pick.risk_pct <= 10
+    pick, why = book(25990, 26010).pick(index_setup(25988.0), T)
+    assert why == "" and pick.contract.strike == 25950 and 6 <= pick.risk_pct <= 10 and not pick.expiry_day
     wide, _ = book(25980, 26010, strikes=range(25700, 26101, 50)).pick(index_setup(25971.0), T)
     assert 25700 <= wide.contract.strike < 25950 and wide.risk_pct <= 10      # 25950 would risk more than 10%
 
@@ -428,15 +426,64 @@ def test_the_strike_comes_from_the_fifteen_minute_level(level, quiet, side, firs
 
 
 @pytest.mark.parametrize("b,stop,why", [
-    (OptionBook(), 25995.0, "No live option price"),
-    (book(25990, 26010, age=11), 25995.0, "No live option price"),
-    (book(25990, 26010, expiry=T.date()), 25995.0, "No live option price"),
-    (book(26040, 26010), 25995.0, "has not risen"),
+    (OptionBook(), 25988.0, "No live option price"),
+    (book(25990, 26010, age=11), 25988.0, "No live option price"),
+    (book(25990, 26010), 26000.0, "ordinary movement"),
+    (book(25990, 26010, expiry=T.date()), 25988.0, "Open interest is not known"),
+    (book(26040, 26010), 25988.0, "has not risen"),
     (book(25990, 26010), 25900.0, "the most allowed is 10%"),
 ])
 def test_refuses_and_says_why(b, stop, why):
     pick, reason = b.pick(index_setup(stop), T)
     assert pick is None and why in reason
+
+
+def with_oi(b, puts, calls, at=T, before=100_000):
+    """Every strike had `before` contracts 40 minutes ago, and these now."""
+    for c, q in b.quotes.items():
+        q.minutes.appendleft((at - dt.timedelta(minutes=40), 1, before))
+        q.minutes[-1] = (*q.minutes[-1][:2], puts if c.opt == "PE" else calls)
+    return b
+
+
+def both(expiry=EXP):
+    b = book(25990, 26010, expiry=expiry)
+    b.quotes |= book(25990, 26010, expiry=expiry, opt="PE").quotes
+    return b
+
+
+def test_option_writers_must_move_our_way():
+    ask = lambda b, s=None: b.pick(s or index_setup(25988.0), T)
+    ok, _ = ask(with_oi(both(), puts=120_000, calls=100_000))
+    assert ok.contract.strike == 25950 and ok.detail["pcr"] == 1.2 and ok.detail["writers"] > 1
+    assert 0.5 < ok.detail["delta"] < 0.7 and ok.detail["gamma"] > 0 and ok.detail["theta_hour"] < 0 and ok.detail["vega"] > 0
+    assert ask(with_oi(both(), puts=100_000, calls=120_000)) == (None, "Option writers are not moving our way.")
+    assert ask(with_oi(both(), puts=100_000, calls=100_000))[0] is None
+    assert ask(with_oi(both(), puts=120_000, calls=0))[0] is not None     # one side unknown: the rest of the rules decide
+    assert writers(26000, {(26000, "CE"): 100, (26000, "PE"): 100, (27000, "CE"): 1}, {(26000, "CE"): 100, (26000, "PE"): 150, (27000, "CE"): 900}).shift == 0.2
+
+
+def test_expiry_day_buys_todays_contract_only_as_1_to_10():
+    strikes = {"strikes": range(25700, 26101, 50), "expiry": T.date()}
+    today = lambda: with_oi(_both_of(strikes), puts=120_000, calls=100_000)
+    far = index_setup(25992.0)                                            # room for 1:10
+    pick, why = today().pick(far, T)
+    assert pick and pick.expiry_day and pick.contract.expiry == T.date(), why
+    near = index_setup(25992.0)
+    near.far_level = ("Yesterday high", 26010 + 5 * near.risk)
+    assert today().pick(near, T)[0] is None
+    b = today()
+    b.quotes |= with_oi(both(), puts=120_000, calls=100_000).quotes      # next week's is there too
+    assert b.pick(index_setup(25988.0), T)[0].contract.expiry in (T.date(), EXP)
+    near = index_setup(25988.0)
+    near.far_level = ("Yesterday high", 26010 + 5 * near.risk)
+    assert b.pick(near, T)[0].contract.expiry == EXP
+
+
+def _both_of(kw):
+    b = book(25990, 26010, **kw)
+    b.quotes |= book(25990, 26010, opt="PE", **kw).quotes
+    return b
 
 
 def test_implied_volatility_round_trip():
@@ -467,7 +514,7 @@ def test_expiry_days():
 
 
 def test_the_option_trade_follows_the_plan_after_costs():
-    s = setup(entry=26010.0, stop=25995.0, far=26500.0)
+    s = setup(entry=26010.0, stop=25984.0, far=26500.0)
     t = backtest._choose(s, 14, 25990.0)
     assert t.contract.strike == 25950 and 0 < (t.entry - t.stop) / t.entry <= 0.10
     risk = t.entry - t.stop
@@ -529,9 +576,10 @@ def test_live_prices_give_the_same_setups_as_replay_and_are_remembered(store):
     store.save_candles(name, [Candle(cs[0].ts, 1, 1, 1, 1, 900)])
     store.save_candles(name, [cs[0]])  # a reload without volume keeps the volume already known
     assert store.candles(name)[0].volume == 900 and store.candles(name)[0].close == cs[0].close
-    one = (OptionContract(name, EXP, 26000, "CE"), Candle(T, 1, 2, 0.5, 1.5))
-    store.save_option_candles([one])
-    store.save_option_candles([one])
+    contract = OptionContract(name, EXP, 26000, "CE")
+    store.save_option_candles([(contract, OptionCandle(T, 1, 2, 0.5, 1.5))])
+    store.save_option_candles([(contract, OptionCandle(T, 9, 9, 9, 9, oi=700))])    # only the missing open interest is added
+    assert store.option_day(name, T.date()) == {contract: {T: OptionCandle(T, 1, 2, 0.5, 1.5, oi=700)}}
     assert store._run(lambda cur: cur.execute("SELECT count(*) FROM option_candles WHERE symbol = %s", (name,)) or cur.fetchone()) == (1,)
     again = Intelligence(name, store, plans.append, clock=lambda: clock[0])  # a restart
     assert len(again.outcomes) == len(finished)
@@ -542,8 +590,9 @@ def test_live_prices_give_the_same_setups_as_replay_and_are_remembered(store):
 
 def test_a_confirmed_setup_becomes_a_plan(store):
     plans, now = [], T + dt.timedelta(microseconds=uuid.uuid4().int % 900000)
+    store._run(lambda cur: cur.execute("DELETE FROM setups WHERE symbol = 'NIFTY' AND source = 'live' AND found_at::date = %s", (T.date(),)))  # an earlier run's
     svc = Intelligence("NIFTY", store, plans.append, clock=lambda: T)
-    s = setup(entry=26010.0, stop=25995.0, at=now)
+    s = setup(entry=26010.0, stop=25988.0, at=now)
     svc._found(s)
     assert plans == []  # no live option price yet
     svc.book = book(25990, 26010)
@@ -551,7 +600,15 @@ def test_a_confirmed_setup_becomes_a_plan(store):
     plan = json.loads(json.dumps(plans[0]))
     assert plan["option"] == "25950 CE" and plan["expiry"] == "2026-12-22" and plan["play"] == 3 and plan["planId"] == s.id
     assert plan["stop"] < plan["entry"]
-    card = next(c for c in store.cards("NIFTY", now.date()) if c["id"] == s.id)["card"]
+    second = setup(entry=26010.0, stop=25988.0, at=now + dt.timedelta(minutes=10))
+    svc._found(second)
+    again = Intelligence("NIFTY", store, plans.append, clock=lambda: T)    # and after a restart
+    again.book = svc.book
+    again._found(setup(entry=26010.0, stop=25988.0, at=now + dt.timedelta(minutes=15)))
+    assert len(plans) == 1, "one trade per session"
+    cards = {c["id"]: c["card"] for c in store.cards("NIFTY", now.date())}
+    assert "already had its trade" in cards[second.id]["reason"] and cards[s.id]["option_detail"]["delta"] > 0.5
+    card = cards[s.id]
     assert card["targets"]["3"] == pytest.approx(plan["entry"] + 3 * (plan["entry"] - plan["stop"]), abs=0.01)
 
 
@@ -574,7 +631,7 @@ def test_the_plays_are_the_ones_the_java_gateway_trades():
                 left -= n
                 mine.append([at, n, stop])
             assert expected == mine and left == 0
-    assert set(shared["plays"]["6"]) == {str(n) for n in PLAYS}
+    assert {p for plays in shared["plays"].values() for p in plays} == {str(n) for n in PLAYS}
 
 
 # ── the day's side, and candlestick patterns ──
@@ -631,6 +688,7 @@ def test_only_the_days_side_is_traded_and_never_in_the_first_five_minutes():
         f = Finder("N")
         for c in minutes(120, seed):
             for s in f.on_candle(c):
-                assert s.side == f.plan.side() and s.found_at.time() >= dt.time(9, 20)
-                assert (s.strike_level is None) or s.strike_level == f.plan.strike_level(s.side)
+                assert s.side == f.plan.side() and s.found_at.time() >= dt.time(9, 20) and session(s.found_at.time())
+                assert s.strike_level == f.plan.strike_level(s.side)
+                assert s.entry > s.strike_level if s.side == "CE" else s.entry < s.strike_level     # cleared
                 assert [x for x in s.plays if x > 3] == [] or abs(s.far_level[1] - s.entry) >= 6 * s.risk

@@ -307,7 +307,7 @@ class Finder:
         cfg, up = self.cfg, side == "CE"
         if not cfg.order_blocks:
             return None
-        if cfg.clear_direction and not self._clear(side, tf):
+        if cfg.clear_direction and not self._clear(side, tf, entry, now):
             return None
         zones = [z for z in self._blocks(side) if _key(z) in self.taps and self.taps[_key(z)].since < now - dt.timedelta(minutes=tf)]
         if not zones:
@@ -366,9 +366,16 @@ class Finder:
             ahead += [("15-minute swing", s.price) for s in (self.chart[15].highs if up else self.chart[15].lows)[-12:] if not s.taken]
         return sorted((lv for lv in ahead if (lv[1] - entry) * (1 if up else -1) > 0), key=lambda lv: abs(lv[1] - entry))
 
-    def _clear(self, side: str, tf: int) -> bool:
+    def _clear(self, side: str, tf: int, entry: float, now: dt.datetime) -> bool:
+        if session(now.time()) is None:
+            self._no("between the sessions")
+            return False
         if self.plan.side() != side:
             self._no("no clear direction" if self.plan.side() is None else "against the day's direction")
+            return False
+        level = self.plan.strike_level(side)
+        if level is None or (entry - level) * (1 if side == "CE" else -1) <= 0:
+            self._no("the 15-minute level is not cleared yet")
             return False
         way = "up" if side == "CE" else "down"
         if tf == 5 and not self.chart[3].trend == self.chart[1].trend == way:
@@ -389,9 +396,7 @@ class Finder:
             return None
         if not cfg.first_entry <= now.time() <= cfg.last_entry:
             return self._no("outside entry hours")
-        if session(now.time()) is None:
-            return self._no("between the sessions")
-        if not self._clear(side, 5):
+        if not self._clear(side, 5, bar.close, now):
             return None
         # The pullback: from today's extreme so far, the low (high) made after it.
         top = max(range(len(today)), key=lambda i: today[i].high if up else -today[i].low)

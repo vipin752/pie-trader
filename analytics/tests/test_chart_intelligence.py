@@ -26,7 +26,7 @@ def service(monkeypatch):
 def tick(**kw):
     at = kw.pop("at", NOW)
     return TickProcessor().process({"token": "1", "symbol": "NIFTY", "strike": 26000, "optionType": "CE", "expiry": "2026-12-22", "ltp": 150,
-                                    "bid": 149.9, "ask": 150.1, "timestamp": int(at.replace(tzinfo=INDIA).timestamp() * 1000)} | kw)
+                                    "bid": 149.9, "ask": 150.1, "oi": 5200, "timestamp": int(at.replace(tzinfo=INDIA).timestamp() * 1000)} | kw)
 
 
 def test_prices_reach_the_right_chart(monkeypatch):
@@ -37,7 +37,7 @@ def test_prices_reach_the_right_chart(monkeypatch):
     s.on_tick(tick(optionType="SPOT", symbol="INDIA VIX", ltp=14.5))
     s.on_tick(tick(symbol="BANKNIFTY"))
     s.on_tick(tick(at=NOW - dt.timedelta(minutes=2)))
-    assert e.calls == [("on_option_price", (dt.date(2026, 12, 22), 26000, "CE", 150.0, 149.9, 150.1, NOW)), ("on_index_price", (26010.0, NOW)),
+    assert e.calls == [("on_option_price", (dt.date(2026, 12, 22), 26000, "CE", 150.0, 149.9, 150.1, NOW, 5200)), ("on_index_price", (26010.0, NOW)),
                        ("on_future_volume", (4200000, NOW)), ("on_vix", (14.5, NOW))]
 
 

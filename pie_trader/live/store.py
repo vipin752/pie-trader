@@ -11,6 +11,7 @@ from psycopg2.extras import execute_values
 
 from ..auto.candles import Candle
 from ..auto.options import OptionContract
+from .options import OptionCandle
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 
@@ -70,17 +71,20 @@ class Store:
     def save_option_candles(self, rows: list[tuple]) -> None:
         """(contract, candle) pairs."""
         if rows:
-            values = [(o.underlying, o.expiry, o.strike, o.opt, c.ts, c.open, c.high, c.low, c.close) for o, c in rows]
-            self._run(lambda cur: execute_values(cur, "INSERT INTO option_candles VALUES %s ON CONFLICT DO NOTHING", values, page_size=2000))
+            values = [(o.underlying, o.expiry, o.strike, o.opt, c.ts, c.open, c.high, c.low, c.close, c.oi) for o, c in rows]
+            self._run(lambda cur: execute_values(cur, """
+                INSERT INTO option_candles (symbol, expiry, strike, opt, ts, open, high, low, close, oi) VALUES %s
+                ON CONFLICT (symbol, expiry, strike, opt, ts) DO UPDATE SET oi = EXCLUDED.oi
+                WHERE option_candles.oi = 0 AND EXCLUDED.oi > 0""", values, page_size=2000))
 
     def option_day(self, symbol: str, day: dt.date) -> dict[OptionContract, dict[dt.datetime, Candle]]:
         """Every strike stored for one day: contract → minute → candle."""
         def work(cur):
-            cur.execute("""SELECT expiry, strike, opt, ts, open, high, low, close FROM option_candles
+            cur.execute("""SELECT expiry, strike, opt, ts, open, high, low, close, oi FROM option_candles
                            WHERE symbol = %s AND ts >= %s AND ts < %s""", (symbol, day, day + dt.timedelta(days=1)))
             out: dict = {}
-            for expiry, strike, opt, *c in cur.fetchall():
-                out.setdefault(OptionContract(symbol, expiry, strike, opt), {})[c[0]] = Candle(*c)
+            for expiry, strike, opt, *c, oi in cur.fetchall():
+                out.setdefault(OptionContract(symbol, expiry, strike, opt), {})[c[0]] = OptionCandle(*c, oi=oi)
             return out
         return self._run(work)
 

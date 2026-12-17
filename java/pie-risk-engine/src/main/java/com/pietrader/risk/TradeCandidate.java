@@ -26,6 +26,19 @@ public record TradeCandidate(
         return entryPremium.multiply(BigDecimal.valueOf(qty));
     }
 
+    BigDecimal reward() {
+        return targetPremium.subtract(entryPremium).multiply(BigDecimal.valueOf(qty));
+    }
+
+    /** Aims at ten times its risk. */
+    boolean isOneToTen() {
+        return risk().signum() > 0 && reward().compareTo(risk().multiply(BigDecimal.TEN)) >= 0;
+    }
+
+    boolean onExpiryDay() {
+        return !expiry.isAfter(now.toLocalDate());
+    }
+
     /** Lost if the stop is hit. */
     BigDecimal risk() {
         return entryPremium.subtract(stopPremium).multiply(BigDecimal.valueOf(qty));

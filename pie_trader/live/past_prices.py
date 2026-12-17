@@ -5,7 +5,7 @@
 One-minute NIFTY candles and one-minute candles of 21 strikes around the market,
 from two public collections on GitHub. Neither is checked against the exchange,
 and neither may be shown to clients without a data licence.
-Safe to run again: what is already stored stays.
+Safe to run again: prices already stored stay, and missing open interest is added.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from pathlib import Path
 
 from ..auto.candles import Candle
 from ..auto.options import OptionContract
+from .options import OptionCandle
 from .store import Store
 
 INDEX = "https://raw.githubusercontent.com/technovusin/nifty50-historical-data/main/1min/{year}/NIFTY50_1min_{part}.csv"
@@ -57,11 +58,13 @@ def option_candles(raw: bytes, trading_days: set[dt.date]) -> list[tuple[OptionC
         opt, times = "CE" if name.endswith("_CALL") else "PE", s.get("timestamp") or []
         if any(len(s.get(k) or []) != len(times) for k in ("strike", "open", "high", "low", "close")):
             continue
+        oi = s.get("oi") or []
+        oi = oi if len(oi) == len(times) else [0] * len(times)
         for i, at in enumerate(times):
             ts = dt.datetime(1970, 1, 1) + dt.timedelta(seconds=at + 19800)
             if OPEN <= ts.time() < CLOSE and s["low"][i] > 0 and ts.date() in trading_days:
                 c = OptionContract(data["index"], expiry_of(ts.date(), trading_days), float(s["strike"][i]), opt)
-                out[c, ts] = Candle(ts, s["open"][i], s["high"][i], s["low"][i], s["close"][i])
+                out[c, ts] = OptionCandle(ts, s["open"][i], s["high"][i], s["low"][i], s["close"][i], oi=oi[i] or 0)
     return [(c, candle) for (c, _), candle in out.items()]
 
 

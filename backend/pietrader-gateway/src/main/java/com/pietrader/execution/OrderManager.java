@@ -70,9 +70,11 @@ public class OrderManager {
         }
 
         int lotSize  = sizing.lotSize(req.getSymbol());
-        int lots     = riskEngine.lots();
+        var size     = riskEngine.size(play, !option.expiry().isAfter(LocalDate.now(INDIA)));
+        if (size.refusal() != null) return refused(req, size.refusal());
+        int lots     = size.lots();
         int quantity = lots * lotSize;
-        play = PlayBook.playFor(play, lots);
+        play = size.play();
         BigDecimal entry  = BigDecimal.valueOf(option.ltp()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal stop   = plan == null
             ? entry.multiply(BigDecimal.valueOf(1 - maxRiskPercent / 100)).setScale(2, RoundingMode.HALF_UP)

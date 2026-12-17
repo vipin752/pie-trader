@@ -1,6 +1,7 @@
 package com.pietrader.risk;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pietrader.execution.PlayBook;
 import com.pietrader.execution.PositionSizingEngine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -124,19 +125,36 @@ public class RiskEngineClient {
         return allSent;
     }
 
-    /** Lots per trade for the amount this client approved. If that is not known, the fewest: {@link #refusal} then says what is wrong. */
-    public int lots() {
+    /** Lots and play for one trade; {@code refusal} says what is missing, or is null. */
+    public record Size(int lots, int play, String refusal) {}
+
+    /**
+     * Sized by the amount this client approved. A 1:10 trade needs more money than others, less on
+     * expiry day, when options are cheap. Without it, a normal day's trade becomes 1:6 or 1:3, and an
+     * expiry-day trade is refused. If the amount is not known, the fewest: {@link #refusal} then says what is wrong.
+     */
+    public Size size(int play, boolean expiryDay) {
+        Today t = null;
         try {
-            Today t = configured ? today() : null;
-            return t == null ? PositionSizingEngine.FEWEST_LOTS : Math.max(PositionSizingEngine.FEWEST_LOTS, t.lots());
+            if (configured) t = today();
         } catch (Exception e) {
             log.warn("⚠️ Lots per trade not known: {}", e.getMessage());
-            return PositionSizingEngine.FEWEST_LOTS;
         }
+        if (t == null) return new Size(PositionSizingEngine.FEWEST_LOTS, 3, null);
+        if (play == 10) {
+            double needed = expiryDay ? t.tenLotsFromOnExpiryInr() : t.tenLotsFromInr();
+            if (needed > 0 && t.approvedInr() >= needed) return new Size(10, 10, null);
+            String missing = String.format("A 1:10 trade today needs ₹%,.0f approved; you approved ₹%,.0f.", needed, t.approvedInr());
+            if (expiryDay) return new Size(0, play, missing);
+            log.info("{} Trading it smaller.", missing);
+        }
+        int lots = Math.max(PositionSizingEngine.FEWEST_LOTS, t.lots());
+        return new Size(lots, PlayBook.playFor(play, lots), null);
     }
 
     public record Today(double approvedInr, double dailyLossLimitInr, double realisedInr, double openRiskInr,
-                        int trades, int maxTrades, int lots, Map<String, Long> coolingDownMinutes) {}
+                        int trades, int maxTrades, int lots,
+                        double tenLotsFromInr, double tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes) {}
 
     /** @throws RuntimeException if the engine cannot be asked or the client has approved nothing. */
     public Today today() {

@@ -277,20 +277,25 @@ It creates its own tables in the `intelligence` schema.
 3. `pie_trader/live/finder.py` looks for an entry on that side from 9:20. Either
    price pulled back and a 5-minute candle turned it, by a break of structure or
    a candlestick pattern (`patterns.py`), with the 3 and 1-minute charts
-   agreeing. Or price came back to a fresh 15-minute order block. The next level
-   must be at least three times as far as the stop.
+   agreeing. Or price came back to a fresh 15-minute order block. Price must
+   have cleared the 15-minute level, and the next level must be at least three
+   times as far as the stop. One trade per session.
 4. `pie_trader/live/options.py` takes the strike at that 15-minute level, in the
-   money, and goes deeper if the stop would risk over 10% of the price. When the
-   market moves much less than usual, it starts at the money.
+   money, and goes deeper if the stop would risk over 10% of the price. A stop
+   closer than 6% is refused. When the market moves much less than usual, it
+   starts at the money. Option writers must have moved our way in the last 30
+   minutes: more puts written for calls, more calls written for puts.
+   On expiry day the contract that ends today is bought only as a 1:10 trade.
    The plan goes to Java on `pie.trade.plans`. The Risk Engine gives the lots
-   (3 below ₹2 lakh approved, 6 from there) and decides. `PlayBook.java` moves
+   (3 below ₹2 lakh approved, 6 from there; 10 for a 1:10 trade, which needs
+   ₹3 lakh, or ₹2 lakh on expiry day) and decides. `PlayBook.java` moves
    the stop and books the profit:
 
    | Play | Lots | 1:1 | Then | Target |
    |---|---|---|---|---|
    | 1:3 | 3 | stop to the buying price | 2 lots at 1:2 | 1 lot at 1:3 |
-   | 1:6 | 6 | stop to the buying price | 3 at 1:3, stop to 1:1; 2 at 1:5 | 1 at 1:6 |
-   | 1:10 | 6 | stop to the buying price | 3 at 1:5, stop to 1:3; 2 at 1:8 | 1 at 1:10 |
+   | 1:6 | 6 | stop to the buying price | 3 at 1:3, 2 at 1:5 | 1 at 1:6 |
+   | 1:10 | 10 | stop to the buying price | 3 at 1:3, 5 at 1:5, 1 at 1:8 | 1 at 1:10 |
 
 5. In the 1:6 and 1:10 plays, once half is booked, Python also watches the
    three-minute NIFTY chart. A candle that closes below the last higher low
@@ -314,12 +319,13 @@ python -m pie_trader.live.past_prices 2026
 This downloads about 160 MB a year from two public GitHub collections (NIFTY, and
 21 strikes around it, from November 2021) and needs about 650 MB a year in
 PostgreSQL. They are not checked against the exchange, and may not be shown to
-clients without a data licence. Expiry days have no trade, because the rules never
-buy on expiry day and the collection has only that week's contract.
+clients without a data licence. If you loaded a year before December 18, run it
+again: it adds the open interest, which the rules now need.
 
-On these prices the rules as they are now lose money: 356 trades from November
-2021 to November 2026, 25% of them winners, on average −0.15 of the amount at
-risk after ₹1 a unit for charges. At the money it was −0.29.
+On these prices, November 2021 to November 2026, the rules as they are now about
+break even: 129 normal trades with 3 lots made ₹11,754 in all (30% winners), and
+30 expiry-day 1:10 trades with 10 lots made ₹20,416 (4 winners). That is too few
+trades to call it an edge, and the checks were chosen on the same five years.
 
 To run the engine again over every stored day, with option prices modelled from
 the index and India VIX: `pie past`. One-minute candles of every live strike are

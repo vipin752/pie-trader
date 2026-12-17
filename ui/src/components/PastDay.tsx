@@ -61,10 +61,11 @@ const Result: React.FC<{ d: Day }> = ({ d }) => {
     <div className="space-y-4">
       <div className="space-y-1 text-sm">
         <p className="text-base font-semibold">
-          {taken.length ? <>{taken.length} trade{taken.length > 1 ? 's' : ''}, result <span className={tone(d.result)}>{money(d.result)}</span> with 3 lots</> : 'No trade on this day'}
+          {taken.length ? <>{taken.length} trade{taken.length > 1 ? 's' : ''}, result <span className={tone(d.result)}>{money(d.result)}</span> with {taken[0].trade!.lots} lots</> : 'No trade on this day'}
         </p>
         <p>The day’s direction: <strong>{d.side ? SIDE[d.side] : 'not clear, so no trade'}</strong>.</p>
         <p>NIFTY opened at {price(d.open)}, high {price(d.high)}, low {price(d.low)}, closed at {price(d.close)}.{d.yesterday && ` The day before: high ${price(d.yesterday[0])}, low ${price(d.yesterday[1])}.`}</p>
+        {d.expiry_day && <p>This was an expiry day: only a 1:10 trade with 10 lots is allowed, and it needs ₹2 lakh approved.</p>}
         {d.higher_high != null && d.lower_low != null && <p>Earlier 15-minute higher high {price(d.higher_high)}, lower low {price(d.lower_low)}.</p>}
       </div>
       {d.trades.map((t) => <Trade key={t.at + t.side} t={t} strike={d.strike?.option} />)}
@@ -89,6 +90,7 @@ const Trade: React.FC<{ t: PastTrade; strike?: string }> = ({ t, strike }) => (
       {t.trade && <span className={`ml-2 ${tone(t.trade.result)}`}>{money(t.trade.result)}</span>}
     </h3>
     {t.reason && <p>{t.reason}</p>}
+    {t.writers != null && <p>Option writers moved {Math.abs(t.writers)}% towards {t.writers > 0 ? 'calls' : 'puts'} in the last 30 minutes. Put to call ratio {t.pcr}.</p>}
     {t.trade && (
       <>
         <p>Needs ₹{t.trade.cost.toLocaleString('en-IN')} for {t.trade.lots} lots. At the first stop it loses about ₹{t.trade.risk.toLocaleString('en-IN')}.</p>

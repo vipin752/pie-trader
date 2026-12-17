@@ -79,7 +79,7 @@ class ChartIntelligence:
             engine.on_future_volume(tick["volume"], at)
         elif tick.get("expiry"):
             engine.on_option_price(dt.date.fromisoformat(tick["expiry"]), tick["strike"], tick["optionType"],
-                                   tick["ltp"], tick["bid"], tick["ask"], at)
+                                   tick["ltp"], tick["bid"], tick["ask"], at, tick["oi"])
 
     def on_history(self, message: dict) -> None:
         """{"symbol", "candles": [[time, open, high, low, close, volume]], "last"}"""

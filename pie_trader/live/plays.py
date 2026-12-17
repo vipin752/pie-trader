@@ -12,12 +12,12 @@ from dataclasses import dataclass, field
 
 from ..auto.candles import Candle
 
-LOTS = 6  # 3 for smaller amounts, which then always use 1:3 (the Risk Engine decides)
+LOTS = {3: 3, 6: 6, 10: 10}  # the fewest lots of each play; which ones a client may trade is the Risk Engine's decision
 
 PLAYS = {
     3: ((1, 0, 0), (2, 2 / 3, 0), (3, 1, None)),                  # 3 lots: 2 at 1:2, 1 at 1:3
-    6: ((1, 0, 0), (3, 1 / 2, 1), (5, 1 / 3, 1), (6, 1, None)),   # 6 lots: 3 at 1:3, 2 at 1:5, 1 at 1:6
-    10: ((1, 0, 0), (5, 1 / 2, 3), (8, 1 / 3, 3), (10, 1, None)), # 6 lots: 3 at 1:5, 2 at 1:8, 1 at 1:10
+    6: ((1, 0, 0), (3, 1 / 2, 0), (5, 1 / 3, 0), (6, 1, None)),   # 6 lots: 3 at 1:3, 2 at 1:5, 1 at 1:6
+    10: ((1, 0, 0), (3, 0.3, 0), (5, 0.5, 0), (8, 0.1, 0), (10, 1, None)),  # 10 lots: 3 at 1:3, 5 at 1:5, 1 at 1:8, 1 at 1:10
 }
 DAY_END = dt.time(15, 10)
 MIN_HISTORY = 30  # fewer finished setups than this is not evidence
@@ -46,7 +46,7 @@ class _Leg:
             self.stop = stop
             self.next += 1
         # Once half is booked, the three-minute chart decides how long the single lots stay.
-        return self._end(close, False) if last or (broken and self.trails and self.next >= 2) else None
+        return self._end(close, False) if last or (broken and self.trails and self.left <= 0.5 + 1e-9) else None
 
     def _end(self, r: float, hit: bool) -> dict:
         self.exit = r

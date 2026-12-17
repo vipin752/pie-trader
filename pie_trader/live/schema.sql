@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS option_candles (
     PRIMARY KEY (symbol, expiry, strike, opt, ts)
 );
 
+-- Open interest at the minute's end; 0 means not known.
+ALTER TABLE option_candles ADD COLUMN IF NOT EXISTS oi DOUBLE PRECISION NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS option_candles_by_day ON option_candles (symbol, ts);
 
 -- Every setup found, live or by replaying history, and how it ended.

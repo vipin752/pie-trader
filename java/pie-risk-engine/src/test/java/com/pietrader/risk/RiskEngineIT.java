@@ -112,9 +112,27 @@ class RiskEngineIT {
     void no_entry_on_expiry_day_and_the_stop_must_be_below_entry() {
         var c = good(client(200_000), TEN);
         refused(new TradeCandidate("exp" + UUID.randomUUID(), c.clientId(), "NIFTY", "26000 CE", c.qty(), LOT, c.entryPremium(),
-            c.stopPremium(), c.targetPremium(), TEN.toLocalDate(), TEN), "expiry day");
+            c.stopPremium(), c.targetPremium(), TEN.toLocalDate(), TEN), "only a 1:10 trade is allowed");
         refused(trade(c.clientId(), 6, 0, 15, TEN), "stop must be below");
         refused(trade(c.clientId(), 6, -5, 15, TEN), "stop must be below");
+    }
+
+    @Test
+    void a_one_to_ten_trade_needs_ten_lots_and_more_money_but_less_on_expiry_day() {
+        var day = TEN.toLocalDate();
+        refused(tenth(299_999, 10, day.plusDays(5)), "needs ₹300000 approved");
+        refused(tenth(199_999, 10, day), "needs ₹200000 approved");
+        refused(tenth(500_000, 9, day), "needs 10 lots");
+        assertThat(engine.approve(tenth(300_000, 10, day.plusDays(5))).allowed()).isTrue();
+        assertThat(engine.approve(tenth(200_000, 10, day)).allowed()).as("the only trade allowed on expiry day").isTrue();
+        var today = engine.today(client(200_000), TEN).orElseThrow();
+        assertThat(today.tenLotsFromInr()).isEqualByComparingTo("300000");
+        assertThat(today.tenLotsFromOnExpiryInr()).isEqualByComparingTo("200000");
+    }
+
+    private TradeCandidate tenth(double approved, int lots, LocalDate expiry) {
+        return new TradeCandidate(UUID.randomUUID().toString(), client(approved), "NIFTY", "26000 CE", lots * LOT, LOT,
+            inr(50), inr(46), inr(90), expiry, TEN);
     }
 
     @Test

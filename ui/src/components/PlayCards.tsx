@@ -85,6 +85,12 @@ const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
       ) : (
         <p className="text-sm">Not traded: {card.reason}</p>
       )}
+      {card.option_detail?.delta != null && (
+        <p className="text-xs">
+          Delta {card.option_detail.delta} · gamma {card.option_detail.gamma} · time costs ₹{Math.abs(card.option_detail.theta_hour ?? 0)} an hour · IV {card.option_detail.iv}%
+          {card.option_detail.pcr != null && ` · put to call ratio ${card.option_detail.pcr} · writers moved ${Math.abs(card.option_detail.writers ?? 0)}% towards ${(card.option_detail.writers ?? 0) > 0 ? 'calls' : 'puts'}`}
+        </p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[3, 6, 10].map((n) => {
           const offered = detail.plays.includes(n);
@@ -93,6 +99,7 @@ const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
           return (
             <div key={n} className={`rounded-lg border p-3 text-sm space-y-1 ${n === card.play ? 'border-sky-500' : 'border-slate-200 dark:border-slate-700'}`}>
               <div className="font-semibold">1:{n}{card.targets?.[n] ? ` · target ${rupees(card.targets[n])}` : ''}</div>
+              {n > 3 && <div className="text-xs">{n === 6 ? '6 lots, from ₹2 lakh approved' : `10 lots, from ₹${card.expiry_day ? 2 : 3} lakh approved`}</div>}
               {!offered ? (
                 <div>No room to this target today.</div>
               ) : p ? (

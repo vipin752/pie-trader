@@ -13,7 +13,7 @@ from ..auto.candles import Candle
 from ..auto.options import OptionContract, bs_price
 from .context import Vix
 from .finder import Finder, FinderConfig, Setup
-from .options import MAX_RISK_PCT, strikes_to_try
+from .options import MAX_RISK_PCT, MIN_RISK_PCT, strikes_to_try
 from .plays import DAY_END, PLAYS, _Leg
 
 IV_PER_VIX = 0.9          # at-the-money weekly volatility against India VIX, from those three days
@@ -71,7 +71,9 @@ def _choose(s: Setup, vix: float, touched: float) -> Trade:
             reason = reason or "the option has not risen"
         elif (entry - stop) / entry * 100 > MAX_RISK_PCT:
             reason = reason or "the stop risks over 10% of the option price"
-        elif stop < entry:
+        elif (entry - stop) / entry * 100 < MIN_RISK_PCT:
+            reason = reason or "the stop is too close"
+        else:
             return Trade(s, c, entry, stop)
     return Trade(s, None, why_not=reason or "no room for a stop")
 

@@ -222,16 +222,22 @@ public class AngelTokenService {
         return symbolMap.getOrDefault(symbol.toUpperCase(), Collections.emptyList());
     }
 
-    /** The nearest expiry after today: no position is opened on an expiry day. */
+    /** The nearest expiry after today. Contracts that end today are used only when asked for by their date. */
     public Optional<LocalDate> getNearestExpiry(String symbol) {
         LocalDate today = LocalDate.now(INDIA);
         return getOptions(symbol).stream().map(AngelInstrument::getExpiryDate)
                 .filter(d -> d.isAfter(today)).min(Comparator.naturalOrder());
     }
 
-    /** Both options of the {@code eachSide} listed strikes below and above the one nearest to {@code price}, for the nearest expiry. */
+    /** Both options of the {@code eachSide} listed strikes below and above the one nearest to {@code price},
+     *  for the nearest expiry, and on an expiry day also for the contracts that end today. */
     public List<String> optionsAround(String symbol, double price, int eachSide) {
-        LocalDate expiry = getNearestExpiry(symbol).orElse(null);
+        List<String> around = new ArrayList<>(optionsAround(symbol, price, eachSide, LocalDate.now(INDIA)));
+        getNearestExpiry(symbol).ifPresent(next -> around.addAll(optionsAround(symbol, price, eachSide, next)));
+        return around;
+    }
+
+    private List<String> optionsAround(String symbol, double price, int eachSide, LocalDate expiry) {
         TreeMap<Integer, List<String>> byStrike = new TreeMap<>();
         for (AngelInstrument o : getOptions(symbol))
             if (o.getExpiryDate().equals(expiry)) byStrike.computeIfAbsent(o.getStrikePrice(), k -> new ArrayList<>()).add(o.getToken());

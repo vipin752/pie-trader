@@ -61,8 +61,16 @@ public class RiskEngineService {
         if (lots > rules.maxLots()) {
             why.add("%d lots is above the maximum of %d.".formatted(lots, rules.maxLots()));
         }
-        if (rules.noExpiryDayEntries() && !c.expiry().isAfter(c.now().toLocalDate())) {
-            why.add("No new positions in a contract on its expiry day.");
+        if (c.isOneToTen()) {
+            BigDecimal needed = c.onExpiryDay() ? rules.tenLotsFromOnExpiry() : rules.tenLotsFrom();
+            if (approved.compareTo(needed) < 0) {
+                why.add("A 1:10 trade needs ₹%.0f approved.".formatted(needed));
+            }
+            if (lots < 10) {
+                why.add("A 1:10 trade needs 10 lots.");
+            }
+        } else if (rules.noExpiryDayEntries() && c.onExpiryDay()) {
+            why.add("On a contract's expiry day only a 1:10 trade is allowed.");
         }
 
         if (!rules.canEnterAt(c.now())) {
@@ -78,8 +86,7 @@ public class RiskEngineService {
         if (c.entryPremium().subtract(c.stopPremium()).compareTo(widest) > 0) {
             why.add("The stop risks more than %s%% of the option price.".formatted(rules.maxStopPct().toPlainString()));
         }
-        BigDecimal reward = c.targetPremium().subtract(c.entryPremium()).multiply(BigDecimal.valueOf(c.qty()));
-        if (reward.compareTo(c.risk().multiply(BigDecimal.valueOf(rules.minRiskReward()))) < 0) {
+        if (c.reward().compareTo(c.risk().multiply(BigDecimal.valueOf(rules.minRiskReward()))) < 0) {
             why.add("Risk to reward is below 1:%.0f.".formatted(rules.minRiskReward()));
         }
 
@@ -129,7 +136,8 @@ public class RiskEngineService {
     }
 
     public record Today(BigDecimal approvedInr, BigDecimal dailyLossLimitInr, BigDecimal realisedInr, BigDecimal openRiskInr,
-                        int trades, int maxTrades, int lots, Map<String, Long> coolingDownMinutes) {}
+                        int trades, int maxTrades, int lots,
+                        BigDecimal tenLotsFromInr, BigDecimal tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes) {}
 
     @Transactional(readOnly = true)
     public Optional<Today> today(String clientId, LocalDateTime now) {
@@ -140,7 +148,7 @@ public class RiskEngineService {
             return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getPnlInr),
                 sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
-                rules.maxTradesPerDay(), rules.lotsFor(a.getApprovedInr()), coolingDown(closed, now));
+                rules.maxTradesPerDay(), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now));
         });
     }
 

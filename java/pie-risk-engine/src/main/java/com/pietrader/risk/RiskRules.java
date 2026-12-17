@@ -25,6 +25,8 @@ public record RiskRules(
     @Positive int minLots,
     @Positive BigDecimal largeAmountFrom,
     @Positive int largeAmountMinLots,
+    @Positive BigDecimal tenLotsFrom,
+    @Positive BigDecimal tenLotsFromOnExpiry,
     @Positive int maxLots,
     @Positive int maxTradesPerDay,
     @Positive int maxConsecutiveLosses,

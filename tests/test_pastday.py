@@ -13,7 +13,8 @@ from pie_trader.auto.candles import Candle
 from pie_trader.auto.options import OptionContract, bs_price
 from pie_trader.live import past_prices
 from pie_trader.live.pastday import CHARGES, _hindsight, follow, review
-from pie_trader.live.plays import PLAYS
+from pie_trader.live.context import session
+from pie_trader.live.options import OptionCandle
 
 T = dt.datetime(2026, 7, 24, 9, 25)
 
@@ -55,8 +56,8 @@ def test_hindsight_never_sells_before_it_buys():
 
 class Memory:
     """Index candles, and option prices worked out from them."""
-    def __init__(self, candles, change_after=None):
-        self.index = candles
+    def __init__(self, candles, days_left=4, oi=1):
+        self.index, self.days_left, self.oi = candles, days_left, oi
 
     def candles(self, symbol, since=None):
         return [c for c in self.index if since is None or c.ts >= since] if symbol == "NIFTY" else []
@@ -65,7 +66,7 @@ class Memory:
         return {}
 
     def option_day(self, symbol, day):
-        out, e = {}, day + dt.timedelta(days=4)
+        out, e = {}, day + dt.timedelta(days=self.days_left)
         today = [c for c in self.index if c.ts.date() == day]
         middle = round(today[0].open / 50) * 50
         for k in range(middle - 500, middle + 501, 50):
@@ -75,7 +76,11 @@ class Memory:
                 out[c] = {}
                 for m in today:
                     o, a, b, x = p(m.open, m.ts), p(m.high, m.ts), p(m.low, m.ts), p(m.close, m.ts)
-                    out[c][m.ts] = Candle(m.ts, o, max(o, a, b, x), min(o, a, b, x), x)
+                    minute = (m.ts - today[0].ts).seconds // 60
+                    # Writers follow the trend of that day: puts are written when it rises.
+                    up = today[-1].close > today[0].open
+                    oi = 100_000 + minute * (900 if (opt == "PE") == up else 100)
+                    out[c][m.ts] = OptionCandle(m.ts, o, max(o, a, b, x), min(o, a, b, x), x, oi=oi * self.oi)
         return out
 
 
@@ -94,14 +99,31 @@ def test_every_past_trade_follows_the_rules(checked):
         strike, side = t["option"].split()
         assert side == t["side"] == r["side"] and t["at"][11:16] >= "09:20"
         x = t["trade"]
-        assert x["risk"] <= 0.1001 * x["cost"] + 1 and x["ended"][:10] == d.isoformat() and x["lots"] == 3
+        assert 0.0599 * x["cost"] - 1 <= x["risk"] <= 0.1001 * x["cost"] + 1 and x["ended"][:10] == d.isoformat() and x["lots"] == 3
         assert [s["at"] for s in x["steps"]] == sorted(s["at"] for s in x["steps"])
     for r in days.values():
         done = [t for t in r["trades"] if "trade" in t]
-        assert all(b["at"] >= a["trade"]["ended"] for a, b in zip(done, done[1:])) and len(done) <= 3
+        assert all(b["at"] >= a["trade"]["ended"] for a, b in zip(done, done[1:]))
+        parts = [session(dt.datetime.fromisoformat(t["at"]).time()) for t in done]
+        assert None not in parts and len(parts) == len(set(parts))       # one trade per session
+        assert all(abs(t["writers"]) > 1 for t in done)
         assert r["result"] == sum(t["trade"]["result"] for t in done)
         assert all("trade" in t or t["reason"] for t in r["trades"])
         json.dumps(r)
+
+
+def test_on_expiry_day_only_a_1_to_10_trade_with_known_open_interest(checked):
+    cs, days = checked
+    seen = []
+    for d in days:
+        for t in review(Memory(cs, days_left=0), "NIFTY", d)["trades"]:
+            if "trade" in t:
+                seen.append(t)
+                assert t["trade"]["play"] == 10 and t["trade"]["lots"] == 10 and 10 in t["plays"]
+        assert not any("trade" in t for t in review(Memory(cs, days_left=0, oi=0), "NIFTY", d)["trades"]) or not seen
+        if len(seen) >= 2:
+            break
+    assert seen
 
 
 def test_a_past_day_never_sees_the_next_one(checked):
@@ -137,12 +159,12 @@ def test_expiry_moves_back_on_a_holiday():
 
 def test_a_series_that_follows_the_market_is_split_by_strike():
     at = lambda h, m: int((dt.datetime(2026, 7, 24, h, m) - dt.datetime(1970, 1, 1)).total_seconds()) - 19800
-    s = {"timestamp": [at(9, 15), at(9, 16), at(15, 30)], "strike": [23800, 23850, 23850], "open": [100, 80, 1], "high": [110, 85, 1], "low": [95, 78, 1], "close": [105, 82, 1]}
+    s = {"timestamp": [at(9, 15), at(9, 16), at(15, 30)], "strike": [23800, 23850, 23850], "open": [100, 80, 1], "high": [110, 85, 1], "low": [95, 78, 1], "close": [105, 82, 1], "oi": [7000, 8000, 1]}
     raw = gzip.compress(json.dumps({"index": "NIFTY", "series": {"ATM_CALL": s, "ATM_PUT": {"timestamp": [1], "strike": []}}}).encode())
     days = {dt.date(2026, 7, 24), dt.date(2026, 7, 28)}
     rows = past_prices.option_candles(raw, days)
-    assert [(c.strike, c.opt, c.expiry, k.ts.time(), k.close) for c, k in rows] == [
-        (23800, "CE", dt.date(2026, 7, 28), dt.time(9, 15), 105), (23850, "CE", dt.date(2026, 7, 28), dt.time(9, 16), 82)]
+    assert [(c.strike, c.opt, c.expiry, k.ts.time(), k.close, k.oi) for c, k in rows] == [
+        (23800, "CE", dt.date(2026, 7, 28), dt.time(9, 15), 105, 7000), (23850, "CE", dt.date(2026, 7, 28), dt.time(9, 16), 82, 8000)]
 
     tar = io.BytesIO()
     with tarfile.open(fileobj=tar, mode="w") as t:

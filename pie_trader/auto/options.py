@@ -77,16 +77,18 @@ def _ncdf(x):
 
 
 def bs_price(spot: float, c: OptionContract, now: dt.datetime, iv: float, r: float = 0.065) -> float:
+    return max(round(bs_exact(spot, c, now, iv, r) * 20) / 20, 0.05)  # tick 0.05
+
+
+def bs_exact(spot: float, c: OptionContract, now: dt.datetime, iv: float, r: float = 0.065) -> float:
     t_end = dt.datetime.combine(c.expiry, EXPIRY_CLOSE)
     T = max((t_end - now).total_seconds(), 60) / (365 * 86400)
     K = c.strike
     d1 = (math.log(spot / K) + (r + iv * iv / 2) * T) / (iv * math.sqrt(T))
     d2 = d1 - iv * math.sqrt(T)
     if c.opt == "CE":
-        p = spot * _ncdf(d1) - K * math.exp(-r * T) * _ncdf(d2)
-    else:
-        p = K * math.exp(-r * T) * _ncdf(-d2) - spot * _ncdf(-d1)
-    return max(round(p * 20) / 20, 0.05)  # tick 0.05
+        return spot * _ncdf(d1) - K * math.exp(-r * T) * _ncdf(d2)
+    return K * math.exp(-r * T) * _ncdf(-d2) - spot * _ncdf(-d1)
 
 
 def size_lots(entry_prem: float, stop_prem: float, lot: int, risk_inr: float, max_lots: int,

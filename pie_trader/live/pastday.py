@@ -9,24 +9,19 @@ import datetime as dt
 from collections import Counter
 
 from ..auto.options import UNDERLYINGS, OptionContract, bs_price
-from .context import Vix
+from .context import Vix, session
 from .finder import Finder
-from .options import MAX_RISK_PCT, implied_volatility, strikes_to_try
-from .plays import DAY_END, PLAYS, _Leg
+from .options import MAX_RISK_PCT, MIN_RISK_PCT, WRITERS_MINUTES, implied_volatility, strikes_to_try, writers, writers_refuse
+from .plays import DAY_END, LOTS, PLAYS, _Leg
 
 WARM_UP = dt.timedelta(days=120)
 CHARGES = 1.0    # ₹ per unit, buying and selling together: an estimate
 MINUTE = dt.timedelta(minutes=1)
-MAX_TRADES = 3   # max-trades-per-day in the Risk Engine
-
-
-def lots_for(play: int) -> int:
-    return 3 if play == 3 else 6
 
 
 def follow(chart: dict, start: dt.datetime, entry: float, stop: float, play: int, lot: int, broken: set) -> dict:
     """The trade minute by minute. `chart`: minute → option candle. `broken`: minutes whose close broke the 3-minute trail."""
-    leg, risk, lots = _Leg(PLAYS[play], play > 3), entry - stop, lots_for(play)
+    leg, risk, lots = _Leg(PLAYS[play], play > 3), entry - stop, LOTS[play]
     at = lambda r: round(entry + r * risk, 2)
     steps, t, last = [{"at": start.isoformat(), "what": f"Buy {lots} lots", "price": entry}], start, entry
     while True:
@@ -72,7 +67,19 @@ def _buy(setup, contract: OptionContract, chart: dict) -> tuple[float, float] | 
     if stop >= c.open:
         return "no room for a stop"
     risk = (c.open - stop) / c.open * 100
-    return f"the stop risks {risk:.1f}% of its price; the most allowed is {MAX_RISK_PCT:.0f}%" if risk > MAX_RISK_PCT else (c.open, stop)
+    if risk > MAX_RISK_PCT:
+        return f"the stop risks {risk:.1f}% of its price; the most allowed is {MAX_RISK_PCT:.0f}%"
+    if risk < MIN_RISK_PCT:
+        return f"the stop is only {risk:.1f}% away; ordinary movement would hit it"
+    return c.open, stop
+
+
+def _writers(charts: dict, spot: float, at: dt.datetime):
+    """From candles that ended by `at`."""
+    last, then = at - MINUTE, at - MINUTE * (WRITERS_MINUTES + 1)
+    first = dt.datetime.combine(at.date(), dt.time(9, 15))
+    oi = lambda t: {k: c[t].oi for k, c in charts.items() if t in c}
+    return writers(spot, oi(max(then, first)), oi(last))
 
 
 def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: str | None = None) -> dict:
@@ -97,26 +104,37 @@ def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: s
     plan, lot = finder.plan, UNDERLYINGS[symbol].lot
 
     charts = store.option_day(symbol, day)                      # contract → minute → candle
-    expiry = min((k.expiry for k in charts if k.expiry > day), default=None)
+    expiry = min((k.expiry for k in charts if k.expiry >= day), default=None)
     charts = {(k.strike, k.opt): v for k, v in charts.items() if k.expiry == expiry}
     contract = lambda k, side: OptionContract(symbol, expiry, k, side)
 
-    trades, free_from = [], None
+    expiry_day, main = expiry == day, 10 if expiry == day else 3
+    trades, free_from, used = [], None, set()
     for s in setups:
         card = {"at": s.found_at.isoformat(), "side": s.side, "kind": s.kind, "score": s.score, "index": round(s.entry, 2),
                 "index_stop": round(s.stop, 2), "pattern": (s.context or {}).get("pattern"), "evidence": s.evidence, "plays": s.plays}
         trades.append(card)
         if strike is not None and opt == s.side and (strike, opt) in charts:
             got = _buy(s, contract(strike, opt), charts[strike, opt])
-            card["yours"] = {"reason": got} if isinstance(got, str) else follow(charts[strike, opt], s.found_at, *got, 3, lot, broken[s.side])
+            card["yours"] = {"reason": got} if isinstance(got, str) else follow(charts[strike, opt], s.found_at, *got, main, lot, broken[s.side])
         if not charts:
             card["reason"] = "No option prices are stored for that day."
             continue
         if free_from and s.found_at < free_from:
             card["reason"] = "An earlier trade was still open."
             continue
-        if sum("trade" in t for t in trades) >= MAX_TRADES:
-            card["reason"] = f"{MAX_TRADES} trades were already taken."
+        part = session(s.found_at.time())
+        if part in used:
+            card["reason"] = "This session already had its trade."
+            continue
+        if expiry_day and 10 not in s.plays:
+            card["reason"] = "Expiry day: only a 1:10 trade is allowed, and there was no room for one."
+            continue
+        seen = _writers(charts, s.entry, s.found_at)
+        card |= {"pcr": seen and round(seen.pcr, 2), "writers": seen and round(seen.shift * 100, 1)}
+        why = writers_refuse(seen, s.side, expiry_day)
+        if why:
+            card["reason"] = why
             continue
         for k in strikes_to_try(s, [k for k, side in charts if side == s.side]):
             got = _buy(s, contract(k, s.side), charts[k, s.side])
@@ -124,16 +142,17 @@ def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: s
                 card.setdefault("reason", f"{k:g} {s.side}: {got}.")
                 continue
             card.pop("reason", None)
-            # 1:3 for every client; the bigger plays only where there was room for them.
-            card |= {"option": f"{k:g} {s.side}", "trade": follow(charts[k, s.side], s.found_at, *got, 3, lot, broken[s.side]),
-                     "bigger": [follow(charts[k, s.side], s.found_at, *got, n, lot, broken[s.side]) for n in s.plays if n > 3]}
+            # 1:3 for every client, 1:10 on expiry day; the bigger plays only where there was room for them.
+            card |= {"option": f"{k:g} {s.side}", "trade": follow(charts[k, s.side], s.found_at, *got, main, lot, broken[s.side]),
+                     "bigger": [follow(charts[k, s.side], s.found_at, *got, n, lot, broken[s.side]) for n in s.plays if n > 3 and n != main]}
+            used.add(part)
             free_from = dt.datetime.fromisoformat(card["trade"]["ended"])
             break
         else:
             card.setdefault("reason", "No strike in the money had a price.")
 
     r2 = lambda x: None if x is None else round(x, 2)
-    out = {"symbol": symbol, "day": day.isoformat(), "lot": lot, "expiry": expiry and expiry.isoformat(),
+    out = {"symbol": symbol, "day": day.isoformat(), "lot": lot, "expiry": expiry and expiry.isoformat(), "expiry_day": expiry_day,
            "side": plan.side(), "opening": plan.opening(), "bias": dict(finder.flow.bias), "quiet": plan.quiet,
            "open": r2(plan.open), "high": r2(plan.box[0]), "low": r2(plan.box[1]), "close": r2(today[-1].close),
            "yesterday": plan.before and [r2(x) for x in plan.before], "higher_high": r2(plan.higher_high), "lower_low": r2(plan.lower_low),

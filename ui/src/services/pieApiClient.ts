@@ -90,6 +90,8 @@ export interface PlayCard {
     entry?: number;
     stop?: number;
     play?: number;
+    expiry_day?: boolean;
+    option_detail?: { delta?: number; gamma?: number; theta_hour?: number; iv?: number; pcr?: number | null; writers?: number | null };
     targets?: Record<string, number>;
     probability: {
       history: number;
@@ -115,13 +117,16 @@ export interface PastTrade {
   side: 'CE' | 'PE';
   option?: string;
   reason?: string;
+  pcr?: number | null;
+  /** Option writers' shift in 30 minutes, % of the open interest: above 0 supports calls. */
+  writers?: number | null;
   trade?: PastResult;
   bigger?: PastResult[];
   /** The same entry on the strike the user asked about. */
   yours?: Partial<PastResult> & { reason?: string };
 }
 export interface PastDay {
-  symbol: string; day: string; side: 'CE' | 'PE' | null;
+  symbol: string; day: string; expiry_day: boolean; side: 'CE' | 'PE' | null;
   open: number; high: number; low: number; close: number;
   yesterday: [number, number] | null; higher_high: number | null; lower_low: number | null;
   trades: PastTrade[];

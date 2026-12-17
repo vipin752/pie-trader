@@ -7,7 +7,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 from ..auto.candles import Candle
-from .context import Vix
+from .context import Vix, session
 from .finder import Finder, Setup
 from .options import OptionBook
 from .plays import Outcome, choose_play, probabilities
@@ -52,6 +52,7 @@ class Intelligence:
         self.vix: tuple[dt.datetime, float] | None = None
         self.minute: Candle | None = None
         self.running: list[Outcome] = []
+        self.traded_in: set = set()   # (day, session) that had a trade
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -66,6 +67,11 @@ class Intelligence:
                 self.finder.on_candle(c)
             self.last = recent[-1].ts if recent else None
             self.outcomes = self.store.outcomes(self.symbol)
+            # One trade per session, also after a restart.
+            for c in self.store.cards(self.symbol, self.clock().date()):
+                if (c["card"] or {}).get("traded"):
+                    at = dt.datetime.fromisoformat(c["found_at"])
+                    self.traded_in.add((at.date(), session(at.time())))
             log.info("%s: %d candles read, %d finished setups in history", self.symbol, len(recent), len(self.outcomes))
 
     def on_history(self, candles: list[Candle], last: bool) -> None:
@@ -95,9 +101,9 @@ class Intelligence:
             if self.minute and self.clock() >= self.minute.ts + dt.timedelta(minutes=1, seconds=2):
                 self._close_minute()
 
-    def on_option_price(self, expiry: dt.date, strike: float, opt: str, ltp: float, bid: float, ask: float, at: dt.datetime) -> None:
+    def on_option_price(self, expiry: dt.date, strike: float, opt: str, ltp: float, bid: float, ask: float, at: dt.datetime, oi: float = 0) -> None:
         with self.lock:
-            self.book.on_tick(self.symbol, expiry, strike, opt, ltp, bid, ask, at)
+            self.book.on_tick(self.symbol, expiry, strike, opt, ltp, bid, ask, at, oi)
 
     def on_vix(self, value: float, at: dt.datetime) -> None:
         if value > 0:
@@ -143,14 +149,16 @@ class Intelligence:
         now = self.clock()
         self.running.append(Outcome(s))
         prob = probabilities(self.outcomes, s.score)
-        pick, reason = self.book.pick(s, now)
+        part = s.found_at.date(), session(s.found_at.time())
+        pick, reason = (None, "This session already had its trade.") if part in self.traded_in else self.book.pick(s, now)
         card = {"probability": prob, "plays": s.plays, "traded": False, "reason": reason,
                 "valid_until": (s.found_at + VALID_FOR).isoformat()}
         if pick:
-            play = choose_play(s.plays, prob)
+            play = 10 if pick.expiry_day else choose_play(s.plays, prob)
+            self.traded_in.add(part)
             risk = pick.entry - pick.stop
             card |= {"traded": True, "option": f"{pick.contract.strike:g} {pick.contract.opt}", "expiry": pick.contract.expiry.isoformat(),
-                     "entry": pick.entry, "stop": pick.stop, "play": play,
+                     "entry": pick.entry, "stop": pick.stop, "play": play, "expiry_day": pick.expiry_day, "option_detail": pick.detail,
                      "targets": {str(n): round(pick.entry + n * risk, 2) for n in s.plays}}
         self.store.save_setup("live", s, card=card)
         log.info("%s setup %s score %d: %s", self.symbol, s.side, s.score, reason or f"1:{card['play']} plan sent")

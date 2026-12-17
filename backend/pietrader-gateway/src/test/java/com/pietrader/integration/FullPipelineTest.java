@@ -59,6 +59,7 @@ class FullPipelineTest {
     private LiveStrikes strikes;
     /** What the engine says this client trades; 0: no amount approved. */
     private volatile int lots = 6;
+    private volatile int approved = 250_000;
     private AngelWebSocketClient feed;
     private AlertProducer alerts;
     private SquareOffService squareOff;
@@ -74,7 +75,7 @@ class FullPipelineTest {
         engine = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         engine.createContext("/", x -> {
             if (x.getRequestURI().getPath().endsWith("today")) {
-                byte[] today = ("{\"lots\":" + lots + "}").getBytes();
+                byte[] today = ("{\"lots\":" + lots + ",\"approvedInr\":" + approved + ",\"tenLotsFromInr\":300000,\"tenLotsFromOnExpiryInr\":200000}").getBytes();
                 x.getResponseHeaders().add("Content-Type", "application/json");
                 x.sendResponseHeaders(lots == 0 ? 404 : 200, today.length);
                 x.getResponseBody().write(today);
@@ -120,6 +121,7 @@ class FullPipelineTest {
         // 23000 PE is listed for every expiry, 23050 PE only for the nearest one
         when(tokens.findOption("NIFTY", 23000, "PE", null)).thenReturn(Optional.of(contract(3)));
         when(tokens.findOption("NIFTY", 23000, "PE", LocalDate.now(INDIA).plusDays(3))).thenReturn(Optional.of(contract(3)));
+        when(tokens.findOption("NIFTY", 23000, "PE", LocalDate.now(INDIA))).thenReturn(Optional.of(contract(0)));
         when(tokens.findOption("NIFTY", 23050, "PE", null)).thenReturn(Optional.of(listed("near2", 3)));
         when(tokens.getTokenInfo("near2")).thenReturn(listed("near2", 3));
         var indices = new WatchedIndices(new MockEnvironment().withProperty("angel.watch.symbols", "NIFTY").withProperty("trading.lot-size.NIFTY", "65"));
@@ -145,7 +147,7 @@ class FullPipelineTest {
         consumer = new TradePlanConsumer(orchestrator);
     }
 
-    private static AngelInstrument contract(int days) { return listed("near", days); }
+    private static AngelInstrument contract(int days) { return listed(days == 0 ? "today" : "near", days); }
 
     private static AngelInstrument listed(String token, int days) {
         var c = new AngelInstrument();
@@ -164,6 +166,8 @@ class FullPipelineTest {
     }
 
     private String planId;
+    /** Days from today to the plan's expiry. */
+    private int planExpiry = 3;
 
     /** Entry 50, stop 45: 1R is 5 rupees, 1,950 for 6 lots. */
     private String plan(int play) { return plan(play, 50, 45, 5); }
@@ -172,7 +176,7 @@ class FullPipelineTest {
         planId = UUID.randomUUID().toString();
         return """
             {"planId":"%s","symbol":"NIFTY","option":"23000 PE","expiry":"%s","entry":%s,"stop":%s,"play":%d,"score":75,"validUntil":"%s"}"""
-            .formatted(planId, LocalDate.now(INDIA).plusDays(3), entry, stop, play, LocalDateTime.now(INDIA).plusMinutes(minutesLeft));
+            .formatted(planId, LocalDate.now(INDIA).plusDays(planExpiry), entry, stop, play, LocalDateTime.now(INDIA).plusMinutes(minutesLeft));
     }
 
     private TradeState at(double price) {
@@ -236,26 +240,52 @@ class FullPipelineTest {
     }
 
     @Test
-    void play_1_to_6_and_1_to_10_book_three_then_two_then_one_lot() {
+    void play_1_to_6_books_three_then_two_then_one_lot() {
         price("near", 50);
         consumer.consume(plan(6));
         assertThat(at(60).getQuantity()).as("nothing is booked at 1:2").isEqualTo(390);
         assertThat(at(65).getQuantity()).isEqualTo(3 * 65);
         assertThat(at(74.9).getQuantity()).isEqualTo(3 * 65);
         assertThat(at(75).getQuantity()).as("1:5 → two lots").isEqualTo(65);
-        assertThat(at(75).getSl()).isEqualTo(55);
+        assertThat(at(75).getSl()).as("the stop stays at the buying price").isEqualTo(50);
         at(80);
         closedWith("TARGET_1_TO_6", 15 * 195 + 25 * 130 + 30 * 65);
+    }
 
-        reset(journal);
+    @Test
+    void play_1_to_10_has_ten_lots_and_books_three_five_one_one() {
+        approved = 300_000;
         price("near", 50);
         consumer.consume(plan(10));
-        assertThat(at(74).getQuantity()).isEqualTo(390);
-        assertThat(at(75).getSl()).as("1:5 → stop to 1:3").isEqualTo(65);
-        assertThat(at(89.9).getQuantity()).isEqualTo(3 * 65);
-        assertThat(at(90).getQuantity()).as("1:8 → two lots").isEqualTo(65);
-        at(65);
-        closedWith("STOP_IN_PROFIT", 25 * 195 + 40 * 130 + 15 * 65);
+        assertThat(calls.getFirst()).contains("\"qty\":650", "\"targetPremium\":100.00");
+        assertThat(at(55).getSl()).isEqualTo(50);
+        assertThat(at(65).getQuantity()).as("1:3 → three lots").isEqualTo(7 * 65);
+        assertThat(at(75).getQuantity()).as("1:5 → five lots").isEqualTo(2 * 65);
+        assertThat(at(90).getQuantity()).as("1:8 → one lot").isEqualTo(65);
+        assertThat(at(90).getSl()).isEqualTo(50);
+        at(100);
+        closedWith("TARGET_1_TO_10", 15 * 195 + 25 * 325 + 40 * 65 + 50 * 65);
+    }
+
+    @Test
+    void without_three_lakh_a_1_to_10_plan_is_traded_smaller() {
+        price("near", 50);
+        consumer.consume(plan(10)); // 2.5 lakh approved
+        assertThat(calls.getFirst()).contains("\"qty\":390", "\"targetPremium\":80.00");
+    }
+
+    @Test
+    void on_expiry_day_two_lakh_is_enough_for_1_to_10_and_less_is_refused_with_the_reason() {
+        planExpiry = 0;
+        price("today", 50);
+        approved = 200_000;
+        consumer.consume(plan(10));
+        assertThat(calls.getFirst()).contains("\"qty\":650", "\"expiry\":\"" + LocalDate.now(INDIA) + "\"");
+        assertThat(positions.hasActivePosition("NIFTY")).isTrue();
+        assertThat(risk.size(10, true).refusal()).isNull();
+        approved = 199_999;
+        assertThat(risk.size(10, true).refusal()).isEqualTo("A 1:10 trade today needs ₹200,000 approved; you approved ₹199,999.");
+        assertThat(risk.size(10, false)).isEqualTo(new RiskEngineClient.Size(6, 6, null));
     }
 
     @Test
@@ -310,9 +340,9 @@ class FullPipelineTest {
     @Test
     void one_part_is_always_left_for_the_target() {
         assertThat(PlayBook.steps(6, 6)).extracting(PlayBook.Step::lots).containsExactly(0, 3, 2);
-        assertThat(PlayBook.steps(10, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:5", "1:8");
+        assertThat(PlayBook.steps(10, 10)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:3", "1:5", "1:8");
         for (int play : List.of(3, 6, 10))
-            for (int n = play == 3 ? 3 : 6; n <= 10; n++)
+            for (int n = play; n <= 20; n++)
                 assertThat(PlayBook.steps(play, n).stream().mapToInt(PlayBook.Step::lots).sum()).isBetween(1, n - 1);
     }
 
@@ -444,9 +474,10 @@ class FullPipelineTest {
         closedWith("STOP_LOSS", -20 * 390);
         reset(journal);
         price("near", 50);
+        approved = 300_000;
         consumer.consume(plan(10));
         at(130);
-        closedWith("TARGET_1_TO_10", 80 * 390);
+        closedWith("TARGET_1_TO_10", 80 * 650);
     }
 
     @Test
@@ -507,7 +538,7 @@ class FullPipelineTest {
     @Test
     void the_plays_are_the_ones_python_measures() throws Exception {
         var file = mapper.readTree(java.nio.file.Path.of("../../contracts/plays.json").toFile());
-        assertThat(file.path("plays").size()).isEqualTo(2);
+        assertThat(file.path("plays").size()).isEqualTo(3);
         for (var size : file.path("plays").properties())
             for (var one : size.getValue().properties()) {
                 int play = Integer.parseInt(one.getKey()), lots = Integer.parseInt(size.getKey());
@@ -522,7 +553,9 @@ class FullPipelineTest {
                 assertThat(expected.get(steps.size()).get(0).asInt()).isEqualTo(play);
             }
         assertThat(PlayBook.playFor(10, 3)).isEqualTo(3);
-        assertThat(PlayBook.playFor(10, 6)).isEqualTo(10);
+        assertThat(PlayBook.playFor(10, 6)).isEqualTo(6);
+        assertThat(PlayBook.playFor(10, 10)).isEqualTo(10);
+        assertThat(PlayBook.playFor(3, 10)).isEqualTo(3);
     }
 
     /** Set PIE_TEST_RISK_URL and PIE_RISK_KEY to a running java/pie-risk-engine. */
