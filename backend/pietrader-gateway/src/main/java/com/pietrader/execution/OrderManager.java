@@ -72,7 +72,7 @@ public class OrderManager {
         int lotSize  = sizing.lotSize(req.getSymbol());
         var size     = riskEngine.size(play, !option.expiry().isAfter(LocalDate.now(INDIA)));
         if (size.refusal() != null) return refused(req, size.refusal());
-        int lots     = size.lots();
+        int lots     = plan == null && req.getLots() > 0 ? req.getLots() : size.lots();
         int quantity = lots * lotSize;
         play = size.play();
         BigDecimal entry  = BigDecimal.valueOf(option.ltp()).setScale(2, RoundingMode.HALF_UP);
@@ -89,7 +89,7 @@ public class OrderManager {
         BigDecimal target = entry.add(risk.multiply(BigDecimal.valueOf(play)));
 
         String refusal = riskEngine.refusal(new RiskEngineClient.Order(
-            req.getTradeId(), req.getSymbol(), req.getStrike(), quantity, lotSize, entry, stop, target, option.expiry()));
+            req.getTradeId(), req.getSymbol(), req.getStrike(), quantity, lotSize, entry, stop, target, option.expiry(), plan == null, req.getApprovalId()));
         if (refusal != null) return refused(req, refusal);
 
         OrderResponse resp = paper
@@ -115,6 +115,29 @@ public class OrderManager {
             .success(true).build();
     }
 
+    /** What a manual order would cost and could lose at the price now. */
+    public record Quote(String symbol, String strike, LocalDate expiry, double price, double stop, double target, int lots, int lotSize,
+                        double cost, double risk, int usualLots, double approvedInr, double dailyLossLimitInr, double lostTodayInr) {}
+
+    /** @throws IllegalStateException in words for the user, when there is no price or no approved amount. */
+    public Quote quote(String symbol, String strike, int lots) {
+        LiveOption option = strikes.waitForPrice(symbol, strike, null)
+            .orElseThrow(() -> new IllegalStateException(strikes.whyNoPrice(symbol, strike, null)));
+        RiskEngineClient.Today today;
+        try {
+            today = riskEngine.today();
+        } catch (RuntimeException e) {
+            today = null;
+        }
+        if (today == null) throw new IllegalStateException("The Risk Engine did not answer, or no amount is approved for PIE Trader yet.");
+        int usual = today.lots(), chosen = lots > 0 ? lots : usual, lotSize = sizing.lotSize(symbol);
+        double stop = round(option.ltp() * (1 - maxRiskPercent / 100)), risk = option.ltp() - stop, units = chosen * (double) lotSize;
+        return new Quote(symbol, strike, option.expiry(), option.ltp(), stop, round(option.ltp() + 3 * risk), chosen, lotSize,
+            round(option.ltp() * units), round(risk * units), usual, today.approvedInr(), today.dailyLossLimitInr(), Math.max(0, -today.realisedInr()));
+    }
+
+    private static double round(double v) { return Math.round(v * 100) / 100.0; }
+
     private Trade refused(TradeRequest req, String reason) {
         log.warn("⛔ [{}] No trade: {}", req.getSymbol(), reason);
         return Trade.builder()
@@ -132,5 +155,8 @@ public class OrderManager {
         private int                confidence;
         private TradeMode          mode;
         private TradePlan          plan;
+        /** By hand only; 0: the client's usual number. */
+        private int                lots;
+        private String             approvalId;
     }
 }

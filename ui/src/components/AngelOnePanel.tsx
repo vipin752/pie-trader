@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { pieApi, type LivePrices } from '../services/pieApiClient';
+import { pieApi, type LivePrices, type SavedBrokerLogin } from '../services/pieApiClient';
+import { OtpDialog } from './OtpDialog';
+import { inputClass } from './RegisterForm';
 
 const REFRESH_MS = 5_000;
 
@@ -7,8 +9,9 @@ const REFRESH_MS = 5_000;
 export const AngelOnePanel: React.FC = () => {
   const [status, setStatus] = useState<{ connected: boolean; clientId: string } | null>(null);
   const [live, setLive] = useState<LivePrices | null>(null);
-  const [totp, setTotp] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [login, setLogin] = useState<SavedBrokerLogin | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [askCode, setAskCode] = useState(false);
   const [error, setError] = useState('');
 
   const loadStatus = useCallback(async () => {
@@ -21,6 +24,7 @@ export const AngelOnePanel: React.FC = () => {
     }
   }, []);
   useEffect(() => void loadStatus(), [loadStatus]);
+  useEffect(() => void pieApi.getSavedLogin().then(setLogin).catch(() => undefined), []);
 
   const connected = status?.connected === true;
   useEffect(() => {
@@ -50,21 +54,6 @@ export const AngelOnePanel: React.FC = () => {
     };
   }, [connected]);
 
-  const connect = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      await pieApi.connectBroker(totp);
-      await loadStatus();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Angel One did not accept the code.');
-    } finally {
-      setTotp('');
-      setBusy(false);
-    }
-  };
-
   return (
     <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -85,26 +74,39 @@ export const AngelOnePanel: React.FC = () => {
           )}
         </p>
       )}
+      {login && (editing || !login.saved) && (
+        <LoginDetails
+          saved={login}
+          onSaved={(next) => {
+            setLogin(next);
+            setEditing(false);
+          }}
+        />
+      )}
+      {login?.saved && !editing && (
+        <p className="text-sm">
+          Saved: client code {login.clientCode}, PIN ••••{login.hasApiKey ? ', API key ••••' : ', API key from the server settings'}{' '}
+          <button type="button" onClick={() => setEditing(true)} className="min-h-[44px] px-2 underline cursor-pointer">Change</button>
+          <button type="button" onClick={() => void pieApi.forgetBrokerLogin().then(setLogin).catch((err: Error) => setError(err.message))} className="min-h-[44px] px-2 underline cursor-pointer">Delete</button>
+        </p>
+      )}
       {status && !connected && (
-        <form onSubmit={connect} className="flex flex-wrap items-end gap-3">
-          <label className="text-xs font-medium text-slate-600 dark:text-slate-300 space-y-1.5">
-            <span className="block">6-digit code from your authenticator app</span>
-            <input
-              value={totp}
-              onChange={(e) => setTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              className="min-h-[44px] w-40 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] text-sm font-mono text-slate-900 dark:text-white"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={busy || totp.length !== 6}
-            className="min-h-[44px] px-5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
-          >
-            {busy ? 'Connecting...' : 'Connect'}
-          </button>
-        </form>
+        <button type="button" onClick={() => setAskCode(true)} className="min-h-[44px] px-5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-sm font-semibold cursor-pointer">
+          Connect Angel One
+        </button>
+      )}
+      {askCode && (
+        <OtpDialog
+          title="Connect Angel One"
+          label="6-digit code from your authenticator app"
+          action="Connect"
+          onClose={() => setAskCode(false)}
+          onSubmit={async (code) => {
+            await pieApi.connectBroker(code);
+            setAskCode(false);
+            await loadStatus();
+          }}
+        />
       )}
       {live && (
         <>
@@ -120,10 +122,49 @@ export const AngelOnePanel: React.FC = () => {
           </dl>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Last traded price from Angel One, checked at {new Date(live.fetchedAt).toLocaleTimeString('en-IN')}. After
-            15:30 this is the closing price. Only you can see it, and no orders can be placed here.
+            15:30 this is the closing price. Only you can see it.
           </p>
         </>
       )}
     </section>
+  );
+};
+
+const LoginDetails: React.FC<{ saved: SavedBrokerLogin; onSaved: (next: SavedBrokerLogin) => void }> = ({ saved, onSaved }) => {
+  const [form, setForm] = useState({ clientCode: '', pin: '', apiKey: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      onSaved(await pieApi.saveBrokerLogin(form));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The details could not be saved.');
+      setBusy(false);
+    }
+  };
+  const field = (key: keyof typeof form, label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <label className="block text-sm space-y-1.5">
+      <span>{label}</span>
+      <input {...props} value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} className={inputClass} />
+    </label>
+  );
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <p className="text-sm">Encrypted in your browser and stored encrypted. The 6-digit code is asked each time and never stored.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {field('clientCode', 'Client code', { required: true, autoComplete: 'off', placeholder: saved.clientCode || 'A123456' })}
+        {field('pin', 'PIN', { required: true, type: 'password', inputMode: 'numeric', autoComplete: 'off', maxLength: 6 })}
+        {field('apiKey', saved.hasApiKey ? 'SmartAPI key (empty keeps the saved one)' : 'SmartAPI key (optional)', { type: 'password', autoComplete: 'off' })}
+      </div>
+      {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
+      <button type="submit" disabled={busy} className="min-h-[44px] px-5 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold cursor-pointer disabled:opacity-60">
+        {busy ? 'Saving…' : 'Save securely'}
+      </button>
+    </form>
   );
 };

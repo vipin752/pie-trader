@@ -243,6 +243,7 @@ def start_background_services():
 
     # The chart engine creates the database tables, so it starts before anything that saves.
     chart.start()
+    chart.start_news()
     Thread(target=start_history_consumer, name="HistoryConsumer", daemon=True).start()
 
     # 1. Position feedback from Java (must start before analytics loop)
@@ -326,6 +327,15 @@ def plays(symbol: str):
     result = chart.plays(symbol)
     if result is None:
         raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
+
+
+@app.get("/news")
+def news():
+    """Latest headlines, and what FII and DII did in the last sessions."""
+    result = chart.news()
+    if result is None:
+        raise HTTPException(status_code=503, detail="The chart engine is not ready")
     return result
 
 

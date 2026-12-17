@@ -58,7 +58,16 @@ public class AngelLoginController {
         @Schema(example = "1234", description = "Angel One PIN. Used once, never saved") String pin,
         @Schema(example = "123456", description = "6-digit code from your authenticator app") String totp,
         @Schema(example = "", description = "Instead of the three above: the whole browser address after logging in on loginPage (see GET /api/broker/status)")
-        String loginPageAddress) {}
+        String loginPageAddress,
+        @Schema(example = "", description = "SmartAPI key. Left out: the one in .env") String apiKey) {
+
+        public LoginRequest(String clientCode, String pin, String totp, String loginPageAddress) {
+            this(clientCode, pin, totp, loginPageAddress, null);
+        }
+
+        /** So that no log can show the PIN or the key. */
+        @Override public String toString() { return "LoginRequest[hidden]"; }
+    }
 
     @PostMapping("/login")
     @Operation(summary = "Connect Angel One. Its token stays in the gateway and every later broker call uses it")
@@ -76,16 +85,21 @@ public class AngelLoginController {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "TOTP must be exactly 6 digits"));
         if (code == null || code.equals("NA") || pin == null || pin.equals("NA"))
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Send clientCode and pin, or set them in .env"));
+        String before = sessionManager.useApiKey(body.apiKey());
         return connect(() -> {
             if (startupRunner.isPresent()) {
                 startupRunner.get().connect(code, pin, totp);
             } else {
                 sessionManager.login(code, pin, totp);
             }
-        });
+        }, () -> sessionManager.useApiKey(before));
     }
 
     private ResponseEntity<Map<String, Object>> connect(Runnable login) {
+        return connect(login, () -> {});
+    }
+
+    private ResponseEntity<Map<String, Object>> connect(Runnable login, Runnable onFailure) {
         try {
             login.run();
             return ResponseEntity.ok(Map.of(
@@ -94,6 +108,7 @@ public class AngelLoginController {
                 "wsConnected", startupRunner.isPresent()
             ));
         } catch (Exception e) {
+            onFailure.run();
             log.error("❌ Login failed: {}", e.getMessage());
             return ResponseEntity.internalServerError().body(
                 Map.of("success", false, "error", e.getMessage()));

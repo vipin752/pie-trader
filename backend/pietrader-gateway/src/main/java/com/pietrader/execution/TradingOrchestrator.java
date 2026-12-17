@@ -39,11 +39,16 @@ public class TradingOrchestrator {
 
     /** A trade chosen by hand. It passes the same price and risk checks. */
     public OrderResponse forceExecute(String symbol, String strike, String direction) {
+        return forceExecute(symbol, strike, direction, 0, null);
+    }
+
+    /** @param lots 0 for the client's usual number; more than that needs an approval the Risk Engine knows. */
+    public OrderResponse forceExecute(String symbol, String strike, String direction, int lots, String approvalId) {
         log.warn("⚡ MANUAL TRADE → {} {} {}", symbol, strike, direction);
         Trade trade = open(OrderManager.TradeRequest.builder()
             .tradeId(UUID.randomUUID().toString())
             .symbol(symbol.toUpperCase()).strike(strike.toUpperCase()).direction(direction.toUpperCase())
-            .mode(modeManager.currentMode()).build());
+            .mode(modeManager.currentMode()).lots(lots).approvalId(approvalId).build());
         var response = OrderResponse.builder().symbol(trade.getSymbol()).strike(trade.getStrike()).direction(trade.getDirection());
         return trade.isSuccess()
             ? response.status(modeManager.isPaperMode() ? "PAPER" : "SUCCESS").orderId(trade.getOrderId())

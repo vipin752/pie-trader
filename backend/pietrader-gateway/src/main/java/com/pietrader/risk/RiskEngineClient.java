@@ -52,7 +52,7 @@ public class RiskEngineClient {
     }
 
     public record Order(String tradeId, String underlying, String strike, int quantity, int lotSize,
-                        BigDecimal entry, BigDecimal stop, BigDecimal target, LocalDate expiry) {}
+                        BigDecimal entry, BigDecimal stop, BigDecimal target, LocalDate expiry, boolean manual, String approvalId) {}
 
     private record Decision(boolean allowed, List<String> reasons) {}
 
@@ -75,7 +75,8 @@ public class RiskEngineClient {
                 Map.entry("underlying", o.underlying()), Map.entry("symbol", o.strike()),
                 Map.entry("qty", o.quantity()), Map.entry("lotSize", o.lotSize()),
                 Map.entry("entryPremium", o.entry()), Map.entry("stopPremium", o.stop()), Map.entry("targetPremium", o.target()),
-                Map.entry("expiry", o.expiry().toString()), Map.entry("now", LocalDateTime.now(clock).toString())
+                Map.entry("expiry", o.expiry().toString()), Map.entry("now", LocalDateTime.now(clock).toString()),
+                Map.entry("manual", o.manual()), Map.entry("approvalId", o.approvalId() == null ? "" : o.approvalId())
             )).retrieve().body(Decision.class);
             if (d != null && d.allowed()) return null;
             return d == null ? "The Risk Engine gave no answer." : String.join(" ", d.reasons());

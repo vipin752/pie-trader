@@ -138,6 +138,25 @@ class Store:
         self._run(lambda cur: cur.execute("""INSERT INTO fii_dii VALUES (%s, %s, %s)
             ON CONFLICT (day) DO UPDATE SET fii_cr = EXCLUDED.fii_cr, dii_cr = EXCLUDED.dii_cr""", (day, fii_cr, dii_cr)))
 
+    def save_fii_positions(self, days: dict[dt.date, float]) -> None:
+        if days:
+            self._run(lambda cur: execute_values(cur, """INSERT INTO fii_positions VALUES %s
+                ON CONFLICT (day) DO UPDATE SET long_pct = EXCLUDED.long_pct""", list(days.items())))
+
+    def fii_positions(self) -> dict[dt.date, float]:
+        return self._run(lambda cur: cur.execute("SELECT day, long_pct FROM fii_positions") or dict(cur.fetchall()))
+
+    def save_news(self, headlines: list) -> None:
+        if headlines:
+            rows = {h.url: (h.url, h.source, h.title, h.published_at, h.about) for h in headlines}
+            self._run(lambda cur: execute_values(cur, "INSERT INTO news VALUES %s ON CONFLICT (url) DO UPDATE SET title = EXCLUDED.title", list(rows.values())))
+
+    def news(self, limit: int = 40) -> list[dict]:
+        def work(cur):
+            cur.execute("SELECT url, source, title, published_at, about FROM news ORDER BY published_at DESC LIMIT %s", (limit,))
+            return [{"url": u, "source": s, "title": t, "published_at": p.isoformat(), "about": a} for u, s, t, p, a in cur.fetchall()]
+        return self._run(work)
+
     def fii_dii(self) -> dict[dt.date, tuple[float, float]]:
         def work(cur):
             cur.execute("SELECT day, fii_cr, dii_cr FROM fii_dii")

@@ -1,5 +1,7 @@
 # Deployment
 
+**To put the whole of PIE Trader on a server: [docs/DEPLOY.md](../docs/DEPLOY.md).** The rest of this page is only about the Risk Engine.
+
 ## Docker Compose — use this today
 
 Four profiles, one base file (`compose/docker-compose.yml`) layered with a

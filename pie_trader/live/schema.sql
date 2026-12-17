@@ -50,6 +50,22 @@ CREATE TABLE IF NOT EXISTS fii_dii (
     dii_cr  DOUBLE PRECISION NOT NULL
 );
 
+-- Share of FII index-future contracts that are bought, in percent, after each session.
+CREATE TABLE IF NOT EXISTS fii_positions (
+    day      DATE PRIMARY KEY,
+    long_pct DOUBLE PRECISION NOT NULL
+);
+
+-- Headlines only, with a link to the publisher. Kept so that their effect can be measured later.
+CREATE TABLE IF NOT EXISTS news (
+    url          TEXT PRIMARY KEY,
+    source       TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    published_at TIMESTAMP NOT NULL,   -- IST
+    about        TEXT[] NOT NULL       -- RELIANCE, RBI, FII …; empty: general
+);
+CREATE INDEX IF NOT EXISTS news_by_time ON news (published_at DESC);
+
 -- Written by analytics/storage/postgres_client.py.
 CREATE TABLE IF NOT EXISTS option_chain_snapshots (
     token TEXT NOT NULL, ltp DOUBLE PRECISION, bid DOUBLE PRECISION, ask DOUBLE PRECISION,

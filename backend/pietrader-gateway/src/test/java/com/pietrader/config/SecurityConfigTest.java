@@ -87,6 +87,7 @@ class SecurityConfigTest {
         @GetMapping("/api/stats") ResponseEntity<String> stats() { return ResponseEntity.ok("ok"); }
         @GetMapping("/api/stats/today") ResponseEntity<String> statsToday() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/mode") ResponseEntity<String> mode() { return ResponseEntity.ok("ok"); }
+        @PostMapping("/api/manual-trade/quote") ResponseEntity<String> quote() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/manual-trade") ResponseEntity<String> manualTrade() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/squareoff") ResponseEntity<String> squareoff() { return ResponseEntity.ok("ok"); }
 
@@ -143,6 +144,7 @@ class SecurityConfigTest {
             // manual
             Arguments.of(HttpMethod.POST, "/api/execution/force", "PERM_trader.manual"),
             Arguments.of(HttpMethod.POST, "/api/manual-trade", "PERM_trader.manual"),
+            Arguments.of(HttpMethod.POST, "/api/manual-trade/quote", "PERM_trader.manual"),
 
             // squareoff
             Arguments.of(HttpMethod.POST, "/api/execution/squareoff", "PERM_trader.squareoff"),

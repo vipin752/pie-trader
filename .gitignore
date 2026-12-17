@@ -55,6 +55,7 @@ ENV/
 ############################################
 dist/
 package-lock.json
+!ui/package-lock.json
 .husk
 .history
 # dependencies
@@ -199,3 +200,8 @@ private/
 
 # Written by scripts/setup-keycloak.sh --postman; holds local secrets
 postman/*.postman_environment.json
+
+# Server secrets and backups
+deploy/server/*.env
+deploy/server/.env
+deploy/server/backups/

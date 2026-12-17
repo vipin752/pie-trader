@@ -306,6 +306,26 @@ It creates its own tables in the `intelligence` schema.
 out, and how past ones ended. The owner sees the same on the dashboard. A
 percentage appears only after 30 finished setups.
 
+**Your broker login**
+
+Open **Brokers**, save your client code, PIN and SmartAPI key, then choose
+**Connect Angel One** and enter the 6-digit code. They are encrypted in the
+browser and stored encrypted in `app.broker_login`; the code is never stored. The
+`ANGELONE_` lines for them in the gateway's `.env` can then stay `NA`.
+
+**Orders by hand**
+
+On the dashboard, for the owner. If yours was set up before December 18, run
+`bash scripts/setup-keycloak.sh your@email` once more for the new role, then sign
+out and in. More lots than usual need a code sent by email; each one is kept in
+`app.order_approval`. No approval goes past your amount or the day's loss limit.
+
+**News, FII and DII**
+
+Python reads headlines every ten minutes (Economic Times, Mint) and FII and DII
+figures every hour. FII and DII change a setup's score. Headlines are shown and
+kept, but change nothing until there is enough history to test them.
+
 **Check a past day**
 
 The dashboard has "Check a past day" for the owner: choose a day, and a strike if

@@ -50,6 +50,13 @@ public class AngelSessionManager {
     @Value("${angel.base.url}") private String baseUrl;
     private final ObjectMapper  mapper   = new ObjectMapper();
 
+    /** Every later broker call sends this key. Blank keeps the present one. @return the key before */
+    public synchronized String useApiKey(String key) {
+        String before = apiKey;
+        if (key != null && !key.isBlank()) apiKey = key.trim();
+        return before;
+    }
+
     // ── LOGIN ─────────────────────────────────────────────────────────────────
     /** With the client code and PIN from .env. */
     public void login(String totp) {

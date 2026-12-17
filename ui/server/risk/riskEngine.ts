@@ -24,6 +24,21 @@ export async function sendApproval(userId: string, approvedInr: number): Promise
   return 'unreachable';
 }
 
+/** The client entered the emailed code for one manual order. Throws when the engine did not take it. */
+export async function approveOrder(
+  userId: string,
+  order: { approvalId: string; underlying: string; symbol: string; lots: number; maxCostInr: number }
+): Promise<void> {
+  const base = process.env.PIE_RISK_ENGINE_URL?.trim() || 'http://localhost:8081';
+  const res = await fetch(`${base}/api/risk/clients/${encodeURIComponent(userId)}/order-approvals`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Risk-Key': process.env.PIE_RISK_KEY?.trim() ?? '' },
+    body: JSON.stringify(order),
+    signal: AbortSignal.timeout(4000),
+  }).catch(() => null);
+  if (!res?.ok) throw new Error('The Risk Engine did not take the approval, so there is no order.');
+}
+
 /** Sends amounts approved before the engine was set up. Tries again until it has them all. */
 export async function syncApprovals(approvals: Map<string, number>): Promise<void> {
   for (const [userId, amount] of approvals) {

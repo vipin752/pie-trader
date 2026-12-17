@@ -3,6 +3,7 @@
  * Keycloak and the Java gateway. Covers registration, login, plans, and who
  * may enter the workspace and reach the broker.
  */
+import { sealForm } from '../src/services/sealForm';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -23,6 +24,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'test-session-secret-0123456789abcdef';
 const serverFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server.ts');
 
+const INVITED = 'asha@example.com, fresh@example.com, gone@example.com, guess@example.com, late@example.com, nocode@example.com, nomail@example.com, old@example.com, plain@example.com, sha@example.com, user@example.com, victim2@example.com, victim@example.com';
 const RISK_KEY = 'risk-key-for-tests-0123456789abcdef';
 const risk = { status: 200, approvals: [] as { path: string; key: unknown; body: string }[] };
 const idp = {
@@ -40,6 +42,8 @@ const idp = {
   gatewayAuth: [] as string[],
   usedRefreshTokens: new Set<string>(),
   issued: 0,
+  brokerLogins: [] as Record<string, string>[],
+  orders: [] as Partial<Record<string, string>>[],
   angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 },
 };
 function resetIdp() {
@@ -135,8 +139,19 @@ before(async () => {
           return send(200, [...idp.users.values()].filter((u) => u.email === email));
         }
       }
+      if (url.startsWith('/api/manual-trade')) {
+        const order = JSON.parse(body) as Record<string, string>;
+        const lots = Number(order.lots);
+        if (url.endsWith('/quote')) {
+          if (order.strike.startsWith('999')) return send(409, { error: 'NIFTY 99900 CE is not a listed option.' });
+          return send(200, { symbol: order.symbol, strike: order.strike, expiry: '2026-12-22', price: 200, stop: 180, target: 260, lots, lotSize: 65, cost: 200 * 65 * lots, risk: 20 * 65 * lots, usualLots: 6, approvedInr: 200000, dailyLossLimitInr: 10000, lostTodayInr: 0 });
+        }
+        idp.orders.push(order);
+        return send(200, lots > 10 ? { status: 'FAILED', message: 'This trade could lose ₹22100, but only ₹10000 of today\'s ₹10000 limit is left.' } : { status: 'OK', message: '', orderId: 'P1', entryPrice: 200, mode: 'PAPER' });
+      }
       if (url.startsWith('/api/broker/') || url.startsWith('/actuator')) {
         idp.gatewayAuth.push(String(req.headers.authorization));
+        if (url === '/api/broker/login') idp.brokerLogins.push(JSON.parse(body));
         if (url.includes('/status')) return send(200, { connected: true, clientId: 'A1' });
         if (url.includes('/test/ltp')) {
           if (url.includes('99919000') && url.includes('exchange=BSE')) return send(200, { success: true, ltp: 80123.5 });
@@ -200,6 +215,7 @@ before(async () => {
       ANGEL_API_URL: standIn,
       ANGEL_LOGIN_URL: `${standIn}/angel-login`,
       PIE_VAULT_KEY: 'ab'.repeat(32),
+      PIE_ALLOWED_EMAILS: INVITED,
       PIE_DEMO_MODE: '',
       PIE_REGISTRAR_CLIENT_ID: 'pie-registrar',
       PIE_REGISTRAR_CLIENT_SECRET: 's',
@@ -258,7 +274,20 @@ async function login(): Promise<string> {
   assert.equal(resp.headers.get('location'), '/');
   return cookieOf(resp);
 }
-const call = (url: string, cookie?: string, method = 'GET', body: unknown = {}, headers: Record<string, string> = {}) =>
+const SEALED = /^\/api\/(account\/(register|verify)|broker\/(login|saved-login|orders\/[^/]+\/approve))$/;
+/** As the browser does it: routes that carry a secret get an encrypted form. */
+const call = async (url: string, cookie?: string, method = 'GET', body: unknown = {}, headers: Record<string, string> = {}) =>
+  plain(url, cookie, method, method === 'POST' && SEALED.test(url) ? await sealed(body as Record<string, unknown>) : body, headers);
+async function sealed(fields: Record<string, unknown>) {
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) => real(url.startsWith('/') ? `${BASE}${url}` : url, init)) as typeof fetch;
+  try {
+    return await sealForm(fields);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+const plain = (url: string, cookie?: string, method = 'GET', body: unknown = {}, headers: Record<string, string> = {}) =>
   fetch(`${BASE}${url}`, {
     method,
     redirect: 'manual',
@@ -525,6 +554,13 @@ test('REGISTER-8: bad details are refused', async () => {
   }
 });
 
+test('REGISTER-10: a server with an invitation list lets only those addresses register', async () => {
+  resetIdp();
+  const answer = await register({ email: 'stranger@example.net' });
+  assert.equal(answer.status, 403);
+  assert.equal(kcUser('stranger@example.net'), undefined);
+});
+
 test('REGISTER-9: when the email cannot be sent the user is told', async () => {
   resetIdp();
   const email = 'nomail@example.com';
@@ -576,7 +612,7 @@ test('BROKER-1: only the owner reaches the broker; a missing price is not invent
 
   idp.permissions = ['trader.read', 'trader.ops', 'trader.admin'];
   const owner = await login();
-  assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: 'A1' });
+  assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: '****' });
   assert.equal(((await (await call('/api/broker/plays', owner)).json()) as { symbol: string }).symbol, 'NIFTY');
   const past = (query: string) => call(`/api/broker/past-day?${query}`, owner);
   assert.deepEqual(await (await past('day=2026-07-24&strike=23950&type=PE')).json(), { day: '2026-07-24', asked: ['23950', 'PE'] });
@@ -593,6 +629,97 @@ test('BROKER-1: only the owner reaches the broker; a missing price is not invent
   assert.equal(idp.gatewayAuth.length, calls, 'prices are shared between open tabs');
   assert.equal((await call('/api/broker/login', owner, 'POST', { totp: 'abc' })).status, 400);
   assert.equal((await call('/api/broker/login', owner, 'POST', { totp: '123456' })).status, 200);
+});
+
+test('SEALED-1: a secret in plain text is refused, and an encrypted form works once', async () => {
+  resetIdp();
+  const secret = { ...person, email: 'plain@example.com' };
+  assert.equal((await plain('/api/account/register', undefined, 'POST', secret)).status, 400);
+  const form = await sealed(secret);
+  assert.doesNotMatch(JSON.stringify(form), /correct|plain@/);
+  const changed = { sealed: { ...form.sealed, data: form.sealed.data.slice(0, -4) + 'AAAA' } };
+  assert.equal((await plain('/api/account/register', undefined, 'POST', changed)).status, 400);
+  assert.equal((await plain('/api/account/register', undefined, 'POST', form)).status, 400, 'its key is gone after one try');
+  const good = await sealed({ ...secret, name: '' });
+  assert.match(String((await json(await plain('/api/account/register', undefined, 'POST', good))).error), /full name/);
+  assert.equal((await plain('/api/account/register', undefined, 'POST', good)).status, 400);
+  assert.equal(kcUser('plain@example.com'), undefined);
+});
+
+test('BROKER-LOGIN: the PIN is stored only encrypted, shown masked, and goes to the gateway with the code', async () => {
+  resetIdp();
+  idp.permissions = ['trader.read', 'trader.ops', 'trader.admin'];
+  const owner = await login();
+  const save = (patch: Record<string, unknown> = {}) => call('/api/broker/saved-login', owner, 'POST', { clientCode: 'a123456', pin: '4821', apiKey: 'smart-KEY9', ...patch });
+  assert.deepEqual(await json(await call('/api/broker/saved-login', owner)), { saved: false, clientCode: '', hasApiKey: false });
+  for (const bad of [{ pin: '12' }, { clientCode: 'x y' }, { apiKey: '<b>' }, { pin: 4821 }]) assert.equal((await save(bad)).status, 400);
+  assert.deepEqual(await json(await save()), { saved: true, clientCode: 'A1****56', hasApiKey: true });
+  assert.doesNotMatch(JSON.stringify((await db.query('SELECT * FROM broker_login')).rows), /4821|A123456|KEY9/);
+
+  idp.brokerLogins = [];
+  assert.equal((await call('/api/broker/login', owner, 'POST', { totp: '123456' })).status, 200);
+  assert.deepEqual(idp.brokerLogins, [{ clientCode: 'A123456', pin: '4821', apiKey: 'smart-KEY9', totp: '123456' }]);
+  await save({ pin: '9999', apiKey: '' });
+  await call('/api/broker/login', owner, 'POST', { totp: '654321' });
+  assert.deepEqual([idp.brokerLogins[1].pin, idp.brokerLogins[1].apiKey], ['9999', 'smart-KEY9'], 'an empty key keeps the saved one');
+
+  await db.query("UPDATE broker_login SET sealed = 'x' || sealed");
+  assert.equal((await call('/api/broker/login', owner, 'POST', { totp: '123456' })).status, 409);
+  assert.equal((await json(await plain('/api/broker/saved-login', owner, 'DELETE'))).saved, false);
+});
+
+test('ORDER-1: the usual lots go straight through; more need the emailed code', async () => {
+  resetIdp();
+  const user = await login();
+  assert.equal((await call('/api/broker/orders', user, 'POST', {})).status, 403);
+  idp.permissions = ['trader.read', 'trader.ops', 'trader.admin', 'trader.manual'];
+  const owner = await login();
+  const buy = async (lots: unknown, strike = '25900') => call('/api/broker/orders', owner, 'POST', { symbol: 'NIFTY', strike, type: 'CE', lots });
+  idp.orders = [];
+  for (const bad of [0, 101, 2.5, '6', null]) assert.equal((await buy(bad)).status, 400);
+  assert.match(String((await json(await buy(3, '99900'))).error), /not a listed option/);
+  assert.equal((await json(await buy(6))).status, 'placed');
+  assert.deepEqual(idp.orders, [{ symbol: 'NIFTY', strike: '25900 CE', direction: 'BUY', lots: '6' }]);
+
+  type Asked = { status: string; approval: { id: string; quote: { cost: number; risk: number } } };
+  const ask = async (lots: number) => (await (await buy(lots)).json()) as Asked;
+  const mailed = () => /Subject: (\d{6}) approves/.exec(inbox.filter((m) => /approves/.test(m.text)).at(-1)!.text)![1];
+  const approve = (id: string, code: string) => call(`/api/broker/orders/${id}/approve`, owner, 'POST', { code });
+  const first = await ask(8);
+  assert.deepEqual([first.status, first.approval.quote.cost, first.approval.quote.risk], ['needs-approval', 104000, 10400]);
+  assert.equal(idp.orders.length, 1, 'nothing is ordered before the code');
+  const wrong = mailed() === '000000' ? '111111' : '000000';
+  assert.equal((await approve(first.approval.id, wrong)).status, 400);
+  risk.approvals.length = 0;
+  assert.equal((await json(await approve(first.approval.id, mailed()))).status, 'placed');
+  assert.deepEqual([risk.approvals[0].key, JSON.parse(risk.approvals[0].body)],
+    [RISK_KEY, { approvalId: first.approval.id, underlying: 'NIFTY', symbol: '25900 CE', lots: 8, maxCostInr: 106080 }]);
+  assert.equal((idp.orders as Partial<Record<string, string>>[])[1].approvalId, first.approval.id);
+  assert.equal((await approve(first.approval.id, mailed())).status, 410, 'once only');
+
+  const big = await ask(17);
+  const refused = await json(await approve(big.approval.id, mailed()));
+  assert.equal(refused.status, 'refused');
+  assert.match(String(refused.message), /limit is left/);
+
+  const guessed = await ask(9);
+  const no = mailed() === '000000' ? '111111' : '000000';
+  for (const status of [400, 400, 410, 410]) assert.equal((await approve(guessed.approval.id, no)).status, status);
+  const late = await ask(9);
+  await db.query("UPDATE order_approval SET expires_at = now() - interval '1 second' WHERE id = $1", [late.approval.id]);
+  assert.equal((await approve(late.approval.id, mailed())).status, 410);
+  const replaced = await ask(9);
+  const last = await ask(9);
+  assert.equal((await approve(replaced.approval.id, mailed())).status, 410);
+  await call(`/api/broker/orders/${last.approval.id}/cancel`, owner, 'POST');
+  risk.status = 500;
+  const unheard = await ask(9);
+  assert.match(String((await json(await approve(unheard.approval.id, mailed()))).message), /did not take the approval/);
+  risk.status = 200;
+  assert.equal(idp.orders.length, 3, 'no order without the Risk Engine');
+  const kept = (await (await call('/api/broker/orders', owner)).json()) as { status: string }[];
+  assert.deepEqual(kept.map((o) => o.status), ['refused', 'cancelled', 'cancelled', 'expired', 'cancelled', 'refused', 'placed']);
+  assert.doesNotMatch(JSON.stringify(kept), /code_hash/);
 });
 
 test('BROKER-2: a caller cannot redirect a user token to another address', async () => {

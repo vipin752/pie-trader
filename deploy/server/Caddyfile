@@ -1,0 +1,30 @@
+# HTTPS certificates are fetched and renewed by Caddy itself.
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	reverse_proxy frontend:3000
+}
+
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri}
+}
+
+# Keycloak: only the sign-in pages. Its admin side stays inside the server.
+auth.{$DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	@signin {
+		path /realms/pie-trader/* /resources/*
+	}
+	handle @signin {
+		reverse_proxy keycloak:8080
+	}
+	handle {
+		respond 404
+	}
+}

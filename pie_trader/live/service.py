@@ -24,9 +24,10 @@ def now_india() -> dt.datetime:
     return dt.datetime.now(INDIA).replace(tzinfo=None)
 
 
-def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None, vix: Vix | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
+def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None, vix: Vix | None = None,
+           fii_positions: dict | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
     """Every setup the finder would have taken over these candles, with its outcome."""
-    finder, running, finished = Finder(symbol, fii_dii=fii_dii, vix=vix), [], []
+    finder, running, finished = Finder(symbol, fii_dii=fii_dii, vix=vix, fii_positions=fii_positions), [], []
     for c in candles:
         new, still = finder.on_candle(c), []
         for o in running:
@@ -58,10 +59,10 @@ class Intelligence:
     def rebuild(self) -> None:
         """Start again from the stored candles; used at start and after a backfill."""
         with self.lock:
-            fii_dii, vix = self.store.fii_dii(), Vix(self.store.candles(VIX))
-            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii, vix)
+            fii_dii, vix, held = self.store.fii_dii(), Vix(self.store.candles(VIX)), self.store.fii_positions()
+            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii, vix, held)
             self.store.replace_history(self.symbol, finished)
-            self.finder = Finder(self.symbol, fii_dii=fii_dii, vix=vix)
+            self.finder = Finder(self.symbol, fii_dii=fii_dii, vix=vix, fii_positions=held)
             recent = self.store.candles(self.symbol, self.clock() - WARM_UP)
             for c in recent:
                 self.finder.on_candle(c)
@@ -73,6 +74,12 @@ class Intelligence:
                     at = dt.datetime.fromisoformat(c["found_at"])
                     self.traded_in.add((at.date(), session(at.time())))
             log.info("%s: %d candles read, %d finished setups in history", self.symbol, len(recent), len(self.outcomes))
+
+    def on_flows(self) -> None:
+        """New FII and DII figures are in the database."""
+        with self.lock:
+            self.finder.fii_dii.update(self.store.fii_dii())
+            self.finder.fii_positions.update(self.store.fii_positions())
 
     def on_history(self, candles: list[Candle], last: bool) -> None:
         """Past candles from the broker, in batches; `last` marks the end."""

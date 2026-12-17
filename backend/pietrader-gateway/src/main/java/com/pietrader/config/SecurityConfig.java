@@ -103,7 +103,7 @@ public class SecurityConfig {
 
                 // ── Manual trade execution ────────────────────────────────
                 .requestMatchers(HttpMethod.POST,
-                    "/api/execution/force", "/api/manual-trade"
+                    "/api/execution/force", "/api/manual-trade", "/api/manual-trade/quote"
                 ).hasAuthority("PERM_trader.manual")
 
                 // ── Square-off ─────────────────────────────────────────────

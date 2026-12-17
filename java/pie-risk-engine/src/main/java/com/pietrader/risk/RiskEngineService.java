@@ -23,13 +23,15 @@ public class RiskEngineService {
     private final ClientApprovalRepository approvals;
     private final RiskTradeRepository trades;
     private final RiskDecisionLogRepository decisions;
+    private final OrderApprovalRepository orderApprovals;
 
     public RiskEngineService(RiskRules rules, ClientApprovalRepository approvals, RiskTradeRepository trades,
-                             RiskDecisionLogRepository decisions) {
+                             RiskDecisionLogRepository decisions, OrderApprovalRepository orderApprovals) {
         this.rules = rules;
         this.approvals = approvals;
         this.trades = trades;
         this.decisions = decisions;
+        this.orderApprovals = orderApprovals;
     }
 
     /** Approving also reserves the trade's cost and risk, until it is closed. */
@@ -41,6 +43,7 @@ public class RiskEngineService {
             () -> why.add("This client has not approved an amount for PIE Trader to use."));
         if (why.isEmpty()) {
             trades.save(new RiskTradeEntity(c));
+            if (c.approvalId() != null) orderApprovals.findById(c.approvalId()).ifPresent(a -> a.use(c.tradeId()));
         }
         decisions.save(new RiskDecisionLogEntity(c, why));
         return new RiskDecision(why.isEmpty(), why);
@@ -58,8 +61,15 @@ public class RiskEngineService {
         if (lots < rules.lotsFor(approved)) {
             why.add("%d lots is below the minimum of %d.".formatted(lots, rules.lotsFor(approved)));
         }
-        if (lots > rules.maxLots()) {
-            why.add("%d lots is above the maximum of %d.".formatted(lots, rules.maxLots()));
+        // The client's lock above means two orders cannot use the same approval.
+        boolean approvedByHand = c.byHand() && c.approvalId() != null
+            && orderApprovals.findById(c.approvalId()).filter(a -> a.fits(c)).isPresent();
+        int most = approvedByHand ? rules.maxApprovedLots() : rules.maxLots();
+        if (lots > most) {
+            why.add("%d lots is above the maximum of %d.".formatted(lots, most));
+        }
+        if (c.byHand() && lots > rules.lotsFor(approved) && !approvedByHand) {
+            why.add("%d lots is more than your usual %d, so this order needs your approval.".formatted(lots, rules.lotsFor(approved)));
         }
         if (c.isOneToTen()) {
             BigDecimal needed = c.onExpiryDay() ? rules.tenLotsFromOnExpiry() : rules.tenLotsFrom();
@@ -150,6 +160,16 @@ public class RiskEngineService {
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
                 rules.maxTradesPerDay(), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now));
         });
+    }
+
+    /** @return false if this client has not approved an amount yet. The same id again changes nothing. */
+    @Transactional
+    public boolean approveOrder(String approvalId, String clientId, String underlying, String symbol, int lots, BigDecimal maxCost, LocalDateTime expiresAt) {
+        if (approvals.lock(clientId).isEmpty()) return false;
+        if (!orderApprovals.existsById(approvalId)) {
+            orderApprovals.save(new OrderApprovalEntity(approvalId, clientId, underlying, symbol, lots, maxCost, expiresAt));
+        }
+        return true;
     }
 
     private static BigDecimal sum(List<RiskTradeEntity> trades, Function<RiskTradeEntity, BigDecimal> value) {

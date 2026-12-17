@@ -1,3 +1,4 @@
+import { sealForm } from './sealForm';
 import {
   IndexSymbol,
   AgentTaskRecord,
@@ -138,6 +139,36 @@ export interface PastDay {
   };
 }
 
+export interface SavedBrokerLogin {
+  saved: boolean;
+  /** Masked, such as A1****56. */
+  clientCode: string;
+  hasApiKey: boolean;
+}
+
+export interface OrderQuote {
+  symbol: string; strike: string; price: number; stop: number; target: number; lots: number; cost: number; risk: number;
+  usualLots: number; approvedInr: number; dailyLossLimitInr: number; lostTodayInr: number;
+}
+export interface OrderAnswer {
+  status: 'placed' | 'refused' | 'needs-approval';
+  message: string;
+  approval?: { id: string; email: string; expiresIn: number; quote: OrderQuote };
+}
+export interface OrderRecord {
+  id: string;
+  quote: OrderQuote;
+  status: 'waiting' | 'approved' | 'placed' | 'refused' | 'cancelled' | 'expired';
+  created_at: string;
+  result: string;
+}
+
+export interface MarketNews {
+  headlines: { url: string; source: string; title: string; published_at: string; about: string[] }[];
+  flows: { day: string; fii_cr: number; dii_cr: number }[];
+  positions: { day: string; long_pct: number; usual_pct: number | null }[];
+}
+
 export interface TraderProfileInput {
   approvedCapitalInr: number;
   /** Must be true when the amount is new or changed. */
@@ -182,16 +213,18 @@ export interface VerificationState {
   resendIn: number;
 }
 
+/** For forms with a password, PIN, key or code: encrypted before it leaves the browser. */
+const postSealed = async <T>(url: string, fields: Record<string, unknown>) => post<T>(url, await sealForm(fields));
 const post = <T>(url: string, body: unknown = {}) =>
   apiRequest<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
 export const pieApi = {
   getSession: () => apiRequest<SessionInfo>('/api/auth/session'),
   createAccount: (body: { name: string; email: string; mobile: string; password: string; acceptTerms: boolean }) =>
-    post<VerificationState>('/api/account/register', body),
+    postSealed<VerificationState>('/api/account/register', body),
   getVerification: () => apiRequest<VerificationState>('/api/account/verification'),
   resendCode: () => post<VerificationState>('/api/account/resend'),
-  verifyEmail: (code: string) => post<{ ok: true }>('/api/account/verify', { code }),
+  verifyEmail: (code: string) => postSealed<{ ok: true }>('/api/account/verify', { code }),
   getSubscription: () => apiRequest<SubscriptionInfo>('/api/subscription'),
   activatePlan: (planId: string) => post<{ ok: true }>('/api/subscription/activate', { planId }),
   startCheckout: (planId: string) =>
@@ -199,7 +232,15 @@ export const pieApi = {
   confirmCheckout: (body: { orderId: string; paymentId: string; signature: string }) =>
     post<{ ok: true }>('/api/subscription/confirm', body),
   getBrokerStatus: () => apiRequest<{ connected: boolean; clientId: string }>('/api/broker/status'),
-  connectBroker: (totp: string) => post<{ ok: true }>('/api/broker/login', { totp }),
+  connectBroker: (totp: string) => postSealed<{ ok: true }>('/api/broker/login', { totp }),
+  getSavedLogin: () => apiRequest<SavedBrokerLogin>('/api/broker/saved-login'),
+  saveBrokerLogin: (body: { clientCode: string; pin: string; apiKey: string }) => postSealed<SavedBrokerLogin>('/api/broker/saved-login', body),
+  forgetBrokerLogin: () => apiRequest<SavedBrokerLogin>('/api/broker/saved-login', { method: 'DELETE' }),
+  placeOrder: (body: { symbol: string; strike: string; type: 'CE' | 'PE'; lots: number }) => post<OrderAnswer>('/api/broker/orders', body),
+  approveOrder: (id: string, code: string) => postSealed<OrderAnswer>(`/api/broker/orders/${id}/approve`, { code }),
+  cancelOrder: (id: string) => post<{ ok: true }>(`/api/broker/orders/${id}/cancel`),
+  getOrders: () => apiRequest<OrderRecord[]>('/api/broker/orders'),
+  getMarketNews: () => apiRequest<MarketNews>('/api/broker/news'),
   getPastDay: (day: string, strike: string, type: 'CE' | 'PE') =>
     apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),
   getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),

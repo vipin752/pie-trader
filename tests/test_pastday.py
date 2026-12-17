@@ -65,6 +65,9 @@ class Memory:
     def fii_dii(self):
         return {}
 
+    def fii_positions(self):
+        return {}
+
     def option_day(self, symbol, day):
         out, e = {}, day + dt.timedelta(days=self.days_left)
         today = [c for c in self.index if c.ts.date() == day]

@@ -2,8 +2,10 @@ package com.pietrader.risk;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -53,6 +55,17 @@ public class RiskController {
                 .body(Map.of("error", "Open trades already use more than this amount."));
         }
         return ResponseEntity.ok(Map.of("dailyLossLimitInr", limit));
+    }
+
+    public record OrderApproval(@NotBlank @Size(max = 100) String approvalId, @NotBlank @Size(max = 32) String underlying,
+                                @NotBlank @Size(max = 80) String symbol, @Positive int lots, @NotNull @Positive BigDecimal maxCostInr) {}
+
+    /** The client entered the emailed code for one manual order. It has to follow within two minutes. */
+    @PostMapping("/api/risk/clients/{clientId}/order-approvals")
+    public ResponseEntity<Map<String, Object>> approveOrder(@PathVariable String clientId, @Valid @RequestBody OrderApproval body) {
+        boolean saved = engine.approveOrder(body.approvalId(), clientId, body.underlying(), body.symbol(), body.lots(), body.maxCostInr(),
+            LocalDateTime.now(INDIA).plusMinutes(2));
+        return ResponseEntity.status(saved ? HttpStatus.OK : HttpStatus.CONFLICT).body(Map.of("saved", saved));
     }
 
     @GetMapping("/api/risk/clients/{clientId}/today")

@@ -3,23 +3,38 @@
 # to run again: it keeps existing data, users, roles and client secrets.
 #
 #   bash scripts/setup-keycloak.sh [--postman] [username-or-email of the platform owner]
+#   bash scripts/setup-keycloak.sh --server [email of the platform owner]
+#
+# --server sets up a public server from deploy/server/.env; see docs/DEPLOY.md.
 #
 # --postman adds a login for Postman with every gateway role, for this computer
 # only, and writes postman/pie-trader-local.postman_environment.json to import.
 # Its token lasts 8 hours; run this again for a new one. Never use it on a server.
 #
-# The owner gets the broker roles (trader.ops, trader.admin) on top of
-# trader.read. Give them to nobody else.
+# The owner gets the broker and manual order roles on top of trader.read. Give
+# them to nobody else.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 # Git Bash would rewrite the /opt/... paths
 
 KEYCLOAK=pie-trader-keycloak
 REALM=pie-trader
 POSTMAN=
+SERVER=
 [ "${1:-}" != --postman ] || { POSTMAN=1; shift; }
+[ "${1:-}" != --server ] || { SERVER=1; shift; }
 OWNER="${1:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+INFRA="$ROOT/infrastructure"
 UI_ENV="$ROOT/ui/.env"
+GATEWAY_ENV="$ROOT/backend/pietrader-gateway/.env"
+Q='"'
+if [ -n "$SERVER" ]; then
+  INFRA="$ROOT/deploy/server"
+  UI_ENV="$INFRA/ui.env"
+  GATEWAY_ENV="$INFRA/gateway.env"
+  Q="'" # Docker would read a $ inside double quotes
+  umask 077
+fi
 GENAI_ENV="$ROOT/../pie-genai-platform/.env"
 
 say() { printf '\n== %s\n' "$1"; }
@@ -32,18 +47,25 @@ set_env() {
   local tmp
   tmp="$(mktemp)"
   tr -d '\r' <"$1" | grep -v "^$2=" >"$tmp" || true
-  printf '%s=%s%s%s\n' "$2" "${4-\"}" "$3" "${4-\"}" >>"$tmp"
+  printf '%s=%s%s%s\n' "$2" "${4-$Q}" "$3" "${4-$Q}" >>"$tmp"
   cat "$tmp" >"$1"
   rm -f "$tmp"
 }
 
 docker info >/dev/null 2>&1 || fail "Docker is not running. Open Docker Desktop and try again."
 
-INFRA_ENV="$ROOT/infrastructure/.env"
-[ -f "$INFRA_ENV" ] || fail "infrastructure/.env is missing. See step 1 in docs/LOCAL_SETUP.md"
-[ -f "$UI_ENV" ] || cp "$ROOT/ui/.env.example" "$UI_ENV"
-infra() { sed -n "s/^$1=//p" "$INFRA_ENV" | tr -d '\r"\\' | tail -1; }
-compose() { (cd "$ROOT/infrastructure" && docker compose "$@"); }
+INFRA_ENV="$INFRA/.env"
+if [ -n "$SERVER" ]; then
+  [ -f "$INFRA_ENV" ] || fail "deploy/server/.env is missing. Copy .env.example there and fill it in. See docs/DEPLOY.md"
+  touch "$UI_ENV" "$GATEWAY_ENV"
+  chmod 600 "$INFRA_ENV" "$UI_ENV" "$GATEWAY_ENV"
+else
+  [ -f "$INFRA_ENV" ] || fail "infrastructure/.env is missing. See step 1 in docs/LOCAL_SETUP.md"
+  [ -f "$UI_ENV" ] || cp "$ROOT/ui/.env.example" "$UI_ENV"
+  [ -f "$GATEWAY_ENV" ] || cp "$GATEWAY_ENV.example" "$GATEWAY_ENV"
+fi
+infra() { sed -n "s/^$1=//p" "$INFRA_ENV" | tr -d '\r"\\'"'" | tail -1; }
+compose() { (cd "$INFRA" && docker compose "$@"); }
 # db_user NAME PASSWORD_KEY: a login for one program only, with its password in infrastructure/.env
 db_user() {
   local password
@@ -60,16 +82,32 @@ SQL
 psql() { docker exec -i pietrader-postgres psql -U pietrader -d pietrader -q -v ON_ERROR_STOP=1 >/dev/null; }
 
 say "PostgreSQL: databases for Keycloak and the website"
-compose up -d --wait postgres mailpit
+APP_URL=http://localhost:3000
+AUTH_URL=http://localhost:8180
+if [ -n "$SERVER" ]; then
+  DOMAIN="$(infra DOMAIN)"
+  [[ "$DOMAIN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || fail "Set DOMAIN in deploy/server/.env, such as pietrader.in"
+  [ -n "$(infra SMTP_USER)" ] || fail "Set SMTP_USER and SMTP_PASSWORD in deploy/server/.env. Sign-up and approvals need email."
+  [ -n "$(infra PIE_ALLOWED_EMAILS)" ] || fail "Set PIE_ALLOWED_EMAILS in deploy/server/.env, so that strangers cannot register."
+  APP_URL="https://$DOMAIN"
+  AUTH_URL="https://auth.$DOMAIN"
+  for name in POSTGRES_PASSWORD REDIS_PASSWORD KC_ADMIN_PASSWORD; do
+    [ -n "$(infra $name)" ] || set_env "$INFRA_ENV" $name "$(openssl rand -hex 24)" ''
+  done
+  KC_ADMIN_PASSWORD="$(infra KC_ADMIN_PASSWORD)"
+  compose up -d --wait postgres
+else
+  compose up -d --wait postgres mailpit
+fi
 db_user keycloak KEYCLOAK_DB_PASSWORD
 db_user pie_app PIE_APP_DB_PASSWORD
 psql <<'SQL'
 SELECT 'CREATE DATABASE keycloak OWNER keycloak' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'keycloak') \gexec
 CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION pie_app;
 SQL
-set_env "$UI_ENV" DATABASE_URL "postgresql://pie_app:$(infra PIE_APP_DB_PASSWORD)@localhost:5432/pietrader"
+[ -n "$SERVER" ] || set_env "$UI_ENV" DATABASE_URL "postgresql://pie_app:$(infra PIE_APP_DB_PASSWORD)@localhost:5432/pietrader"
 
-grep -qE '^PIE_SESSION_SECRET="?[^"]{16}' "$UI_ENV" || set_env "$UI_ENV" PIE_SESSION_SECRET "$(openssl rand -hex 32)"
+grep -qE '^PIE_SESSION_SECRET=["'"'"']?[^"'"'"']{16}' "$UI_ENV" || set_env "$UI_ENV" PIE_SESSION_SECRET "$(openssl rand -hex 32)"
 
 say "Starting Keycloak"
 # Before December 2026 Keycloak kept its users inside its own container.
@@ -174,8 +212,8 @@ say "Website client"
 [ -n "$(client_id pie-trader-web)" ] || kc create clients -r "$REALM" -s clientId=pie-trader-web
 WEB="$(client_id pie-trader-web)"
 kc update "clients/$WEB" -r "$REALM" -s publicClient=false -s standardFlowEnabled=true -s directAccessGrantsEnabled=false \
-  -s 'redirectUris=["http://localhost:3000/","http://localhost:3000/api/auth/oauth/oidc/callback"]' \
-  -s 'webOrigins=["http://localhost:3000"]'
+  -s "redirectUris=[\"$APP_URL/\",\"$APP_URL/api/auth/oauth/oidc/callback\"]" \
+  -s "webOrigins=[\"$APP_URL\"]"
 add_mappers "$WEB"
 
 say "Gen AI service client (read only)"
@@ -208,7 +246,7 @@ fi
 if [ -n "$OWNER" ]; then
   say "Owner roles for $OWNER"
   kc add-roles -r "$REALM" --uusername "$OWNER" --cclientid pie-trader-api \
-    --rolename trader.read --rolename trader.ops --rolename trader.admin ||
+    --rolename trader.read --rolename trader.ops --rolename trader.admin --rolename trader.manual --rolename trader.squareoff ||
     fail "No user '$OWNER' in the $REALM realm. Register first, then run this again with the same name."
   OWNER_ID="$(kc get users -r "$REALM" -q "exact=true" -q "username=$OWNER" --fields id --format csv --noquotes)"
   if [ -n "$OWNER_ID" ] && ! kc get "users/$OWNER_ID/credentials" -r "$REALM" --fields type | grep -q otp; then
@@ -223,24 +261,22 @@ WEB_SECRET="$(secret "$WEB")"
 REGISTRAR_SECRET="$(secret "$REGISTRAR")"
 GENAI_SECRET="$(secret "$GENAI")"
 [ -n "$WEB_SECRET" ] && [ -n "$REGISTRAR_SECRET" ] && [ -n "$GENAI_SECRET" ] || fail "Keycloak returned an empty client secret."
-OIDC="http://localhost:8180/realms/$REALM/protocol/openid-connect"
-[ -f "$UI_ENV" ] || cp "$ROOT/ui/.env.example" "$UI_ENV"
+OIDC="$AUTH_URL/realms/$REALM/protocol/openid-connect"
+OIDC_INSIDE="$OIDC"
+[ -z "$SERVER" ] || OIDC_INSIDE="http://keycloak:8080/realms/$REALM/protocol/openid-connect" # never leaves the server
 set_env "$UI_ENV" CUSTOM_OIDC_NAME "PIE Trader"
 set_env "$UI_ENV" CUSTOM_OIDC_CLIENT_ID pie-trader-web
 set_env "$UI_ENV" CUSTOM_OIDC_CLIENT_SECRET "$WEB_SECRET"
 set_env "$UI_ENV" CUSTOM_OIDC_AUTH_URL "$OIDC/auth"
-set_env "$UI_ENV" CUSTOM_OIDC_TOKEN_URL "$OIDC/token"
-set_env "$UI_ENV" CUSTOM_OIDC_USERINFO_URL "$OIDC/userinfo"
+set_env "$UI_ENV" CUSTOM_OIDC_TOKEN_URL "$OIDC_INSIDE/token"
+set_env "$UI_ENV" CUSTOM_OIDC_USERINFO_URL "$OIDC_INSIDE/userinfo"
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_ID pie-registrar
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_SECRET "$REGISTRAR_SECRET"
-if ! tr -d '\r' <"$UI_ENV" | grep -Eq '^PIE_VAULT_KEY="?[0-9a-fA-F]{64}"?$'; then
+if ! tr -d '\r' <"$UI_ENV" | grep -Eq '^PIE_VAULT_KEY=.?[0-9a-fA-F]{64}.?$'; then
   set_env "$UI_ENV" PIE_VAULT_KEY "$(openssl rand -hex 32)"
 fi
 # One shared key for the Risk Engine, the gateway and the UI.
-INFRA_ENV="$ROOT/infrastructure/.env"
-GATEWAY_ENV="$ROOT/backend/pietrader-gateway/.env"
-[ -f "$GATEWAY_ENV" ] || cp "$GATEWAY_ENV.example" "$GATEWAY_ENV"
-RISK_KEY="$(tr -d '\r' <"$UI_ENV" | sed -nE 's/^PIE_RISK_KEY="?([0-9a-f]{64})"?$/\1/p')"
+RISK_KEY="$(tr -d '\r' <"$UI_ENV" | sed -nE 's/^PIE_RISK_KEY=.?([0-9a-f]{64}).?$/\1/p')"
 [ -n "$RISK_KEY" ] || RISK_KEY="$(openssl rand -hex 32)"
 set_env "$UI_ENV" PIE_RISK_KEY "$RISK_KEY"
 set_env "$GATEWAY_ENV" PIE_RISK_KEY "$RISK_KEY" ''
@@ -275,12 +311,24 @@ if [ -n "$POSTMAN" ]; then
   } >"$PM_ENV"
   echo "Import into Postman: postman/pie-trader-local.postman_environment.json. It holds secrets; Git ignores it."
 fi
-if [ -d "$(dirname "$GENAI_ENV")" ]; then
+if [ -z "$SERVER" ] && [ -d "$(dirname "$GENAI_ENV")" ]; then
   [ -f "$GENAI_ENV" ] || cp "$(dirname "$GENAI_ENV")/.env.example" "$GENAI_ENV"
   set_env "$GENAI_ENV" PIE_TRADER_TOKEN_URL "$OIDC/token"
   set_env "$GENAI_ENV" PIE_TRADER_CLIENT_ID pie-genai-service
   set_env "$GENAI_ENV" PIE_TRADER_CLIENT_SECRET "$GENAI_SECRET"
 fi
 
+if [ -n "$SERVER" ]; then
+  if ! grep -q '^ANGELONE_PUBLIC_IP=' "$GATEWAY_ENV"; then
+    ADDRESS="$(curl -4fsS --max-time 10 https://api.ipify.org || true)"
+    set_env "$GATEWAY_ENV" ANGELONE_PUBLIC_IP "${ADDRESS:-127.0.0.1}" ''
+    set_env "$GATEWAY_ENV" ANGELONE_LOCAL_IP "${ADDRESS:-127.0.0.1}" ''
+    echo "This server's address for SmartAPI: ${ADDRESS:-not found; set ANGELONE_PUBLIC_IP in deploy/server/gateway.env}"
+  fi
+  say "Building and starting everything. The first time takes about ten minutes."
+  compose up -d --build
+  printf '\nDONE. Open %s\nKeep a copy of deploy/server/.env, ui.env and gateway.env somewhere safe: without PIE_VAULT_KEY the saved broker details cannot be opened.\n' "$APP_URL"
+  exit 0
+fi
 compose up -d pgadmin
 printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\n%s\npgAdmin, to look into the database: http://localhost:5050\n' "$INBOX"

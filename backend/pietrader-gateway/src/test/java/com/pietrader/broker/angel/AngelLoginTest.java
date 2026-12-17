@@ -70,6 +70,20 @@ class AngelLoginTest {
     }
 
     @Test
+    void uses_the_api_key_it_is_given_only_if_the_login_works() {
+        ReflectionTestUtils.setField(session, "apiKey", "ENVKEY");
+        answer = "{\"status\":false,\"message\":\"Invalid totp\"}";
+        controller.login(new LoginRequest("A1", "1234", "123456", null, "SAVEDKEY"));
+        assertThat(session.getApiKey()).isEqualTo("ENVKEY");
+        answer = "{\"status\":true,\"data\":{\"jwtToken\":\"J\",\"refreshToken\":\"R\",\"feedToken\":\"F\"}}";
+        controller.login(new LoginRequest("A1", "1234", "123456", null, " SAVEDKEY "));
+        assertThat(session.getApiKey()).isEqualTo("SAVEDKEY");
+        controller.login(new LoginRequest("A1", "1234", "123456", null, ""));
+        assertThat(session.getApiKey()).isEqualTo("SAVEDKEY");
+        assertThat(new LoginRequest("A1", "1234", "123456", null, "K").toString()).doesNotContain("1234", "K");
+    }
+
+    @Test
     void takes_the_address_angel_ones_own_page_returns_after_asking_whose_it_is() {
         answer = "{\"status\":true,\"data\":{\"clientcode\":\"B2\"}}";
         var r = controller.login(new LoginRequest("A123456", "1234", "123456",

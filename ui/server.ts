@@ -58,6 +58,9 @@ import {
   finishConnection,
   livePricesFor,
 } from './server/broker/connections';
+import { describeLogin, forgetLogin, saveLogin } from './server/broker/savedLogin';
+import { approve, cancel, history, order, quoteOrder } from './server/broker/manualOrders';
+import { newFormKey, sealedOnly } from './server/auth/sealedForm';
 import { IdentityServiceError, isRegistrationConfigured } from './server/identity/keycloakAdmin';
 import {
   enterCode,
@@ -103,6 +106,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+// Behind Caddy the visitor's address is in X-Forwarded-For. Only then may it be believed.
+if (process.env.PIE_BEHIND_PROXY?.trim() === 'true') app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(
@@ -264,6 +269,13 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// ---------- A fresh key for every form that carries a secret ----------
+const formKeys = new RateLimiter(120, 60 * 1000);
+app.post('/api/form-key', (req: Request, res: Response) => {
+  if (!formKeys.allow(req.ip ?? 'unknown')) res.status(429).json({ error: 'Too many requests. Wait a minute.' });
+  else res.json(newFormKey());
+});
+
 // ---------- Sign-in (OIDC code flow with PKCE, see server/auth/authService.ts) ----------
 app.get('/api/auth/options', (_req: Request, res: Response) => {
   res.json({ signInReady: isLoginConfigured(), registrationReady: isRegistrationConfigured() && isMailConfigured() });
@@ -322,7 +334,7 @@ app.get('/api/auth/oauth/oidc/callback', async (req: Request, res: Response) => 
 
 // ---------- Registration: PIE Trader's own form, with the account kept in Keycloak ----------
 /** Change this whenever the wording in src/components/RegisterForm.tsx changes. */
-const CONSENT_VERSION = '2026-12';
+const CONSENT_VERSION = '2026-12-b';
 const registrationByAddress = new RateLimiter(20, 60 * 60 * 1000);
 /** Ties a code to the browser that asked for it. */
 const VERIFY_COOKIE = 'pie_verify';
@@ -332,6 +344,7 @@ const verifyToken = (req: Request) => readCookie(req.headers.cookie, VERIFY_COOK
 
 app.post(
   '/api/account/register',
+  sealedOnly,
   handle(async (req, res) => {
     if (!isRegistrationConfigured() || !isMailConfigured()) {
       res.status(503).json({ error: 'Registration is not set up yet.' });
@@ -356,6 +369,12 @@ app.post(
     }
     if (!registrationByAddress.allow(req.ip ?? 'unknown') ) {
       res.status(429).json({ error: 'Too many attempts. Try again in an hour.' });
+      return;
+    }
+    // Until licences are in place, a public server lets in only the people on its list.
+    const invited = (process.env.PIE_ALLOWED_EMAILS ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+    if (invited.length && !invited.includes(email)) {
+      res.status(403).json({ error: 'PIE Trader is open by invitation only for now.' });
       return;
     }
     const token = newBrowserToken();
@@ -383,6 +402,7 @@ app.post(
 
 app.post(
   '/api/account/verify',
+  sealedOnly,
   handle(async (req, res) => {
     const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\s/g, '') : '';
     if (!/^\d{6}$/.test(code)) {
@@ -657,16 +677,44 @@ app.get(
     else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
   })
 );
+app.get(
+  '/api/broker/news',
+  handle(async (_req, res) => {
+    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
+    const answer = await fetch(`${base}/news`, { signal: AbortSignal.timeout(6000) }).catch(() => null);
+    if (answer?.ok) res.json(await answer.json());
+    else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+  })
+);
 app.get('/api/broker/prices', handle(async (req, res) => void res.json(await livePrices(ownerToken(req)))));
 app.post(
   '/api/broker/login',
+  sealedOnly,
   handle(async (req, res) => {
     // Angel One can lock an account after repeated wrong codes.
     if (!brokerLoginLimiter.allow(getAuthenticatedUserId(req).userId)) {
       res.status(429).json({ error: 'Too many attempts. Wait 15 minutes before trying another code.' });
       return;
     }
-    await brokerLogin(ownerToken(req), req.body?.totp);
+    await brokerLogin(ownerToken(req), getAuthenticatedUserId(req).userId, req.body?.totp);
+    res.json({ ok: true });
+  })
+);
+
+const me = (req: Request) => getAuthenticatedUserId(req).userId;
+app.get('/api/broker/saved-login', handle(async (req, res) => void res.json(await describeLogin(me(req)))));
+app.post('/api/broker/saved-login', sealedOnly, handle(async (req, res) => void res.json(await saveLogin(me(req), req.body))));
+app.delete('/api/broker/saved-login', handle(async (req, res) => void res.json(await forgetLogin(me(req)))));
+
+// ---------- Orders by hand ----------
+app.post('/api/broker/orders/quote', handle(async (req, res) => void res.json(await quoteOrder(ownerToken(req), req.body ?? {}))));
+app.post('/api/broker/orders', oneAtATime, handle(async (req, res) => void res.json(await order(ownerToken(req), me(req), req.body ?? {}))));
+app.get('/api/broker/orders', handle(async (req, res) => void res.json(await history(me(req)))));
+app.post('/api/broker/orders/:id/approve', sealedOnly, handle(async (req, res) => void res.json(await approve(ownerToken(req), me(req), String(req.params.id), req.body?.code))));
+app.post(
+  '/api/broker/orders/:id/cancel',
+  handle(async (req, res) => {
+    await cancel(me(req), String(req.params.id));
     res.json({ ok: true });
   })
 );

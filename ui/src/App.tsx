@@ -58,6 +58,8 @@ import {
   pieApi,
   type SessionInfo,
 } from './services/pieApiClient';
+import { ManualOrder } from './components/ManualOrder';
+import { MarketNews } from './components/MarketNews';
 import { PastDay } from './components/PastDay';
 import { PlayCards } from './components/PlayCards';
 import { BrokerConnections } from './components/BrokerConnections';
@@ -713,7 +715,9 @@ export default function App() {
         {activeTab === 'dashboard' && access.isOwner && (
           <div className="mb-6 space-y-6">
             <PlayCards />
+            <ManualOrder />
             <PastDay />
+            <MarketNews />
           </div>
         )}
         {activeTab === 'dashboard' && (

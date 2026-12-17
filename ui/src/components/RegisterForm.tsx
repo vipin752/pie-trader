@@ -71,7 +71,7 @@ export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => 
         <p className="pt-2">
           We store your name, email and mobile number to run your account, along with your profile and activity in PIE
           Trader. If you connect a broker, its access token is stored encrypted and used only to read prices and your
-          client ID. We do not see your broker PIN. Use PIE Trader for learning; trading options can lose all the money
+          client ID. If you save a broker login, its PIN is stored encrypted and used only to sign in for you. Use PIE Trader for learning; trading options can lose all the money
           you put in.
         </p>
       </details>

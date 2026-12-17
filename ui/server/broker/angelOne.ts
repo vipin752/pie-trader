@@ -1,9 +1,10 @@
 /**
  * The owner's own Angel One account, reached through backend/pietrader-gateway.
- * The API key and PIN stay in the gateway's .env; only a 6-digit TOTP passes
- * through here. Prices only: nothing in this file can place an order.
+ * Its client code, PIN and API key are sealed in PostgreSQL (savedLogin.ts) and
+ * go to the gateway for one login. Orders by hand are in manualOrders.ts.
  */
 import type { IndexSymbol } from '../../src/types/pie';
+import { mask, openLogin } from './savedLogin';
 
 const gatewayUrl = () => (process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080').replace(/\/$/, '');
 
@@ -23,7 +24,7 @@ export class GatewayError extends Error {
   }
 }
 
-async function gateway(path: string, token: string, init: RequestInit = {}, timeoutMs = 8_000): Promise<Record<string, unknown>> {
+export async function gateway(path: string, token: string, init: RequestInit = {}, timeoutMs = 8_000): Promise<Record<string, unknown>> {
   let resp: Response;
   try {
     resp = await fetch(`${gatewayUrl()}${path}`, {
@@ -46,15 +47,16 @@ async function gateway(path: string, token: string, init: RequestInit = {}, time
 
 export async function brokerStatus(token: string): Promise<{ connected: boolean; clientId: string }> {
   const body = await gateway('/api/broker/status', token);
-  return { connected: body.connected === true, clientId: typeof body.clientId === 'string' ? body.clientId : '' };
+  const clientId = typeof body.clientId === 'string' && body.clientId !== 'NA' ? mask(body.clientId) : '';
+  return { connected: body.connected === true, clientId };
 }
 
-export async function brokerLogin(token: string, totp: unknown): Promise<void> {
+export async function brokerLogin(token: string, email: string, totp: unknown): Promise<void> {
   if (typeof totp !== 'string' || !/^\d{6}$/.test(totp)) {
     throw new GatewayError(400, 'Enter the 6-digit code from your authenticator app.');
   }
   // Logging in also looks up prices and opens the data stream.
-  await gateway('/api/broker/login', token, { method: 'POST', body: JSON.stringify({ totp }) }, 45_000);
+  await gateway('/api/broker/login', token, { method: 'POST', body: JSON.stringify({ ...(await openLogin(email)), totp }) }, 45_000);
   cache = null;
 }
 

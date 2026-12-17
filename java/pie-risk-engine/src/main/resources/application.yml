@@ -39,6 +39,7 @@ pie:
     ten-lots-from: 300000         # a 1:10 trade has 10 lots and needs this much approved
     ten-lots-from-on-expiry: 200000  # options are cheap on their last day
     max-lots: 10
+    max-approved-lots: 25         # a manual order the client approved with an emailed code
     max-trades-per-day: 3
     max-consecutive-losses: 2
     cooldown-minutes: 15

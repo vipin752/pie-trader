@@ -310,7 +310,7 @@ def test_volume_is_evidence_only_when_it_is_known(year):
     assert all(s.context["vix"] is None and set(s.context["bias"]) == {"day", "week", "month"} for s in seen)
     assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} <= {True, None}
     s = setup(evidence={k: None if k == "volume_spread" else True for k in WEIGHTS})
-    assert s.score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 80
+    assert s.score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 81  # 85 of 105
 
 
 def test_a_bar_with_one_unknown_minute_has_no_volume():
@@ -326,6 +326,7 @@ class Memory:
     def save_candles(self, _, cs): self.saved += cs
     def candles(self, *_): return []
     def fii_dii(self): return {}
+    def fii_positions(self): return {}
     def outcomes(self, _): return []
     def replace_history(self, *_): pass
     def save_setup(self, *_, **__): pass
@@ -610,6 +611,18 @@ def test_a_confirmed_setup_becomes_a_plan(store):
     assert "already had its trade" in cards[second.id]["reason"] and cards[s.id]["option_detail"]["delta"] > 0.5
     card = cards[s.id]
     assert card["targets"]["3"] == pytest.approx(plan["entry"] + 3 * (plan["entry"] - plan["stop"]), abs=0.01)
+
+
+def test_news_and_fii_futures_are_saved(store):
+    from pie_trader.live.news import Headline
+    h = Headline("https://a.in/" + uuid.uuid4().hex, "Mint", "RBI keeps rates", dt.datetime(2099, 1, 1), ["RBI"])
+    store.save_news([h, h])
+    store.save_news([h])
+    assert store.news(1) == [{"url": h.url, "source": "Mint", "title": "RBI keeps rates", "published_at": "2099-01-01T00:00:00", "about": ["RBI"]}]
+    store._run(lambda cur: cur.execute("DELETE FROM news WHERE url = %s", (h.url,)))
+    store.save_fii_positions({dt.date(1999, 1, 1): 40.5})
+    store.save_fii_positions({dt.date(1999, 1, 1): 41.5})
+    assert store.fii_positions()[dt.date(1999, 1, 1)] == 41.5
 
 
 def test_fii_dii_is_saved(store):

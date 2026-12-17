@@ -218,12 +218,12 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: local
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pietrader
-      SPRING_DATASOURCE_USERNAME: pietrader
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env}
+      DB_USERNAME: pietrader
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
-      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in your .env}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in your .env}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       PYTHON_ANALYTICS_URL: http://python-analytics:8001
       PIE_RISK_ENGINE_URL: http://risk-engine:8080
       PIE_RISK_KEY: ${PIE_RISK_KEY:-}

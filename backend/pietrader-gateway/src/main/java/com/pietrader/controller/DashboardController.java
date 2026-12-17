@@ -56,6 +56,7 @@ public class DashboardController {
     private final ObjectMapper        objectMapper;
     private final OptionService       optionService;  // FIX: HTTP fallback when cache empty
     private final WatchedIndices      indices;
+    private final com.pietrader.execution.OrderManager orderManager;
 
     // ─────────────────────────────────────────────────────────────────────────
     // DASHBOARD (unchanged)
@@ -277,13 +278,15 @@ public class DashboardController {
     @PostMapping("/manual-trade")
     @Operation(summary = "Force-place a trade manually")
     public ResponseEntity<Map<String, Object>> manualTrade(@RequestBody Map<String, String> body) {
+        int lots = lotsOf(body);
+        if (lots < 0) return ResponseEntity.badRequest().body(Map.of("status", "ERROR", "message", "lots must be a whole number"));
         String symbol    = body.getOrDefault("symbol",    "").toUpperCase();
         String strike    = body.getOrDefault("strike",    "");
         String direction = body.getOrDefault("direction", "BUY").toUpperCase();
         if (symbol.isEmpty() || strike.isEmpty())
             return ResponseEntity.badRequest()
                     .body(Map.of("status", "ERROR", "message", "symbol and strike required"));
-        var order = executionService.forceExecute(symbol, strike, direction);
+        var order = executionService.forceExecute(symbol, strike, direction, lots, body.get("approvalId"));
         boolean placed = !"FAILED".equals(order.getStatus());
         return ResponseEntity.ok(Map.of(
                 "status",     placed ? "OK" : "FAILED",
@@ -296,6 +299,26 @@ public class DashboardController {
                 "mode",       modeManager.currentMode().name(),
                 "timestamp",  System.currentTimeMillis()
         ));
+    }
+
+    @PostMapping("/manual-trade/quote")
+    @Operation(summary = "Price, cost and risk of a manual order, before anything is placed")
+    public ResponseEntity<Object> quote(@RequestBody Map<String, String> body) {
+        int lots = lotsOf(body);
+        String symbol = body.getOrDefault("symbol", "").toUpperCase(), strike = body.getOrDefault("strike", "").toUpperCase();
+        if (lots < 0 || symbol.isEmpty() || strike.isEmpty())
+            return ResponseEntity.badRequest().body(Map.of("error", "symbol and strike required, and lots a whole number"));
+        try {
+            return ResponseEntity.ok(orderManager.quote(symbol, strike, lots));
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return ResponseEntity.status(409).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    /** 0 when not given, -1 when it makes no sense. */
+    private static int lotsOf(Map<String, String> body) {
+        String lots = body.getOrDefault("lots", "0");
+        return lots.matches("\\d{1,3}") ? Integer.parseInt(lots) : -1;
     }
 
     // ─────────────────────────────────────────────────────────────────────────

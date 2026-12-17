@@ -38,7 +38,7 @@ NAMESPACE = uuid.UUID("6f1d0f0e-7d0c-4a53-9a41-2f1f5d6c7b10")
 # the confirmation are required, so every setup starts with both.
 WEIGHTS = {
     "order_block_15m": 10, "confirmation": 5, "volume_spread": 20, "liquidity_sweep": 15, "bias": 15, "session_flow": 10,
-    "daily_trend": 5, "weekly_trend": 5, "discount_or_premium": 5, "fair_value_gap": 5, "fii_dii": 5,
+    "daily_trend": 5, "weekly_trend": 5, "discount_or_premium": 5, "fair_value_gap": 5, "fii_dii": 5, "fii_positions": 5,
 }
 
 
@@ -218,9 +218,11 @@ def _key(z) -> tuple:
 
 
 class Finder:
-    def __init__(self, symbol: str, cfg: FinderConfig | None = None, fii_dii: dict | None = None, vix: Vix | None = None):
+    def __init__(self, symbol: str, cfg: FinderConfig | None = None, fii_dii: dict | None = None, vix: Vix | None = None,
+                 fii_positions: dict | None = None):
         self.symbol, self.cfg = symbol, cfg or FinderConfig()
         self.fii_dii = fii_dii if fii_dii is not None else {}
+        self.fii_positions = fii_positions if fii_positions is not None else {}
         self.bars = {tf: Bars(tf) for tf in (3, 5, 15)}
         self.chart = {tf: Structure(2, 2) for tf in (1, 3, 5, 15)}
         self.smc = SMC(self.chart[15], gap_required=True)
@@ -354,6 +356,7 @@ class Finder:
             "discount_or_premium": None if discount is None else discount == (side == "CE"),
             "fair_value_gap": tap.gap if tap else None,
             "fii_dii": self._institutions(side, now.date()),
+            "fii_positions": self._positions(side, now.date()),
         }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength},
             kind=kind, strike_level=self.plan.strike_level(side), quiet=self.plan.quiet,
             context={"bias": dict(self.flow.bias), "session": session(now.time()), "vix": vix, "mood": mood(vix), **extra})
@@ -438,3 +441,17 @@ class Finder:
         if not days:
             return None
         return (sum(self.fii_dii[max(days)]) > 0) == (side == "CE")
+
+    def _positions(self, side: str, today: dt.date) -> bool | None:
+        """FII hold more bought index futures than usual (calls) or fewer (puts), as of the last session before today."""
+        now, usual = long_share(self.fii_positions, today)
+        return None if now is None or usual is None else (now > usual) == (side == "CE")
+
+
+def long_share(positions: dict, before: dt.date) -> tuple[float | None, float | None]:
+    """The last published share before this day, and the average of the 20 before it."""
+    days = sorted(d for d in positions if d < before)
+    if not days or (before - days[-1]).days > 5:
+        return None, None
+    earlier = [positions[d] for d in days[-21:-1]]
+    return positions[days[-1]], sum(earlier) / len(earlier) if len(earlier) >= 10 else None

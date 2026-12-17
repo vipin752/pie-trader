@@ -14,6 +14,7 @@ const EVIDENCE: [string, string][] = [
   ['discount_or_premium', 'Good side of the range'],
   ['fair_value_gap', 'Unfilled fair value gap'],
   ['fii_dii', 'FII and DII'],
+  ['fii_positions', 'FII index futures'],
 ];
 const BIAS: Record<string, string> = { CE: 'up', PE: 'down' };
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

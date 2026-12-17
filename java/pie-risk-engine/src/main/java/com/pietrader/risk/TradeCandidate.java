@@ -20,8 +20,20 @@ public record TradeCandidate(
     @NotNull @Positive BigDecimal stopPremium,
     @NotNull @Positive BigDecimal targetPremium,
     @NotNull LocalDate expiry,
-    @NotNull LocalDateTime now
+    @NotNull LocalDateTime now,
+    Boolean manual,                       // chosen by hand; left out: automatic
+    @Size(max = 100) String approvalId    // the client's own yes to more lots than usual; null when there is none
 ) {
+    /** An automatic trade. */
+    public TradeCandidate(String tradeId, String clientId, String underlying, String symbol, int qty, int lotSize, BigDecimal entryPremium,
+                          BigDecimal stopPremium, BigDecimal targetPremium, LocalDate expiry, LocalDateTime now) {
+        this(tradeId, clientId, underlying, symbol, qty, lotSize, entryPremium, stopPremium, targetPremium, expiry, now, false, null);
+    }
+
+    boolean byHand() {
+        return Boolean.TRUE.equals(manual);
+    }
+
     BigDecimal cost() {
         return entryPremium.multiply(BigDecimal.valueOf(qty));
     }

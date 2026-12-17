@@ -68,6 +68,7 @@ class FullPipelineTest {
     private PositionManager positions;
     private RiskEngineClient risk;
     private ExitEngine exits;
+    private OrderManager orders;
     private TradePlanConsumer consumer;
 
     @BeforeEach
@@ -137,7 +138,7 @@ class FullPipelineTest {
         var stateMachine = mock(TradeStateMachine.class);
         risk = new RiskEngineClient(url, key, client, redis, mapper);
         positions = new PositionManager(states, new PositionEventProducer(kafka, mapper), redis, mapper, stateMachine, risk);
-        var orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, strikes, risk);
+        orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, strikes, risk);
         ReflectionTestUtils.setField(orders, "maxRiskPercent", 10.0);
         squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), alerts,
             journal, sizing);
@@ -265,6 +266,36 @@ class FullPipelineTest {
         assertThat(at(90).getSl()).isEqualTo(50);
         at(100);
         closedWith("TARGET_1_TO_10", 15 * 195 + 25 * 325 + 40 * 65 + 50 * 65);
+    }
+
+    @Test
+    void by_hand_the_lots_and_the_approval_reach_the_risk_engine() {
+        price("near", 50);
+        var r = orchestrator.forceExecute("NIFTY", "23000 PE", "BUY", 17, "yes-1");
+        assertThat(r.getStatus()).isEqualTo("PAPER");
+        assertThat(calls.getFirst()).contains("\"qty\":1105", "\"manual\":true", "\"approvalId\":\"yes-1\"", "\"targetPremium\":65.00");
+        at(60);
+        assertThat(positions.getPosition("NIFTY").getQuantity()).as("two thirds at 1:2").isEqualTo(6 * 65);
+    }
+
+    @Test
+    void a_plan_never_takes_lots_or_an_approval_from_outside() {
+        price("near", 50);
+        consumer.consume(plan(3));
+        assertThat(calls.getFirst()).contains("\"manual\":false", "\"approvalId\":\"\"", "\"qty\":390");
+    }
+
+    @Test
+    void a_quote_shows_cost_and_risk_and_places_nothing() {
+        price("near", 50);
+        var q = orders.quote("NIFTY", "23000 PE", 17);
+        assertThat(q).extracting("lots", "usualLots", "lotSize", "stop", "target", "cost", "risk").containsExactly(17, 6, 65, 45.0, 65.0, 55_250.0, 5_525.0);
+        assertThat(orders.quote("NIFTY", "23000 PE", 0).lots()).isEqualTo(6);
+        assertThat(calls).isEmpty();
+        assertThat(positions.hasActivePosition("NIFTY")).isFalse();
+        lots = 0;
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> orders.quote("NIFTY", "23000 PE", 17)).hasMessageContaining("no amount is approved");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> orders.quote("NIFTY", "99 PE", 17)).hasMessageContaining("not a listed option");
     }
 
     @Test
@@ -556,6 +587,31 @@ class FullPipelineTest {
         assertThat(PlayBook.playFor(10, 6)).isEqualTo(6);
         assertThat(PlayBook.playFor(10, 10)).isEqualTo(10);
         assertThat(PlayBook.playFor(3, 10)).isEqualTo(3);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "PIE_TEST_RISK_URL", matches = ".+")
+    void theRealRiskEngineWantsAnApprovalForMoreLotsByHand() throws Exception {
+        String url = System.getenv("PIE_TEST_RISK_URL"), key = System.getenv("PIE_RISK_KEY"), client = UUID.randomUUID().toString();
+        approved(200_000);
+        wire(url, key, client);
+        LocalDate day = LocalDate.now(INDIA);
+        org.junit.jupiter.api.Assumptions.assumeTrue(day.getDayOfWeek().getValue() < 6, "the engine refuses weekends");
+        try (var http = HttpClient.newHttpClient()) {
+            java.util.function.BiFunction<String, String, Integer> send = (path, body) -> {
+                try {
+                    return http.send(HttpRequest.newBuilder(URI.create(url + "/api/risk/clients/" + client + path)).header("X-Risk-Key", key)
+                        .header("Content-Type", "application/json").method(path.equals("/approval") ? "PUT" : "POST", HttpRequest.BodyPublishers.ofString(body)).build(),
+                        HttpResponse.BodyHandlers.discarding()).statusCode();
+                } catch (Exception e) { throw new IllegalStateException(e); }
+            };
+            assertThat(send.apply("/approval", "{\"approvedInr\":200000}")).isEqualTo(200);
+            clock(day.atTime(10, 0));
+            price("near", 50);
+            assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "BUY", 17, null).getErrorMessage()).contains("needs your approval");
+            assertThat(send.apply("/order-approvals", "{\"approvalId\":\"" + client + "\",\"underlying\":\"NIFTY\",\"symbol\":\"23000 PE\",\"lots\":17,\"maxCostInr\":56000}")).isEqualTo(200);
+            assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "BUY", 17, client).getStatus()).isEqualTo("PAPER");
+        }
     }
 
     /** Set PIE_TEST_RISK_URL and PIE_RISK_KEY to a running java/pie-risk-engine. */

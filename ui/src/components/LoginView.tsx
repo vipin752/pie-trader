@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { pieApi, type VerificationState } from '../services/pieApiClient';
 import { RegisterForm } from './RegisterForm';
+import { Dialog } from './Dialog';
 import { VerifyEmail } from './VerifyEmail';
 
 interface LoginViewProps {
@@ -64,6 +65,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
     };
   }, []);
 
+  const leaveVerification = (next: 'register' | 'signin') => {
+    window.history.replaceState(null, '', window.location.pathname);
+    setVerification(null);
+    setMode(next);
+  };
   const ready = mode === 'register' ? options?.registrationReady : options?.signInReady;
 
   return (
@@ -111,21 +117,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
         <section className="lg:col-span-5 order-1 lg:order-2">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 sm:p-8 shadow-sm space-y-5">
             <h2 className="font-display text-xl font-bold">
-              {verification ? 'Verify your email' : mode === 'register' ? 'Create your account' : 'Sign in to PIE Trader'}
+              {mode === 'register' ? 'Create your account' : 'Sign in to PIE Trader'}
             </h2>
             {verification && (
-              <VerifyEmail
-                initial={verification}
-                onVerified={() => {
-                  rememberAccount();
-                  window.location.assign('/api/auth/login');
-                }}
-                onStartAgain={() => {
-                  window.history.replaceState(null, '', window.location.pathname);
-                  setVerification(null);
-                  setMode('register');
-                }}
-              />
+              <Dialog title="Verify your email" onClose={() => leaveVerification('signin')}>
+                <VerifyEmail
+                  initial={verification}
+                  onVerified={() => {
+                    rememberAccount();
+                    window.location.assign('/api/auth/login');
+                  }}
+                  onStartAgain={() => leaveVerification('register')}
+                />
+              </Dialog>
             )}
             {problem && mode === 'signin' && (
               <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
@@ -143,7 +147,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
                 <code>bash scripts/setup-keycloak.sh</code> and restart the UI.
               </p>
             )}
-            {ready && !verification && mode === 'register' && (
+            {ready && mode === 'register' && (
               <RegisterForm
                 onCodeSent={(state) => {
                   window.history.replaceState(null, '', '/?verify=1');

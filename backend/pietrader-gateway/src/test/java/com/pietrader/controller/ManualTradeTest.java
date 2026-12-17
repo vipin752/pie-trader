@@ -18,12 +18,15 @@ class ManualTradeTest {
         var orders = mock(TradingOrchestrator.class);
         var mode = mock(ModeManager.class);
         when(mode.currentMode()).thenReturn(TradeMode.PAPER);
-        when(orders.forceExecute("NIFTY", "26000 CE", "BUY"))
+        when(orders.forceExecute("NIFTY", "26000 CE", "BUY", 0, null))
             .thenReturn(OrderResponse.builder().status("FAILED").errorMessage("No live price.").build());
-        var controller = new DashboardController(null, null, mode, orders, null, null, null, null, null, null, null, null);
+        var controller = new DashboardController(null, null, mode, orders, null, null, null, null, null, null, null, null, null);
 
         var body = controller.manualTrade(Map.of("symbol", "NIFTY", "strike", "26000 CE")).getBody();
 
         assertThat(body).containsEntry("status", "FAILED").containsEntry("message", "No live price.").containsEntry("entryPrice", 0.0);
+        assertThat(controller.manualTrade(Map.of("symbol", "NIFTY", "strike", "26000 CE", "lots", "-3")).getStatusCode().value()).isEqualTo(400);
+        assertThat(controller.quote(Map.of("symbol", "NIFTY", "strike", "26000 CE", "lots", "many")).getStatusCode().value()).isEqualTo(400);
+        verify(orders, times(1)).forceExecute(any(), any(), any(), anyInt(), any());
     }
 }

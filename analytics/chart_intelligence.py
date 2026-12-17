@@ -15,6 +15,7 @@ import time
 from kafka_utils.kafka_producer import KafkaProducerService
 from kafka_utils.topics import TRADE_PLANS_TOPIC, TRADE_STRUCTURE_TOPIC
 from pie_trader.auto.candles import Candle
+from pie_trader.live.news import load_flows, load_news, overview
 from pie_trader.live.pastday import review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
@@ -93,6 +94,27 @@ class ChartIntelligence:
             next(iter(self._engines.values())).store.save_candles(VIX, candles)
         else:
             self._engines[symbol].on_history(candles, message["last"])
+
+    def start_news(self) -> None:
+        """Headlines every ten minutes, FII and DII every hour. A source that fails is tried again."""
+        def work():
+            asked = 0.0
+            while True:
+                if self._engines:
+                    engines = list(self._engines.values())
+                    load_news(engines[0].store)
+                    if time.time() - asked >= 3600:
+                        asked = time.time()
+                        if load_flows(engines[0].store):
+                            for engine in engines:
+                                engine.on_flows()
+                time.sleep(600 if self._engines else 5)
+        threading.Thread(target=work, name="News", daemon=True).start()
+
+    def news(self) -> dict | None:
+        if not self._engines:
+            return None
+        return overview(next(iter(self._engines.values())).store, now_india().date())
 
     def past_day(self, symbol: str, day: dt.date, strike: float | None, opt: str | None) -> dict | None:
         engine = self._engines.get(symbol.upper())

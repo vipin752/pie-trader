@@ -108,6 +108,43 @@ class RiskEngineIT {
             c.stopPremium(), c.targetPremium(), c.expiry(), TEN), "whole multiple");
     }
 
+    private static TradeCandidate byHand(String client, int lots, String approval) {
+        return new TradeCandidate(UUID.randomUUID().toString(), client, "NIFTY", "26000 CE", lots * LOT, LOT,
+            inr(50), inr(48), inr(56), TEN.toLocalDate().plusDays(5), TEN, true, approval);
+    }
+
+    @Test
+    void more_lots_than_usual_by_hand_need_the_clients_own_approval_for_exactly_that_order() {
+        String id = client(200_000);
+        refused(byHand(id, 7, null), "more than your usual 6, so this order needs your approval");
+        refused(byHand(id, 17, null), "above the maximum of 10");
+        refused(byHand(id, 17, "made-up"), "needs your approval");
+        assertThat(engine.approveOrder("a-" + id, id, "NIFTY", "26000 CE", 17, inr(56_000), TEN.plusMinutes(2))).isTrue();
+        refused(byHand(id, 16, "a-" + id), "needs your approval");            // another size
+        refused(byHand(client(200_000), 17, "a-" + id), "needs your approval"); // another client
+        assertThat(engine.approve(byHand(id, 17, "a-" + id)).allowed()).isTrue(); // costs 55,250, risks 2,210
+        refused(byHand(id, 17, "a-" + id), "needs your approval");            // once only
+
+        engine.approveOrder("cheap-" + id, id, "NIFTY", "26000 CE", 17, inr(55_000), TEN.plusMinutes(2));
+        refused(byHand(id, 17, "cheap-" + id), "needs your approval");        // the price went up since
+        engine.approveOrder("late-" + id, id, "NIFTY", "26000 CE", 17, inr(56_000), TEN);
+        refused(byHand(id, 17, "late-" + id), "needs your approval");
+        engine.approveOrder("huge-" + id, id, "NIFTY", "26000 CE", 26, inr(90_000), TEN.plusMinutes(2));
+        refused(byHand(id, 26, "huge-" + id), "above the maximum of 25");
+        assertThat(engine.approveOrder("x", "nobody", "NIFTY", "26000 CE", 17, inr(1), TEN)).isFalse();
+    }
+
+    @Test
+    void an_approval_never_lifts_the_money_limits() {
+        String id = client(50_000); // 5,000 a day
+        engine.approveOrder("m-" + id, id, "NIFTY", "26000 CE", 20, inr(70_000), TEN.plusMinutes(2));
+        refused(byHand(id, 20, "m-" + id), "only ₹50000 of the approved amount");
+        String other = client(60_000);
+        engine.approveOrder("d-" + other, other, "NIFTY", "26000 CE", 18, inr(60_000), TEN.plusMinutes(2));
+        engine.approve(byHand(other, 3, null));
+        refused(byHand(other, 18, "d-" + other), "of the approved amount is free");
+    }
+
     @Test
     void no_entry_on_expiry_day_and_the_stop_must_be_below_entry() {
         var c = good(client(200_000), TEN);
@@ -261,6 +298,10 @@ class RiskEngineIT {
         String close = "{\"pnlInr\":-100,\"closedAt\":\"2026-12-16T10:05:00\"}";
         assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close, KEY).body()).contains("APPLIED");
         assertThat(send("POST", "/api/risk/trades/none/close", close, KEY).statusCode()).isEqualTo(404);
+        String approval = path.replace("/approval", "/order-approvals"), yes = "{\"approvalId\":\"" + tradeId + "\",\"underlying\":\"NIFTY\",\"symbol\":\"26000 CE\",\"lots\":%d,\"maxCostInr\":60000}";
+        assertThat(send("POST", approval, yes.formatted(17), null).statusCode()).isEqualTo(401);
+        assertThat(send("POST", approval, yes.formatted(0), KEY).statusCode()).isEqualTo(400);
+        assertThat(send("POST", approval, yes.formatted(17), KEY).body()).contains("true");
         assertThat(send("GET", "/actuator/health", null, null).statusCode()).isEqualTo(200);
     }
 
