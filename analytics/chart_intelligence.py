@@ -15,6 +15,7 @@ import time
 from kafka_utils.kafka_producer import KafkaProducerService
 from kafka_utils.topics import TRADE_PLANS_TOPIC, TRADE_STRUCTURE_TOPIC
 from pie_trader.auto.candles import Candle
+from pie_trader.live.pastday import review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
 
@@ -92,6 +93,14 @@ class ChartIntelligence:
             next(iter(self._engines.values())).store.save_candles(VIX, candles)
         else:
             self._engines[symbol].on_history(candles, message["last"])
+
+    def past_day(self, symbol: str, day: dt.date, strike: float | None, opt: str | None) -> dict | None:
+        engine = self._engines.get(symbol.upper())
+        if engine is None:
+            return None
+        if day >= now_india().date():
+            return {"error": "Choose a day before today."}
+        return review(engine.store, engine.symbol, day, strike, opt)
 
     def plays(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())

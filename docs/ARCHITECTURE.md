@@ -91,7 +91,7 @@ combination. No promotion to paper on training performance alone.
 
 ## 12. Standing configuration
 Capital ₹2,00,000 · risk budget 5% of applicable basis (final basis TBC) ·
-minimum position 6 lots · max 3 trades/day · stop after 2 losing trades ·
+3 lots below ₹2 lakh approved, 6 from there · max 3 trades/day · stop after 2 losing trades ·
 min net R:R 1:2 · tick-based trailing · no averaging losers · re-entry only
 with higher later-setup confidence and all risk checks · live contract
 specs/lot sizes · reject the trade if the minimum position cannot fit inside

@@ -148,12 +148,12 @@ services:
   # ── PYTHON ANALYTICS ──────────────────────
   python-analytics:
     build:
-      context: ./analytics
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: analytics/Dockerfile
     container_name: pietrader-analytics
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      POSTGRES_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       APP_ENV: local

@@ -1,6 +1,7 @@
 package com.pietrader.risk;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pietrader.execution.PositionSizingEngine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -123,8 +124,19 @@ public class RiskEngineClient {
         return allSent;
     }
 
+    /** Lots per trade for the amount this client approved. If that is not known, the fewest: {@link #refusal} then says what is wrong. */
+    public int lots() {
+        try {
+            Today t = configured ? today() : null;
+            return t == null ? PositionSizingEngine.FEWEST_LOTS : Math.max(PositionSizingEngine.FEWEST_LOTS, t.lots());
+        } catch (Exception e) {
+            log.warn("⚠️ Lots per trade not known: {}", e.getMessage());
+            return PositionSizingEngine.FEWEST_LOTS;
+        }
+    }
+
     public record Today(double approvedInr, double dailyLossLimitInr, double realisedInr, double openRiskInr,
-                        int trades, int maxTrades, Map<String, Long> coolingDownMinutes) {}
+                        int trades, int maxTrades, int lots, Map<String, Long> coolingDownMinutes) {}
 
     /** @throws RuntimeException if the engine cannot be asked or the client has approved nothing. */
     public Today today() {

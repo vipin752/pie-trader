@@ -11,10 +11,10 @@ class RiskRulesTest {
 
     /** The UI shows the same numbers: ui/src/engine/approvedCapital.ts. */
     @ParameterizedTest
-    @CsvSource({"30000,3000", "99999,9999", "100000,2000", "200000,4000", "1000000,20000"})
+    @CsvSource({"30000,3000", "99999,9999", "100000,5000", "200000,10000", "1000000,50000"})
     void daily_loss_limit_comes_from_the_approved_amount(BigDecimal approved, BigDecimal limit) {
-        var rules = new RiskRules("k".repeat(32), 6, 10, 3, 2, 15, true, 3, BigDecimal.TEN, LocalTime.of(9, 15), LocalTime.of(15, 0),
-            new BigDecimal(100_000), BigDecimal.TEN, new BigDecimal(2));
+        var rules = new RiskRules("k".repeat(32), 3, new BigDecimal(200_000), 6, 10, 3, 2, 15, true, 3, BigDecimal.TEN, LocalTime.of(9, 20), LocalTime.of(15, 0),
+            new BigDecimal(100_000), BigDecimal.TEN, new BigDecimal(5));
         assertThat(rules.dailyLossLimit(approved)).isEqualByComparingTo(limit);
     }
 }

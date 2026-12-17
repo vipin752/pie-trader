@@ -55,8 +55,8 @@ public class RiskEngineService {
             why.add("Quantity %d is not a whole multiple of the lot size %d.".formatted(c.qty(), c.lotSize()));
         }
         int lots = c.qty() / c.lotSize();
-        if (lots < rules.minLots()) {
-            why.add("%d lots is below the minimum of %d.".formatted(lots, rules.minLots()));
+        if (lots < rules.lotsFor(approved)) {
+            why.add("%d lots is below the minimum of %d.".formatted(lots, rules.lotsFor(approved)));
         }
         if (lots > rules.maxLots()) {
             why.add("%d lots is above the maximum of %d.".formatted(lots, rules.maxLots()));
@@ -129,7 +129,7 @@ public class RiskEngineService {
     }
 
     public record Today(BigDecimal approvedInr, BigDecimal dailyLossLimitInr, BigDecimal realisedInr, BigDecimal openRiskInr,
-                        int trades, int maxTrades, Map<String, Long> coolingDownMinutes) {}
+                        int trades, int maxTrades, int lots, Map<String, Long> coolingDownMinutes) {}
 
     @Transactional(readOnly = true)
     public Optional<Today> today(String clientId, LocalDateTime now) {
@@ -140,7 +140,7 @@ public class RiskEngineService {
             return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getPnlInr),
                 sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
-                rules.maxTradesPerDay(), coolingDown(closed, now));
+                rules.maxTradesPerDay(), rules.lotsFor(a.getApprovedInr()), coolingDown(closed, now));
         });
     }
 

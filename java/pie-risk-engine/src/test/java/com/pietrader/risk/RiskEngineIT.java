@@ -95,7 +95,12 @@ class RiskEngineIT {
     }
 
     @Test
-    void lots_stay_between_six_and_ten() {
+    void the_fewest_lots_depend_on_the_approved_amount() {
+        String small = client(199_999);
+        refused(trade(small, 2, 1, 3, TEN), "below the minimum of 3");
+        assertThat(engine.approve(trade(small, 3, 1, 3, TEN)).allowed()).isTrue();
+        assertThat(engine.today(small, TEN).orElseThrow().lots()).isEqualTo(3);
+        assertThat(engine.today(client(200_000), TEN).orElseThrow().lots()).isEqualTo(6);
         refused(trade(client(200_000), 5, 1, 3, TEN), "below the minimum of 6");
         refused(trade(client(200_000), 11, 1, 3, TEN), "above the maximum of 10");
         var c = trade(client(200_000), 6, 1, 3, TEN);
@@ -122,16 +127,16 @@ class RiskEngineIT {
     @Test
     void entries_only_while_the_sessions_run() {
         var day = TEN.toLocalDate(); // a Wednesday
-        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 14, 59), day.atTime(15, 0), day.atTime(15, 9), day.atTime(2, 0),
+        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 19, 59), day.atTime(15, 0), day.atTime(15, 9), day.atTime(2, 0),
             day.plusDays(3).atTime(10, 0), day.plusDays(4).atTime(10, 0)})
-            refused(good(client(200_000), at), "New trades only Monday to Friday, from 09:15 to 15:00");
-        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 15), day.atTime(14, 59, 59), day.plusDays(5).atTime(10, 0)})
+            refused(good(client(200_000), at), "New trades only Monday to Friday, from 09:20 to 15:00");
+        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 20), day.atTime(14, 59, 59), day.plusDays(5).atTime(10, 0)})
             assertThat(engine.approve(good(client(200_000), at)).allowed()).as(at.toString()).isTrue();
     }
 
     @Test
     void every_reason_is_given_at_once() {
-        var c = new TradeCandidate("bad" + UUID.randomUUID(), client(1_000), "NIFTY", "26000 CE", 5 * LOT, LOT, inr(50), inr(30), inr(60),
+        var c = new TradeCandidate("bad" + UUID.randomUUID(), client(1_000), "NIFTY", "26000 CE", 2 * LOT, LOT, inr(50), inr(30), inr(60),
             TEN.toLocalDate(), TEN.withHour(16));
         assertThat(engine.approve(c).reasons()).hasSize(7);
     }
@@ -148,7 +153,7 @@ class RiskEngineIT {
 
     @Test
     void open_trades_and_losses_share_one_daily_limit_across_indices() {
-        String id = client(200_000); // 4,000 a day
+        String id = client(40_000); // 4,000 a day
         var first = good(id, TEN);
         assertThat(engine.approve(first).allowed()).isTrue();
         assertThat(engine.approve(good(id, TEN)).allowed()).isTrue();
@@ -163,7 +168,7 @@ class RiskEngineIT {
 
     @Test
     void a_profit_does_not_raise_what_may_be_lost() {
-        String id = client(200_000);
+        String id = client(40_000);
         var win = good(id, TEN);
         engine.approve(win);
         engine.close(win.tradeId(), inr(9_000), TEN.plusMinutes(5));
@@ -209,7 +214,7 @@ class RiskEngineIT {
 
     @Test
     void orders_at_the_same_moment_cannot_share_the_same_money() throws Exception {
-        String id = client(200_000); // room for two trades of 1,950
+        String id = client(40_000); // room for two trades of 1,950
         try (var pool = Executors.newFixedThreadPool(8)) {
             var results = pool.invokeAll(IntStream.range(0, 8)
                 .<Callable<RiskDecision>>mapToObj(i -> () -> engine.approve(good(id, TEN))).toList());

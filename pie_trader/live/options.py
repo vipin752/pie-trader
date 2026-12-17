@@ -10,6 +10,7 @@ from ..auto.options import OptionContract, bs_price
 
 MAX_RISK_PCT = 10.0      # entry ₹100 → stop no lower than ₹90
 MAX_SPREAD_PCT = 3.0
+MAX_IN_THE_MONEY = 0.012  # of the index: 300 points at 25,000
 MAX_AGE = dt.timedelta(seconds=10)
 
 
@@ -32,6 +33,24 @@ class Pick:
     @property
     def risk_pct(self) -> float:
         return (self.entry - self.stop) / self.entry * 100
+
+
+def strikes_to_try(setup, listed) -> list[float]:
+    """In the money, at the last 15-minute higher high (calls) or lower low (puts), then deeper.
+    Deeper strikes follow the index more closely, so the same stop is a smaller part of their price.
+    When the market hardly moves: at the money first."""
+    sign = 1 if setup.side == "CE" else -1
+    depth = lambda k: sign * (setup.entry - k)
+    if not listed:
+        return []
+    money = min(listed, key=lambda k: abs(k - setup.entry))
+    inside = sorted((k for k in listed if k != money and 0 < depth(k) <= setup.entry * MAX_IN_THE_MONEY), key=depth)
+    if setup.quiet:
+        return [money, *inside]
+    if setup.strike_level is None or not inside:
+        return inside
+    start = min(inside, key=lambda k: (abs(k - setup.strike_level), depth(k)))
+    return inside[inside.index(start):]
 
 
 class OptionBook:
@@ -68,20 +87,21 @@ class OptionBook:
         return out
 
     def pick(self, setup, now: dt.datetime) -> tuple[Pick | None, str]:
-        """The strike nearest the money that passes every check, or why none does."""
+        """The first of strikes_to_try that passes every check, or why none does."""
         live = [(c, q) for c, q in self.quotes.items()
                 if c.underlying == setup.symbol and c.opt == setup.side and c.expiry > now.date() and now - q.at <= MAX_AGE]
         if not live:
             return None, "No live option price."
         expiry = min(c.expiry for c, _ in live)
-        near = sorted(((c, q) for c, q in live if c.expiry == expiry), key=lambda cq: abs(cq[0].strike - setup.entry))[:7]
+        listed = {c.strike: (c, q) for c, q in live if c.expiry == expiry}
         reason = ""
-        for c, q in near:
+        for k in strikes_to_try(setup, list(listed)):
+            c, q = listed[k]
             pick, why = self._check(c, q, setup, now)
             if pick:
                 return pick, ""
             reason = reason or f"{c.strike:g} {c.opt}: {why}"
-        return None, reason
+        return None, reason or "No live price for a strike in the money."
 
     def _check(self, c: OptionContract, q: _Quote, setup, now) -> tuple[Pick | None, str]:
         if q.bid > 0 and q.ask > 0 and (q.ask - q.bid) / q.ltp * 100 > MAX_SPREAD_PCT:
@@ -90,7 +110,7 @@ class OptionBook:
         if not before:
             return None, "its chart is too short to confirm."
         if q.ltp <= before[-1] and setup.risk > 0:
-            return None, "the option has not risen since price touched the order block."
+            return None, "the option has not risen since price turned."
         iv = implied_volatility(setup.entry, c, now, q.ltp)
         if iv is None:
             return None, "its price does not fit the index price."

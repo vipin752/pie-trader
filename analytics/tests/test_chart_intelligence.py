@@ -57,3 +57,13 @@ def test_the_nearest_expiry_is_by_date():
     for token, expiry in (("a", "2099-02-01"), ("b", "2098-12-30"), ("c", "2020-01-01")):
         m.learn(tick(token=token, expiry=expiry))
     assert m.get_nearest_expiry("nifty") == "2098-12-30" and m.get_info("a")["strike"] == 26000
+
+
+def test_a_past_day_is_checked_only_when_it_is_past(monkeypatch):
+    s, e = service(monkeypatch)
+    e.store, e.symbol = "store", "NIFTY"
+    monkeypatch.setattr(chart_intelligence, "review", lambda *a: {"asked": a})
+    yesterday = NOW.date() - dt.timedelta(days=1)
+    assert s.past_day("nifty", yesterday, 26000, "CE") == {"asked": ("store", "NIFTY", yesterday, 26000, "CE")}
+    assert "error" in s.past_day("NIFTY", NOW.date(), None, None)
+    assert s.past_day("SENSEX", yesterday, None, None) is None

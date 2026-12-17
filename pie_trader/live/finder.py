@@ -1,5 +1,10 @@
 """Finds trades on the index chart.
 
+Only the day's side is traded (dayplan.py): no clear direction, no trade. There
+are two ways in. After a pullback: a 5-minute candle turns price back to the
+day's side by a break of structure or a candlestick pattern, the 3 and 1-minute
+charts agree, and the stop is beyond the pullback. Or from an order block:
+
 1. A 15-minute order block: the last opposite candle before a 15-minute break
    of structure, with a fair value gap right after it. Without that gap the next
    candle that has one takes its place.
@@ -22,6 +27,8 @@ from ..auto.direction import MarketDirectionEngine
 from ..auto.smc import SMC
 from ..auto.structure import Structure
 from .context import Flow, Today, Vix, mood, session
+from .dayplan import DayPlan
+from .patterns import pattern
 from .volume import Reading, VolumeSpread
 
 MIN_R = 3.0
@@ -37,7 +44,7 @@ WEIGHTS = {
 
 @dataclass
 class FinderConfig:
-    first_entry: dt.time = dt.time(9, 30)
+    first_entry: dt.time = dt.time(9, 20)   # the first five minutes are only watched
     last_entry: dt.time = dt.time(14, 45)
     tap_minutes: int = 90            # confirmation must come this soon after price reaches the block
     sweep_minutes: int = 120         # a sweep this recent counts as evidence
@@ -46,6 +53,9 @@ class FinderConfig:
     max_stop_pct: float = 0.006
     refined_stop: bool = False       # True: stop beyond the low (high) made inside the block, not beyond the whole block
     major_levels_only: bool = False  # True: ignore 15-minute swings when measuring room to the target
+    clear_direction: bool = True     # only the day's side (DayPlan), and a 5-minute entry needs the 3 and 1-minute charts with it
+    order_blocks: bool = True        # entries from a 15-minute order block
+    pullbacks: bool = True           # entries after a pullback on the 5-minute chart, the day's side only
 
 
 @dataclass
@@ -62,6 +72,9 @@ class Setup:
     far_level: tuple[str, float]
     evidence: dict                   # name → True | False | None (not known)
     volume: dict | None = None       # the confirming candle's volume and size against their averages
+    kind: str = "order_block"        # or "pullback"
+    strike_level: float | None = None # the 15-minute higher high (lower low) the strike is taken from
+    quiet: bool = False              # the market is moving less than usual
     context: dict | None = None      # day, week and month bias, session, India VIX; shown and stored, not scored by itself
 
     @property
@@ -86,6 +99,7 @@ class Setup:
     def detail(self) -> dict:
         return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],
                 "timeframe": self.timeframe, "first_level": list(self.first_level), "far_level": list(self.far_level),
+                "kind": self.kind, "strike_level": self.strike_level, "quiet": self.quiet,
                 "evidence": self.evidence, "volume": self.volume, "context": self.context, "plays": self.plays}
 
 
@@ -208,9 +222,10 @@ class Finder:
         self.symbol, self.cfg = symbol, cfg or FinderConfig()
         self.fii_dii = fii_dii if fii_dii is not None else {}
         self.bars = {tf: Bars(tf) for tf in (3, 5, 15)}
-        self.chart = {tf: Structure(2, 2) for tf in (3, 5, 15)}
+        self.chart = {tf: Structure(2, 2) for tf in (1, 3, 5, 15)}
         self.smc = SMC(self.chart[15], gap_required=True)
         self.flow, self.today, self.vix = Flow(), Today(), vix or Vix()
+        self.plan = DayPlan(self.flow, self.chart[15])
         self.direction = MarketDirectionEngine(timeframes=("D", "W"))
         self.vsa = {tf: VolumeSpread() for tf in (3, 5)}
         self.trails = (Trail("CE"), Trail("PE"))
@@ -219,6 +234,7 @@ class Finder:
         self.sweeps: deque = deque(maxlen=50)   # (when, side it favours, name)
         self.taps: dict[tuple, _Tap] = {}
         self.done: set[tuple] = set()             # order blocks already used up
+        self.used: set = set()                    # pullbacks already traded today
         self.why_not: Counter = Counter()
 
     def on_candle(self, c: Candle) -> list[Setup]:
@@ -227,6 +243,8 @@ class Finder:
         self.direction.update(c)
         self.flow.update(c)
         self.today.update(c)
+        self.plan.update(c)
+        self.chart[1].update(c)
         for lv in self.levels.update(c):
             self.sweeps.append((end, "PE" if lv.top else "CE", f"{lv.name} swept"))
         self._track_blocks(c)
@@ -251,6 +269,10 @@ class Finder:
                         s = self._confirm("CE" if e.direction == "up" else "PE", tf, bar.close, end, volume)
                         if s:
                             found.append(s)
+                if tf == 5 and self.cfg.pullbacks and not found:
+                    s = self._pullback(bar, events, end, volume)
+                    if s:
+                        found.append(s)
         return found
 
     def _blocks(self, side: str):
@@ -283,6 +305,10 @@ class Finder:
 
     def _confirm(self, side: str, tf: int, entry: float, now: dt.datetime, volume: Reading | None) -> Setup | None:
         cfg, up = self.cfg, side == "CE"
+        if not cfg.order_blocks:
+            return None
+        if cfg.clear_direction and not self._clear(side, tf):
+            return None
         zones = [z for z in self._blocks(side) if _key(z) in self.taps and self.taps[_key(z)].since < now - dt.timedelta(minutes=tf)]
         if not zones:
             return None
@@ -302,34 +328,97 @@ class Finder:
         daily, weekly = (self._trend(tf_) for tf_ in ("D", "W"))
         if daily not in (None, side):
             return self._no("against the daily trend")
-        ahead = [(lv.name, lv.price) for lv in self.levels.levels if lv.top == up and not lv.swept]
-        if not cfg.major_levels_only:
-            ahead += [("15-minute swing", s.price) for s in (self.chart[15].highs if up else self.chart[15].lows)[-12:] if not s.taken]
-        ahead = sorted((lv for lv in ahead if (lv[1] - entry) * (1 if up else -1) > 0), key=lambda lv: abs(lv[1] - entry))
+        ahead = self._ahead(side, entry)
         if not ahead:
             return self._no("no level ahead to aim at")
         if abs(ahead[0][1] - entry) < MIN_R * risk:
             return self._no("less than 1:3 to the next level")
 
         self.done.add(_key(z))
-        swept = next((n for t, s, n in reversed(self.sweeps) if s == side and now - t <= dt.timedelta(minutes=cfg.sweep_minutes)), None)
+        return self._setup("order_block", side, now, entry, stop, (z.bottom, z.top), tap.since, tf, ahead, volume, {}, z, tap)
+
+    def _setup(self, kind, side, now, entry, stop, zone, since, tf, ahead, volume, extra, z=None, tap=None) -> Setup:
+        swept = next((n for t, s, n in reversed(self.sweeps) if s == side and now - t <= dt.timedelta(minutes=self.cfg.sweep_minutes)), None)
+        daily, weekly = (self._trend(t) for t in ("D", "W"))
         vix = self.vix.at(now)
-        mid = (z.top + z.bottom) / 2
-        discount = self.smc.in_discount(mid)
-        return Setup(self.symbol, side, now, entry, stop, (z.bottom, z.top), tap.since, tf, ahead[0], ahead[-1], {
-            "order_block_15m": True,
+        discount = self.smc.in_discount(sum(zone) / 2)
+        return Setup(self.symbol, side, now, entry, stop, zone, since, tf, ahead[0], ahead[-1], {
+            "order_block_15m": z is not None,
             "confirmation": True,
-            "volume_spread": volume and (volume.supports(side) or tap.rejected),
+            "volume_spread": volume and (volume.supports(side) or bool(tap and tap.rejected)),
             "liquidity_sweep": swept is not None,
             "bias": self.flow.supports(side),
             "session_flow": self.today.supports(side, now),
-            "daily_trend": None if daily is None else True,
+            "daily_trend": None if daily is None else daily == side,
             "weekly_trend": None if weekly is None else weekly == side,
-            "discount_or_premium": None if discount is None else discount == up,
-            "fair_value_gap": tap.gap,
+            "discount_or_premium": None if discount is None else discount == (side == "CE"),
+            "fair_value_gap": tap.gap if tap else None,
             "fii_dii": self._institutions(side, now.date()),
         }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength},
-            {"bias": dict(self.flow.bias), "session": session(now.time()), "vix": vix, "mood": mood(vix)})
+            kind=kind, strike_level=self.plan.strike_level(side), quiet=self.plan.quiet,
+            context={"bias": dict(self.flow.bias), "session": session(now.time()), "vix": vix, "mood": mood(vix), **extra})
+
+    def _ahead(self, side: str, entry: float) -> list[tuple[str, float]]:
+        """Liquidity not taken yet, nearest first."""
+        up = side == "CE"
+        ahead = [(lv.name, lv.price) for lv in self.levels.levels if lv.top == up and not lv.swept]
+        if not self.cfg.major_levels_only:
+            ahead += [("15-minute swing", s.price) for s in (self.chart[15].highs if up else self.chart[15].lows)[-12:] if not s.taken]
+        return sorted((lv for lv in ahead if (lv[1] - entry) * (1 if up else -1) > 0), key=lambda lv: abs(lv[1] - entry))
+
+    def _clear(self, side: str, tf: int) -> bool:
+        if self.plan.side() != side:
+            self._no("no clear direction" if self.plan.side() is None else "against the day's direction")
+            return False
+        way = "up" if side == "CE" else "down"
+        if tf == 5 and not self.chart[3].trend == self.chart[1].trend == way:
+            self._no("the 3 and 1-minute charts do not confirm")
+            return False
+        return True
+
+    def _pullback(self, bar: Candle, events, now: dt.datetime, volume: Reading | None) -> Setup | None:
+        """With the day's side: price pulled back, then a 5-minute candle turned it, by a break of structure or a pattern."""
+        side, chart, cfg = self.plan.side(), self.chart[5], self.cfg
+        if side is None:
+            return None
+        up = side == "CE"
+        today = [b for b in chart.candles[-75:] if b.ts.date() == now.date()]
+        shape = pattern(today)
+        turned = any(e.kind in ("BOS", "CHOCH") and e.direction == ("up" if up else "down") for e in events)
+        if not turned and not (shape and shape[0] == side):
+            return None
+        if not cfg.first_entry <= now.time() <= cfg.last_entry:
+            return self._no("outside entry hours")
+        if session(now.time()) is None:
+            return self._no("between the sessions")
+        if not self._clear(side, 5):
+            return None
+        # The pullback: from today's extreme so far, the low (high) made after it.
+        top = max(range(len(today)), key=lambda i: today[i].high if up else -today[i].low)
+        after = today[top:] if top < len(today) - 1 else today[-4:]
+        edge = min(b.low for b in after) if up else max(b.high for b in after)
+        far = today[top].high if up else today[top].low
+        entry = bar.close
+        depth = abs(far - edge)
+        if top == len(today) - 1 and self.plan.yesterday_taken(side):
+            return self._no("yesterday's level is taken; waiting for a pullback")
+        stop = edge - entry * cfg.buffer_pct if up else edge + entry * cfg.buffer_pct
+        risk = (entry - stop) * (1 if up else -1)
+        if risk < entry * cfg.min_stop_pct:
+            return self._no("stop too close")
+        if risk > entry * cfg.max_stop_pct or depth <= 0:
+            return self._no("stop too far")
+        ahead = self._ahead(side, entry)
+        if ahead and abs(ahead[0][1] - entry) < MIN_R * risk:
+            return self._no("less than 1:3 to the next level")
+        if not ahead:  # above (below) every known level: nothing is in the way
+            ahead = [("open air", entry + (1 if up else -1) * 10 * risk)]
+        key = (now.date(), side, round(edge, 2))
+        if key in self.used:
+            return None                       # this pullback was already traded
+        self.used = {k for k in self.used if k[0] == now.date()} | {key}
+        return self._setup("pullback", side, now, entry, stop, (min(edge, entry), max(edge, entry)), next(b.ts for b in after if (b.low if up else b.high) == edge), 5, ahead, volume,
+                           {"pattern": shape[1] if shape and shape[0] == side else None})
 
     def _no(self, reason: str) -> None:
         self.why_not[reason] += 1

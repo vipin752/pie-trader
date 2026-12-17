@@ -6,7 +6,7 @@ export const MAX_APPROVED_INR = 100_000_000;
 /** PIE Trader's daily loss rule, worked out only on the amount the client
  * approved, never on the broker balance. Trading stops for the day at this loss. */
 export function dailyLossLimitInr(approvedInr: number): number {
-  return Math.floor((approvedInr * (approvedInr < 100_000 ? 10 : 2)) / 100);
+  return Math.floor((approvedInr * (approvedInr < 100_000 ? 10 : 5)) / 100);
 }
 
 const AMOUNT_CAPS = [

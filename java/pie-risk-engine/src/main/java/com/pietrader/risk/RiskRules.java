@@ -23,6 +23,8 @@ import org.springframework.validation.annotation.Validated;
 public record RiskRules(
     @NotBlank @Size(min = 32) String apiKey,
     @Positive int minLots,
+    @Positive BigDecimal largeAmountFrom,
+    @Positive int largeAmountMinLots,
     @Positive int maxLots,
     @Positive int maxTradesPerDay,
     @Positive int maxConsecutiveLosses,
@@ -39,6 +41,11 @@ public record RiskRules(
     public boolean canEnterAt(LocalDateTime now) {
         LocalTime time = now.toLocalTime();
         return now.getDayOfWeek().compareTo(DayOfWeek.SATURDAY) < 0 && !time.isBefore(firstEntry) && time.isBefore(lastEntry);
+    }
+
+    /** The fewest lots a client trades, and what an automatic trade uses. */
+    public int lotsFor(BigDecimal approvedInr) {
+        return approvedInr.compareTo(largeAmountFrom) < 0 ? minLots : largeAmountMinLots;
     }
 
     /** Most a client may lose in a day, from the amount they approved and nothing else. */

@@ -13,7 +13,7 @@ from ..auto.candles import Candle
 from ..auto.options import OptionContract, bs_price
 from .context import Vix
 from .finder import Finder, FinderConfig, Setup
-from .options import MAX_RISK_PCT
+from .options import MAX_RISK_PCT, strikes_to_try
 from .plays import DAY_END, PLAYS, _Leg
 
 IV_PER_VIX = 0.9          # at-the-money weekly volatility against India VIX, from those three days
@@ -64,7 +64,7 @@ def _choose(s: Setup, vix: float, touched: float) -> Trade:
     """The same checks as OptionBook.pick, on modelled prices."""
     iv, reason = max(vix, 5) / 100 * IV_PER_VIX, ""
     expiry, middle = expiry_after(s.found_at.date()), round(s.entry / 50) * 50
-    for strike in sorted((middle + 50 * k for k in range(-3, 4)), key=lambda k: abs(k - s.entry)):
+    for strike in strikes_to_try(s, [middle + 50 * k for k in range(-8, 9)]):
         c = OptionContract(s.symbol, expiry, strike, s.side)
         entry, stop = bs_price(s.entry, c, s.found_at, iv), bs_price(s.stop, c, s.found_at, iv)
         if entry <= bs_price(touched, c, s.touched_at, iv):

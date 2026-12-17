@@ -82,6 +82,11 @@ before(async () => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(json));
       };
+      if (req.url?.startsWith('/past-day/NIFTY?')) {
+        const q = new URL(req.url, 'http://x').searchParams;
+        if (q.get('day') === '2020-01-01') return send(404, { detail: 'No NIFTY prices are stored for 01 Jan 2020.' });
+        return send(200, { day: q.get('day'), asked: [q.get('strike'), q.get('type')] });
+      }
       if (req.url === '/plays/NIFTY') return send(200, { symbol: 'NIFTY', history: 0, last_candle: null, cards: [] });
       if (req.url?.startsWith('/api/risk/')) {
         risk.approvals.push({ path: req.url, key: req.headers['x-risk-key'], body });
@@ -566,13 +571,21 @@ test('PLAN-2: a paid plan cannot be taken for free, and payment routes are off',
 test('BROKER-1: only the owner reaches the broker; a missing price is not invented', async () => {
   resetIdp();
   const user = await login();
-  for (const url of ['/api/broker/status', '/api/broker/prices', '/api/broker/plays']) assert.equal((await call(url, user)).status, 403);
+  for (const url of ['/api/broker/status', '/api/broker/prices', '/api/broker/plays', '/api/broker/past-day?day=2026-07-24']) assert.equal((await call(url, user)).status, 403);
   assert.equal((await call('/api/broker/login', user, 'POST', { totp: '123456' })).status, 403);
 
   idp.permissions = ['trader.read', 'trader.ops', 'trader.admin'];
   const owner = await login();
   assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: 'A1' });
   assert.equal(((await (await call('/api/broker/plays', owner)).json()) as { symbol: string }).symbol, 'NIFTY');
+  const past = (query: string) => call(`/api/broker/past-day?${query}`, owner);
+  assert.deepEqual(await (await past('day=2026-07-24&strike=23950&type=PE')).json(), { day: '2026-07-24', asked: ['23950', 'PE'] });
+  assert.deepEqual(await (await past('day=2026-07-24')).json(), { day: '2026-07-24', asked: [null, null] });
+  const missing = await past('day=2020-01-01');
+  assert.equal(missing.status, 404);
+  assert.match(((await missing.json()) as { error: string }).error, /No NIFTY prices/);
+  for (const bad of ['', 'day=24-07-2026', 'day=2026-07-24&strike=abc&type=CE', 'day=2026-07-24&strike=23950&type=XX', 'day=2026-07-24&strike=23950'])
+    assert.equal((await past(bad)).status, 400, bad);
   const { prices } = (await (await call('/api/broker/prices', owner)).json()) as { prices: { price: number | null }[] };
   assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null, 80123.5]);
   const calls = idp.gatewayAuth.length;
@@ -643,7 +656,7 @@ test('APPROVAL-1: nothing can go past the amount the client approved', async () 
   }
   assert.equal((await post('/api/profile', { ...profile, approvedCapitalInr: 30000, approveAmount: false })).status, 400, 'needs approval');
 
-  for (const [amount, loss] of [[30000, 3000], [99999, 9999], [100000, 2000], [200000, 4000], [30000, 3000]] as const) {
+  for (const [amount, loss] of [[30000, 3000], [99999, 9999], [100000, 5000], [200000, 10000], [30000, 3000]] as const) {
     assert.equal((await post('/api/profile', { ...profile, approvedCapitalInr: amount })).status, 200);
     const now = await desk();
     assert.equal(now.deploymentConfig.authorizedAllocationInr, amount);

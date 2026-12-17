@@ -106,6 +106,33 @@ export interface TodaysPlays {
   cards: PlayCard[];
 }
 
+export interface PastResult {
+  play: number; lots: number; units: number; cost: number; risk: number; result: number; r: number; hit: boolean; ended: string;
+  steps: { at: string; what: string; price: number }[];
+}
+export interface PastTrade {
+  at: string;
+  side: 'CE' | 'PE';
+  option?: string;
+  reason?: string;
+  trade?: PastResult;
+  bigger?: PastResult[];
+  /** The same entry on the strike the user asked about. */
+  yours?: Partial<PastResult> & { reason?: string };
+}
+export interface PastDay {
+  symbol: string; day: string; side: 'CE' | 'PE' | null;
+  open: number; high: number; low: number; close: number;
+  yesterday: [number, number] | null; higher_high: number | null; lower_low: number | null;
+  trades: PastTrade[];
+  result: number;
+  not_taken: Record<string, number>;
+  strike?: {
+    option: string; error?: string; prices?: [string, number][];
+    biggest_rise?: { from_at: string; from: number; to_at: string; to: number } | null;
+  };
+}
+
 export interface TraderProfileInput {
   approvedCapitalInr: number;
   /** Must be true when the amount is new or changed. */
@@ -168,6 +195,8 @@ export const pieApi = {
     post<{ ok: true }>('/api/subscription/confirm', body),
   getBrokerStatus: () => apiRequest<{ connected: boolean; clientId: string }>('/api/broker/status'),
   connectBroker: (totp: string) => post<{ ok: true }>('/api/broker/login', { totp }),
+  getPastDay: (day: string, strike: string, type: 'CE' | 'PE') =>
+    apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),
   getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),
   getLivePrices: () => apiRequest<LivePrices>('/api/broker/prices'),
 

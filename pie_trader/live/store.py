@@ -10,6 +10,7 @@ import psycopg2
 from psycopg2.extras import execute_values
 
 from ..auto.candles import Candle
+from ..auto.options import OptionContract
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 
@@ -71,6 +72,17 @@ class Store:
         if rows:
             values = [(o.underlying, o.expiry, o.strike, o.opt, c.ts, c.open, c.high, c.low, c.close) for o, c in rows]
             self._run(lambda cur: execute_values(cur, "INSERT INTO option_candles VALUES %s ON CONFLICT DO NOTHING", values, page_size=2000))
+
+    def option_day(self, symbol: str, day: dt.date) -> dict[OptionContract, dict[dt.datetime, Candle]]:
+        """Every strike stored for one day: contract → minute → candle."""
+        def work(cur):
+            cur.execute("""SELECT expiry, strike, opt, ts, open, high, low, close FROM option_candles
+                           WHERE symbol = %s AND ts >= %s AND ts < %s""", (symbol, day, day + dt.timedelta(days=1)))
+            out: dict = {}
+            for expiry, strike, opt, *c in cur.fetchall():
+                out.setdefault(OptionContract(symbol, expiry, strike, opt), {})[c[0]] = Candle(*c)
+            return out
+        return self._run(work)
 
     def save_setup(self, source: str, setup, card: dict | None = None, outcome: dict | None = None) -> None:
         self._run(lambda cur: cur.execute("""

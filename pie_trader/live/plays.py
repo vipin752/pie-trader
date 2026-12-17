@@ -12,23 +12,12 @@ from dataclasses import dataclass, field
 
 from ..auto.candles import Candle
 
-LOTS = 6  # the minimum position, and the one the gateway trades (trading.lots)
-
-
-def _half_then_lot_by_lot(half_at: int, target: int, lots: int = LOTS) -> tuple:
-    """Half at half_at, then one lot at a time at equal steps (an arithmetic
-    progression) whose last one is the target."""
-    half = lots // 2
-    rest = lots - half
-    gap = (target - half_at) / rest
-    singles = tuple((half_at + gap * i, 1 / lots, 1) for i in range(1, rest))
-    return (1, 0, 0), (half_at, half / lots, 1), *singles, (target, 1, None)
-
+LOTS = 6  # 3 for smaller amounts, which then always use 1:3 (the Risk Engine decides)
 
 PLAYS = {
-    3: ((1, 0, 0), (2, 1 / 3, 1), (3, 1, None)),
-    6: _half_then_lot_by_lot(3, 6),    # 1:3, then 1:4, 1:5, 1:6
-    10: _half_then_lot_by_lot(5, 10),  # 1:5, then 1:6.67, 1:8.33, 1:10
+    3: ((1, 0, 0), (2, 2 / 3, 0), (3, 1, None)),                  # 3 lots: 2 at 1:2, 1 at 1:3
+    6: ((1, 0, 0), (3, 1 / 2, 1), (5, 1 / 3, 1), (6, 1, None)),   # 6 lots: 3 at 1:3, 2 at 1:5, 1 at 1:6
+    10: ((1, 0, 0), (5, 1 / 2, 3), (8, 1 / 3, 3), (10, 1, None)), # 6 lots: 3 at 1:5, 2 at 1:8, 1 at 1:10
 }
 DAY_END = dt.time(15, 10)
 MIN_HISTORY = 30  # fewer finished setups than this is not evidence
@@ -42,6 +31,7 @@ class _Leg:
     left: float = 1.0
     booked: float = 0.0
     next: int = 0
+    exit: float = 0.0
 
     def update(self, worst: float, best: float, close: float, last: bool, broken: bool) -> dict | None:
         # Inside one candle the order is unknown, so the stop is taken to come first.
@@ -59,6 +49,7 @@ class _Leg:
         return self._end(close, False) if last or (broken and self.trails and self.next >= 2) else None
 
     def _end(self, r: float, hit: bool) -> dict:
+        self.exit = r
         return {"r": round(self.booked + self.left * r, 2), "hit": hit}
 
 

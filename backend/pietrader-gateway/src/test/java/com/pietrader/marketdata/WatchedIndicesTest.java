@@ -43,7 +43,7 @@ public class WatchedIndicesTest {
     @ParameterizedTest
     @CsvSource({"NIFTY,65", "BANKNIFTY,30", "FINNIFTY,60", "MIDCPNIFTY,120", "SENSEX,20"})
     void every_index_has_its_lot(String symbol, int lot) throws Exception {
-        assertThat(new PositionSizingEngine(6, shipped()).lotSize(symbol)).isEqualTo(lot);
+        assertThat(new PositionSizingEngine(shipped()).lotSize(symbol)).isEqualTo(lot);
     }
 
     @Test

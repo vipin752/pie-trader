@@ -312,8 +312,8 @@ public class TradeCardMapper {
 
 	String symbol = dto.getMarketContext() != null && dto.getMarketContext().getSymbol() != null
 		? dto.getMarketContext().getSymbol().toUpperCase() : "NIFTY";
-	int quantity = sizing.getLots() * sizing.lotSize(symbol);
-	risk.put("position_size", sizing.getLots() + " lots (" + quantity + " qty)");
+	int quantity = com.pietrader.execution.PositionSizingEngine.FEWEST_LOTS * sizing.lotSize(symbol);
+	risk.put("position_size", com.pietrader.execution.PositionSizingEngine.FEWEST_LOTS + " lots (" + quantity + " qty)");
 	risk.put("sl",            "Option SL " + (int)slPct + "%");
 	risk.put("target",        "RR 1:" + riskReward);
 

@@ -1,26 +1,21 @@
 package com.pietrader.execution;
 
-import lombok.Getter;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
 
-/**
- * Every trade uses the minimum position. The Risk Engine allows up to 10 lots,
- * but how confidence should raise the size is not decided yet.
- */
+/** Units per lot. How many lots a client trades comes from the Risk Engine, with their approved amount. */
 @Component
 public class PositionSizingEngine {
 
-    @Getter
-    private final int lots;
+    /** The smallest trade for any client; same as min-lots in the Risk Engine. */
+    public static final int FEWEST_LOTS = 3;
+
     private final Map<String, Integer> lotSizes;
 
-    public PositionSizingEngine(@Value("${trading.lots}") int lots, Environment env) {
-        this.lots = lots;
+    public PositionSizingEngine(Environment env) {
         this.lotSizes = Binder.get(env)
             .bind("trading.lot-size", org.springframework.boot.context.properties.bind.Bindable.mapOf(String.class, Integer.class)).get();
     }

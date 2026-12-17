@@ -36,13 +36,12 @@ class TradeCardMapperTest {
 
     private TradeCardMapper mapper;
 
-    private static final int    QUANTITY = 6 * 65;
+    private static final int    QUANTITY = 3 * 65;
     private static final double SL_PCT   = 25.0;
 
     @BeforeEach
     void setUp() {
-        mapper = new TradeCardMapper(stateMachine, triggerEngine, new com.pietrader.execution.PositionSizingEngine(6,
-            new org.springframework.mock.env.MockEnvironment().withProperty("trading.lot-size.NIFTY", "65")));
+        mapper = new TradeCardMapper(stateMachine, triggerEngine, new com.pietrader.execution.PositionSizingEngine(new org.springframework.mock.env.MockEnvironment().withProperty("trading.lot-size.NIFTY", "65")));
         ReflectionTestUtils.setField(mapper, "riskReward", 3);
         ReflectionTestUtils.setField(mapper, "slPct",   SL_PCT);
     }

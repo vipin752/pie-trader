@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS option_candles (
     PRIMARY KEY (symbol, expiry, strike, opt, ts)
 );
 
+CREATE INDEX IF NOT EXISTS option_candles_by_day ON option_candles (symbol, ts);
+
 -- Every setup found, live or by replaying history, and how it ended.
 -- Probabilities come only from rows with an outcome.
 CREATE TABLE IF NOT EXISTS setups (

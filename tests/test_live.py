@@ -10,12 +10,14 @@ pytest.importorskip("psycopg2")
 from live_data import minutes
 from pie_trader.auto.candles import Candle
 from pie_trader.auto.smc import SMC
-from pie_trader.auto.structure import Structure
+from pie_trader.auto.structure import Structure, Swing
 from pie_trader.auto.options import OptionContract, bs_price
 from pie_trader.live import backtest
+from pie_trader.live.dayplan import DayPlan
+from pie_trader.live.patterns import pattern
 from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
-from pie_trader.live.options import OptionBook, implied_volatility
+from pie_trader.live.options import OptionBook, implied_volatility, strikes_to_try
 from pie_trader.live.plays import MIN_HISTORY, Outcome, choose_play, probabilities
 from pie_trader.live.service import Intelligence, replay
 from pie_trader.live.store import Store
@@ -42,9 +44,9 @@ def follow(s, *candles):
 
 
 # ── the plays, with entry 100 and stop 90 (1R = 10) ──
-def test_play_1_to_3_books_a_third_at_1_to_2_and_the_rest_at_1_to_3():
+def test_play_1_to_3_books_two_lots_at_1_to_2_and_the_last_at_1_to_3():
     r = follow(setup(), (99, 111, 110), (109, 121, 120), (119, 131, 130))
-    assert r["3"] == {"r": round(2 / 3 + 2, 2), "hit": True}
+    assert r["3"] == {"r": round((2 + 2 + 3) / 3, 2), "hit": True}
 
 
 def test_the_first_stop_costs_one_r_and_after_1_to_1_nothing():
@@ -53,19 +55,23 @@ def test_the_first_stop_costs_one_r_and_after_1_to_1_nothing():
         assert follow(setup(), (99, 111, 110), (99, 105, 100))[n] == {"r": 0.0, "hit": False}
 
 
-def test_after_booking_at_1_to_2_the_stop_is_at_1_to_1():
-    assert follow(setup(), (99, 121, 120), (109, 119, 112))["3"] == {"r": round(2 / 3 + 2 / 3, 2), "hit": False}
+def test_after_booking_at_1_to_2_the_stop_stays_at_the_buying_price():
+    assert follow(setup(), (99, 121, 120), (101, 119, 112), (100, 112, 105))["3"] == {"r": round(4 / 3, 2), "hit": False}
 
 
-def test_1_to_6_and_1_to_10_book_half_and_then_one_lot_at_a_time():
+def test_1_to_6_and_1_to_10_book_three_then_two_then_one_lot():
     r = follow(setup(), (99, 131, 130), (129, 161, 160), (159, 201, 200))
-    assert r["6"] == {"r": round(3 / 2 + (4 + 5 + 6) / 6, 2), "hit": True}
-    assert r["10"] == {"r": round(5 / 2 + (20 / 3 + 25 / 3 + 10) / 6, 2), "hit": True}
+    assert r["6"] == {"r": round((3 * 3 + 2 * 5 + 6) / 6, 2), "hit": True}
+    assert r["10"] == {"r": round((3 * 5 + 2 * 8 + 10) / 6, 2), "hit": True}
 
 
 def test_a_lot_booked_between_half_and_the_target_is_kept_when_the_price_turns():
-    r = follow(setup(), (99, 131, 130), (129, 141, 140), (100, 139, 105))
-    assert r["6"] == {"r": round(3 / 2 + 4 / 6 + 2 / 6, 2), "hit": False}
+    r = follow(setup(), (99, 131, 130), (129, 151, 150), (100, 149, 105))
+    assert r["6"] == {"r": round((3 * 3 + 2 * 5 + 1) / 6, 2), "hit": False}
+
+
+def test_in_1_to_10_the_stop_moves_to_1_to_3_at_1_to_5():
+    assert follow(setup(), (99, 151, 150), (120, 149, 125))["10"] == {"r": round((3 * 5 + 3 * 3) / 6, 2), "hit": False}
 
 
 def test_a_put_is_the_mirror_image_and_a_candle_that_touches_both_counts_as_a_loss():
@@ -86,10 +92,10 @@ def test_after_half_is_booked_the_three_minute_chart_ends_the_big_plays():
         t += dt.timedelta(minutes=1)
         return o.update(Candle(t, close, high, low, close), set(broken))
     minute(99, 121, 120, {"CE"})                                    # nothing booked in 1:6 yet: it stays
-    minute(119, 142, 141, {"PE"})                                   # half at 1:3, a lot at 1:4; the other side's trail
+    minute(119, 142, 141, {"PE"})                                   # half at 1:3; the other side's trail
     assert "6" not in o.result and o.result["3"]["hit"]
     minute(130, 141, 132, {"CE"})
-    assert o.result["6"] == {"r": round(3 / 2 + 4 / 6 + 2 * 3.2 / 6, 2), "hit": False}
+    assert o.result["6"] == {"r": round((3 * 3 + 3 * 3.2) / 6, 2), "hit": False}
     assert "10" not in o.result                                     # its half is at 1:5
 
 
@@ -274,10 +280,11 @@ def test_every_setup_follows_the_plan(year):
     assert len(year) >= 20 and {s.side for s, _ in year} == {"CE", "PE"}
     for s, cs in year:
         up = s.side == "CE"
-        assert (s.stop < s.zone[0] < s.entry) if up else (s.stop > s.zone[1] > s.entry)      # stop beyond the block
+        assert (s.stop < s.zone[0] < s.entry + .01) if up else (s.stop > s.zone[1] > s.entry - .01)  # stop beyond the block or pullback
         assert abs(s.first_level[1] - s.entry) >= 3 * s.risk                                  # room for 1:3
-        assert dt.time(9, 30) <= s.found_at.time() <= dt.time(14, 45)
-        assert s.evidence["daily_trend"] is not False
+        assert dt.time(9, 20) <= s.found_at.time() <= dt.time(14, 45)
+        assert s.kind == "pullback" or s.evidence["daily_trend"] is not False
+        assert s.kind == "order_block" or s.timeframe == 5 and session(s.found_at.time())
         assert s.evidence["fii_dii"] is (s.side == "CE")
         touched = [c for c in cs if s.touched_at <= c.ts < s.found_at]
         assert any(c.low <= s.zone[1] if up else c.high >= s.zone[0] for c in touched)        # price came back into it
@@ -302,9 +309,9 @@ def test_volume_is_evidence_only_when_it_is_known(year):
         for c in minutes(250, seed):
             seen += f.on_candle(Candle(c.ts, c.open, c.high, c.low, c.close, 1000 * rnd.lognormvariate(0, 0.7)))
     assert {s.evidence["volume_spread"] for s in seen} == {True, False} and all(s.volume["relative"] > 0 for s in seen)
-    assert {s.evidence["fair_value_gap"] for s in seen} == {True, False}
+    assert {s.evidence["fair_value_gap"] for s in seen if s.kind == "order_block"} == {True, False}
     assert all(s.context["vix"] is None and set(s.context["bias"]) == {"day", "week", "month"} for s in seen)
-    assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} >= {True, False}
+    assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} <= {True, None}
     s = setup(evidence={k: None if k == "volume_spread" else True for k in WEIGHTS})
     assert s.score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 80
 
@@ -390,13 +397,34 @@ def book(spot_then, spot_now, iv=0.12, age=0, strikes=(25900, 25950, 26000, 2605
     return b
 
 
-def index_setup(stop):
-    return setup(entry=26010.0, stop=stop)
+def index_setup(stop, level=None, quiet=False, side="CE"):
+    s = setup(side, entry=26010.0, stop=stop)
+    s.strike_level, s.quiet = level, quiet
+    return s
 
 
-def test_picks_the_nearest_strike_whose_stop_is_within_ten_percent():
+def test_picks_the_first_strike_in_the_money_whose_stop_is_within_ten_percent():
     pick, why = book(25990, 26010).pick(index_setup(25995.0), T)
-    assert why == "" and pick.contract.strike == 26000 and 0 < pick.risk_pct <= 10
+    assert why == "" and pick.contract.strike == 25950 and 0 < pick.risk_pct <= 10
+    wide, _ = book(25980, 26010, strikes=range(25700, 26101, 50)).pick(index_setup(25971.0), T)
+    assert 25700 <= wide.contract.strike < 25950 and wide.risk_pct <= 10      # 25950 would risk more than 10%
+
+
+LISTED = [25600 + 50 * k for k in range(17)]
+
+
+@pytest.mark.parametrize("level,quiet,side,first", [
+    (25810, False, "CE", 25800), (25830, False, "CE", 25850),   # at the 15-minute higher high
+    (25825, False, "CE", 25850),                                # halfway: the one nearer the market
+    (26200, False, "CE", 25950), (None, False, "CE", 25950),    # the level is not in the money
+    (25000, False, "CE", 25700),                                # far away: no deeper than 1.2%
+    (25810, True, "CE", 26000),                                 # a quiet market: at the money
+    (26210, False, "PE", 26200), (25900, False, "PE", 26050)])
+def test_the_strike_comes_from_the_fifteen_minute_level(level, quiet, side, first):
+    tries = strikes_to_try(index_setup(0, level, quiet, side), LISTED)
+    assert tries[0] == first
+    assert tries[1:] == sorted(tries[1:], reverse=side == "CE")      # then only deeper ones
+    assert strikes_to_try(index_setup(0, level, quiet, side), []) == []
 
 
 @pytest.mark.parametrize("b,stop,why", [
@@ -441,11 +469,11 @@ def test_expiry_days():
 def test_the_option_trade_follows_the_plan_after_costs():
     s = setup(entry=26010.0, stop=25995.0, far=26500.0)
     t = backtest._choose(s, 14, 25990.0)
-    assert t.contract.strike == 26000 and 0 < (t.entry - t.stop) / t.entry <= 0.10
+    assert t.contract.strike == 25950 and 0 < (t.entry - t.stop) / t.entry <= 0.10
     risk = t.entry - t.stop
     up = backtest._Open(t, 14)
     assert up.update(Candle(T, 26010, 26400, 26005, 26390), 14, set())
-    assert t.result[3]["hit"] and t.result[3]["r"] == pytest.approx(2 / 3 + 2 - backtest.COST / risk, abs=0.01)
+    assert t.result[3]["hit"] and t.result[3]["r"] == pytest.approx(7 / 3 - backtest.COST / risk, abs=0.01)
     lost = backtest._choose(s, 14, 25990.0)
     backtest._Open(lost, 14).update(Candle(T, 26010, 26012, 25900, 25905), 14, set())
     assert lost.result[3]["r"] == pytest.approx(-1 - backtest.COST / risk, abs=0.01)
@@ -521,7 +549,7 @@ def test_a_confirmed_setup_becomes_a_plan(store):
     svc.book = book(25990, 26010)
     svc._found(s)
     plan = json.loads(json.dumps(plans[0]))
-    assert plan["option"] == "26000 CE" and plan["expiry"] == "2026-12-22" and plan["play"] == 3 and plan["planId"] == s.id
+    assert plan["option"] == "25950 CE" and plan["expiry"] == "2026-12-22" and plan["play"] == 3 and plan["planId"] == s.id
     assert plan["stop"] < plan["entry"]
     card = next(c for c in store.cards("NIFTY", now.date()) if c["id"] == s.id)["card"]
     assert card["targets"]["3"] == pytest.approx(plan["entry"] + 3 * (plan["entry"] - plan["stop"]), abs=0.01)
@@ -536,13 +564,73 @@ def test_fii_dii_is_saved(store):
 def test_the_plays_are_the_ones_the_java_gateway_trades():
     import json
     from pathlib import Path
-    from pie_trader.live.plays import LOTS, PLAYS
+    from pie_trader.live.plays import PLAYS
     shared = json.loads((Path(__file__).parents[1] / "contracts/plays.json").read_text())
-    assert shared["lots"] == LOTS
-    for play, steps in PLAYS.items():
-        left, mine = LOTS, []
-        for at, share, stop in steps:
-            lots = left if stop is None else round(share * LOTS)
-            left -= lots
-            mine.append((pytest.approx(at), lots, stop))
-        assert [tuple(s) for s in shared["plays"][str(play)]] == mine and left == 0
+    for lots, plays in shared["plays"].items():
+        for play, expected in plays.items():
+            left, mine = int(lots), []
+            for at, share, stop in PLAYS[int(play)]:
+                n = left if stop is None else round(share * int(lots))
+                left -= n
+                mine.append([at, n, stop])
+            assert expected == mine and left == 0
+    assert set(shared["plays"]["6"]) == {str(n) for n in PLAYS}
+
+
+# ── the day's side, and candlestick patterns ──
+def bars(*rows):
+    return [Candle(T + dt.timedelta(minutes=5 * i), o, h, l, c) for i, (o, h, l, c) in enumerate(rows)]
+
+
+@pytest.mark.parametrize("rows,expected", [
+    ([(110, 111, 99, 100), (99, 100, 97, 98.5), (99, 108, 98, 107)], ("CE", "morning star")),
+    ([(100, 111, 99, 110), (111, 113, 110, 111.5), (111, 112, 102, 103)], ("PE", "evening star")),
+    ([(105, 106, 103, 104), (104, 105, 100, 101), (100.5, 106, 100, 105)], ("CE", "bullish engulfing")),
+    ([(95, 97, 94, 96), (96, 100, 95, 99), (99.5, 100, 94, 95)], ("PE", "bearish engulfing")),
+    ([(105, 106, 103, 104), (104, 105, 101, 102), (102, 102.5, 97, 102.4)], ("CE", "hammer")),
+    ([(95, 97, 94, 96), (96, 99, 95, 98), (98, 103, 97.6, 97.8)], ("PE", "shooting star")),
+    ([(100, 101, 99, 100.5)] * 3, None), ([(100, 101, 99, 100.5)] * 2, None), ([(100, 100, 100, 100)] * 3, None)])
+def test_candlestick_patterns(rows, expected):
+    assert pattern(bars(*rows)) == expected
+
+
+class Bias:
+    def __init__(self, side): self.side = side
+    def supports(self, side): return None if self.side is None else self.side == side
+
+
+def day_plan(bias, opens, levels=((25900, 25950), (25700, 25750))):
+    """Yesterday: high 26000, low 25600. 15-minute highs and lows as given, oldest first."""
+    chart = Structure(2, 2)
+    chart.highs = [Swing(i, p, "H") for i, p in enumerate(levels[0])]
+    chart.lows = [Swing(i, p, "L") for i, p in enumerate(levels[1])]
+    p = DayPlan(Bias(bias), chart)
+    p.update(Candle(T - dt.timedelta(days=1), 25800, 26000, 25600, 25800))
+    p.update(Candle(T.replace(hour=9, minute=15), opens, opens + 5, opens - 5, opens))
+    return p
+
+
+@pytest.mark.parametrize("bias,opens,side", [
+    ("CE", 25960, "CE"), (None, 25960, "CE"), ("PE", 25960, None),       # opened above the 15-minute higher high
+    ("CE", 25800, "CE"), ("PE", 25800, "PE"), (None, 25800, None),       # opened inside: the bias alone
+    ("PE", 25590, "PE"), (None, 25590, "PE"), ("CE", 25590, None)])      # opened below yesterday's low
+def test_the_days_side_needs_bias_and_opening_to_agree(bias, opens, side):
+    assert day_plan(bias, opens).side() == side
+
+
+def test_the_strike_level_is_the_last_higher_high_and_lower_low():
+    p = day_plan("CE", 25960, ((25900, 25950, 25920), (25750, 25700, 25720)))
+    assert p.strike_level("CE") == 25950 and p.strike_level("PE") == 25700
+    assert not p.yesterday_taken("CE")
+    p.update(Candle(T, 25990, 26001, 25980, 25985))
+    assert p.yesterday_taken("CE") and not p.yesterday_taken("PE")
+
+
+def test_only_the_days_side_is_traded_and_never_in_the_first_five_minutes():
+    for seed in (1, 2):
+        f = Finder("N")
+        for c in minutes(120, seed):
+            for s in f.on_candle(c):
+                assert s.side == f.plan.side() and s.found_at.time() >= dt.time(9, 20)
+                assert (s.strike_level is None) or s.strike_level == f.plan.strike_level(s.side)
+                assert [x for x in s.plays if x > 3] == [] or abs(s.far_level[1] - s.entry) >= 6 * s.risk

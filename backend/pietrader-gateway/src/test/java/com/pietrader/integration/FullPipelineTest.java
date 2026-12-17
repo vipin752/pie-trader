@@ -57,6 +57,8 @@ class FullPipelineTest {
     private HttpServer engine;
     private MarketStateBuilder prices;
     private LiveStrikes strikes;
+    /** What the engine says this client trades; 0: no amount approved. */
+    private volatile int lots = 6;
     private AngelWebSocketClient feed;
     private AlertProducer alerts;
     private SquareOffService squareOff;
@@ -71,6 +73,14 @@ class FullPipelineTest {
     void setUp() throws Exception {
         engine = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         engine.createContext("/", x -> {
+            if (x.getRequestURI().getPath().endsWith("today")) {
+                byte[] today = ("{\"lots\":" + lots + "}").getBytes();
+                x.getResponseHeaders().add("Content-Type", "application/json");
+                x.sendResponseHeaders(lots == 0 ? 404 : 200, today.length);
+                x.getResponseBody().write(today);
+                x.close();
+                return;
+            }
             calls.add(x.getRequestURI() + " " + x.getRequestHeaders().getFirst("X-Risk-Key") + " " + new String(x.getRequestBody().readAllBytes()));
             boolean decision = x.getRequestURI().getPath().endsWith("decision");
             byte[] body = (decision ? answer : "{}").getBytes();
@@ -119,7 +129,7 @@ class FullPipelineTest {
 
         strikes = new LiveStrikes(tokens, feed, prices, indices);
 
-        var sizing = new PositionSizingEngine(6, new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
+        var sizing = new PositionSizingEngine(new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
         mode = new ModeManager("PAPER");
         var states = new TradeStateManager(redis, mapper);
         var stateMachine = mock(TradeStateMachine.class);
@@ -202,16 +212,16 @@ class FullPipelineTest {
         assertThat(at(54.9).getSl()).isEqualTo(45);
         assertThat(at(55).getSl()).as("1:1 → stop at the buying price").isEqualTo(50);
         TradeState p = at(60);
-        assertThat(p.getQuantity()).as("1:2 → 2 of 6 lots booked").isEqualTo(4 * 65);
-        assertThat(p.getSl()).isEqualTo(55);
-        assertThat(p.getBookedPnl()).isEqualTo(1300);
-        assertThat(at(64.9).getQuantity()).isEqualTo(4 * 65);
+        assertThat(p.getQuantity()).as("1:2 → 4 of 6 lots booked").isEqualTo(2 * 65);
+        assertThat(p.getSl()).as("the stop stays at the buying price").isEqualTo(50);
+        assertThat(p.getBookedPnl()).isEqualTo(2600);
+        assertThat(at(64.9).getQuantity()).isEqualTo(2 * 65);
         at(65);
-        closedWith("TARGET_1_TO_3", 1300 + 15 * 260);
+        closedWith("TARGET_1_TO_3", 2600 + 15 * 130);
     }
 
     @Test
-    void after_1_to_1_the_trade_is_free_and_after_1_to_2_it_is_in_profit() {
+    void after_1_to_1_the_trade_is_free_and_what_is_booked_stays_booked() {
         price("near", 50);
         consumer.consume(plan(3));
         at(55); at(50);
@@ -220,33 +230,54 @@ class FullPipelineTest {
         reset(journal);
         consumer.consume(plan(3)); // enters at 50 again
         at(61); // a jump past both steps does both
-        at(55);
-        closedWith("STOP_IN_PROFIT", 11 * 130 + 5 * 260);
+        assertThat(positions.getPosition("NIFTY").getSl()).isEqualTo(50);
+        at(50);
+        closedWith("STOP_AT_ENTRY", 11 * 260);
     }
 
     @Test
-    void play_1_to_6_and_1_to_10_book_half_and_then_one_lot_at_a_time() {
+    void play_1_to_6_and_1_to_10_book_three_then_two_then_one_lot() {
         price("near", 50);
         consumer.consume(plan(6));
         assertThat(at(60).getQuantity()).as("nothing is booked at 1:2").isEqualTo(390);
         assertThat(at(65).getQuantity()).isEqualTo(3 * 65);
-        assertThat(at(69.9).getQuantity()).isEqualTo(3 * 65);
-        assertThat(at(70).getQuantity()).as("1:4 → one lot").isEqualTo(2 * 65);
-        assertThat(at(75).getQuantity()).as("1:5 → one lot").isEqualTo(65);
+        assertThat(at(74.9).getQuantity()).isEqualTo(3 * 65);
+        assertThat(at(75).getQuantity()).as("1:5 → two lots").isEqualTo(65);
         assertThat(at(75).getSl()).isEqualTo(55);
         at(80);
-        closedWith("TARGET_1_TO_6", 15 * 195 + (20 + 25 + 30) * 65);
+        closedWith("TARGET_1_TO_6", 15 * 195 + 25 * 130 + 30 * 65);
 
         reset(journal);
         price("near", 50);
         consumer.consume(plan(10));
         assertThat(at(74).getQuantity()).isEqualTo(390);
-        assertThat(at(75).getSl()).isEqualTo(55);
-        assertThat(at(83.3).getQuantity()).isEqualTo(3 * 65);
-        assertThat(at(84).getQuantity()).as("1:6.67 → one lot").isEqualTo(2 * 65);
-        assertThat(at(92).getQuantity()).as("1:8.33 → one lot").isEqualTo(65);
-        at(55);
-        closedWith("STOP_IN_PROFIT", 25 * 195 + (34 + 42 + 5) * 65);
+        assertThat(at(75).getSl()).as("1:5 → stop to 1:3").isEqualTo(65);
+        assertThat(at(89.9).getQuantity()).isEqualTo(3 * 65);
+        assertThat(at(90).getQuantity()).as("1:8 → two lots").isEqualTo(65);
+        at(65);
+        closedWith("STOP_IN_PROFIT", 25 * 195 + 40 * 130 + 15 * 65);
+    }
+
+    @Test
+    void a_smaller_amount_trades_three_lots_and_always_1_to_3() {
+        lots = 3;
+        price("near", 50);
+        consumer.consume(plan(10));
+        assertThat(calls.getFirst()).contains("\"qty\":195", "\"targetPremium\":65.00");
+        assertThat(at(55).getSl()).isEqualTo(50);
+        assertThat(at(60).getQuantity()).as("two of three lots at 1:2").isEqualTo(65);
+        at(65);
+        closedWith("TARGET_1_TO_3", 10 * 130 + 15 * 65);
+    }
+
+    @Test
+    void without_an_approved_amount_the_engine_still_decides() {
+        lots = 0;
+        answer = "{\"allowed\":false,\"reasons\":[\"This client has not approved an amount for PIE Trader to use.\"]}";
+        price("near", 50);
+        consumer.consume(plan(3));
+        assertThat(calls.getFirst()).contains("\"qty\":195");
+        assertThat(positions.hasActivePosition("NIFTY")).isFalse();
     }
 
     private void structure(String side, int secondsAgo) {
@@ -259,14 +290,14 @@ class FullPipelineTest {
         consumer.consume(plan(6)); // a put
         at(64);
         structure("PE", 2);
-        assertThat(at(70).getQuantity()).as("before half is booked the chart does not close it").isEqualTo(2 * 65);
+        assertThat(at(75).getQuantity()).as("before half is booked the chart does not close it").isEqualTo(65);
         structure("CE", 2);
         structure("PE", 90);
         structure("", 2);
         assertThat(positions.hasActivePosition("NIFTY")).as("other side, old, broken").isTrue();
         at(68);
         structure("PE", 2);
-        closedWith("LOWER_HIGH_BROKEN", 20 * 195 + 20 * 65 + 18 * 130);
+        closedWith("LOWER_HIGH_BROKEN", 25 * 195 + 25 * 130 + 18 * 65);
 
         reset(journal);
         price("near", 50);
@@ -277,13 +308,12 @@ class FullPipelineTest {
     }
 
     @Test
-    void the_single_lot_bookings_are_evenly_spaced_for_every_allowed_size() {
-        assertThat(PlayBook.steps(6, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:3", "1:4", "1:5");
-        assertThat(PlayBook.steps(10, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:5", "1:6.67", "1:8.33");
-        assertThat(PlayBook.steps(10, 10)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:5", "1:6", "1:7", "1:8", "1:9");
-        for (int play : List.of(6, 10))
-            for (int lots = 6; lots <= 10; lots++)
-                assertThat(PlayBook.steps(play, lots).stream().mapToInt(PlayBook.Step::lots).sum()).as("one lot is left for the target").isEqualTo(lots - 1);
+    void one_part_is_always_left_for_the_target() {
+        assertThat(PlayBook.steps(6, 6)).extracting(PlayBook.Step::lots).containsExactly(0, 3, 2);
+        assertThat(PlayBook.steps(10, 6)).extracting(PlayBook.Step::label).containsExactly("1:1", "1:5", "1:8");
+        for (int play : List.of(3, 6, 10))
+            for (int n = play == 3 ? 3 : 6; n <= 10; n++)
+                assertThat(PlayBook.steps(play, n).stream().mapToInt(PlayBook.Step::lots).sum()).isBetween(1, n - 1);
     }
 
     @Test
@@ -477,17 +507,22 @@ class FullPipelineTest {
     @Test
     void the_plays_are_the_ones_python_measures() throws Exception {
         var file = mapper.readTree(java.nio.file.Path.of("../../contracts/plays.json").toFile());
-        for (int play : List.of(3, 6, 10)) {
-            var expected = file.path("plays").path(String.valueOf(play));
-            var steps = PlayBook.steps(play, file.path("lots").asInt());
-            assertThat(expected).hasSize(steps.size() + 1); // and the target
-            for (int i = 0; i < steps.size(); i++) {
-                assertThat(steps.get(i).atR()).isCloseTo(expected.get(i).get(0).asDouble(), org.assertj.core.data.Offset.offset(1e-9));
-                assertThat(steps.get(i).lots()).isEqualTo(expected.get(i).get(1).asInt());
-                assertThat(steps.get(i).stopR()).isEqualTo(expected.get(i).get(2).asInt());
+        assertThat(file.path("plays").size()).isEqualTo(2);
+        for (var size : file.path("plays").properties())
+            for (var one : size.getValue().properties()) {
+                int play = Integer.parseInt(one.getKey()), lots = Integer.parseInt(size.getKey());
+                var expected = one.getValue();
+                var steps = PlayBook.steps(play, lots);
+                assertThat(expected).hasSize(steps.size() + 1); // and the target
+                for (int i = 0; i < steps.size(); i++) {
+                    assertThat(steps.get(i).atR()).isEqualTo(expected.get(i).get(0).asDouble());
+                    assertThat(steps.get(i).lots()).isEqualTo(expected.get(i).get(1).asInt());
+                    assertThat(steps.get(i).stopR()).isEqualTo(expected.get(i).get(2).asInt());
+                }
+                assertThat(expected.get(steps.size()).get(0).asInt()).isEqualTo(play);
             }
-            assertThat(expected.get(steps.size()).get(0).asInt()).isEqualTo(play);
-        }
+        assertThat(PlayBook.playFor(10, 3)).isEqualTo(3);
+        assertThat(PlayBook.playFor(10, 6)).isEqualTo(10);
     }
 
     /** Set PIE_TEST_RISK_URL and PIE_RISK_KEY to a running java/pie-risk-engine. */
@@ -508,8 +543,8 @@ class FullPipelineTest {
         }
         consumer.consume(plan(3));
         assertThat(positions.hasActivePosition("NIFTY")).isTrue();
-        assertThat(risk.today().openRiskInr()).isEqualTo(1950);
-        price("near", 42); // falls through the 45 stop: 3,120 lost, past the 3,000 limit
+        assertThat(risk.today().openRiskInr()).as("three lots on 30,000").isEqualTo(975);
+        price("near", 34); // falls through the 45 stop: 3,120 lost, past the 3,000 limit
         exits.runExitChecks();
         assertThat(risk.today().realisedInr()).isEqualTo(-3120);
         price("near", 50);
@@ -529,11 +564,11 @@ class FullPipelineTest {
         record Case(double approved, int hour, int minute, int dayOffset, double price, String why) {}
         LocalDate saturday = day.with(java.time.DayOfWeek.SATURDAY);
         for (Case c : List.of(
-            new Case(500_000, 9, 14, 0, 50, "New trades only"), new Case(500_000, 15, 0, 0, 50, "New trades only"), new Case(500_000, 15, 9, 0, 50, "New trades only"),
+            new Case(500_000, 9, 19, 0, 50, "New trades only"), new Case(500_000, 15, 0, 0, 50, "New trades only"), new Case(500_000, 15, 9, 0, 50, "New trades only"),
             new Case(500_000, 10, 0, 1, 50, "New trades only"),
-            new Case(19_000, 10, 0, 0, 50, "of the approved amount is free"),
-            new Case(90_000, 10, 0, 0, 240, "of the approved amount is free"),
-            new Case(100_000, 10, 0, 0, 100, "limit is left"))) {   // ₹3,900 at risk, ₹2,000 a day allowed
+            new Case(9_000, 10, 0, 0, 50, "of the approved amount is free"),
+            new Case(90_000, 10, 0, 0, 470, "of the approved amount is free"),
+            new Case(100_000, 10, 0, 0, 260, "limit is left"))) {   // three lots: ₹5,070 at risk, ₹5,000 a day allowed
             approved(c.approved());
             clock((c.dayOffset() == 0 ? day : saturday).atTime(c.hour(), c.minute()));
             price("near", c.price());

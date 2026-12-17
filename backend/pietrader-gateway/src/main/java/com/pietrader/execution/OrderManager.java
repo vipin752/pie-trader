@@ -70,7 +70,9 @@ public class OrderManager {
         }
 
         int lotSize  = sizing.lotSize(req.getSymbol());
-        int quantity = sizing.getLots() * lotSize;
+        int lots     = riskEngine.lots();
+        int quantity = lots * lotSize;
+        play = PlayBook.playFor(play, lots);
         BigDecimal entry  = BigDecimal.valueOf(option.ltp()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal stop   = plan == null
             ? entry.multiply(BigDecimal.valueOf(1 - maxRiskPercent / 100)).setScale(2, RoundingMode.HALF_UP)
@@ -100,7 +102,7 @@ public class OrderManager {
         return Trade.builder()
             .tradeId(req.getTradeId()).orderId(resp.getOrderId())
             .symbol(req.getSymbol()).strike(req.getStrike()).direction(req.getDirection())
-            .lots(sizing.getLots()).quantity(quantity)
+            .lots(lots).quantity(quantity)
             .entryPrice(resp.getPrice() > 0 ? resp.getPrice() : entry.doubleValue())
             .sl(stop.doubleValue()).target(target.doubleValue())
             .play(play).expiry(option.expiry())

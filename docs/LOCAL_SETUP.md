@@ -270,28 +270,56 @@ It creates its own tables in the `intelligence` schema.
 
 1. Each Angel One login sends 180 days of one-minute NIFTY candles to Python,
    then live prices.
-2. `pie_trader/live/finder.py` looks for a fresh 15-minute order block, with a
-   fair value gap right after it, that price comes back to, and a 3 or 5-minute break of structure away from it. The stop
-   goes beyond the block, and the next level must be at least three times as far.
-   `pie_trader/live/context.py` adds the day, week and month bias, the session
-   (9:15–10:30, 11:30–13:00, 13:30–15:00) and India VIX (normal below 16,
-   aggressive from 16). Bias and session count in the score. VIX is only shown
-   and stored.
-3. `pie_trader/live/options.py` checks the option's own chart and picks a strike
-   whose stop risks at most 10% of its price.
-   Volume comes from the near-month NIFTY future, because the index has none.
-   Angel One gives no history for expired futures, so older setups show volume
-   as "not known".
-4. The plan goes to Java on `pie.trade.plans`. The Risk Engine decides, and
-   `PlayBook.java` moves the stop and books the profit.
+2. `pie_trader/live/dayplan.py` decides the day's side. The day, week and month
+   bias must agree with the opening: above the last 15-minute higher high or
+   yesterday's high is for calls, below the lower low or yesterday's low is for
+   puts. If they disagree, there is no trade that day.
+3. `pie_trader/live/finder.py` looks for an entry on that side from 9:20. Either
+   price pulled back and a 5-minute candle turned it, by a break of structure or
+   a candlestick pattern (`patterns.py`), with the 3 and 1-minute charts
+   agreeing. Or price came back to a fresh 15-minute order block. The next level
+   must be at least three times as far as the stop.
+4. `pie_trader/live/options.py` takes the strike at that 15-minute level, in the
+   money, and goes deeper if the stop would risk over 10% of the price. When the
+   market moves much less than usual, it starts at the money.
+   The plan goes to Java on `pie.trade.plans`. The Risk Engine gives the lots
+   (3 below ₹2 lakh approved, 6 from there) and decides. `PlayBook.java` moves
+   the stop and books the profit:
+
+   | Play | Lots | 1:1 | Then | Target |
+   |---|---|---|---|---|
+   | 1:3 | 3 | stop to the buying price | 2 lots at 1:2 | 1 lot at 1:3 |
+   | 1:6 | 6 | stop to the buying price | 3 at 1:3, stop to 1:1; 2 at 1:5 | 1 at 1:6 |
+   | 1:10 | 6 | stop to the buying price | 3 at 1:5, stop to 1:3; 2 at 1:8 | 1 at 1:10 |
+
 5. In the 1:6 and 1:10 plays, once half is booked, Python also watches the
    three-minute NIFTY chart. A candle that closes below the last higher low
    (calls) or above the last lower high (puts) closes the rest, through
-   `pie.trade.structure`. The stop at 1:1 stays underneath.
+   `pie.trade.structure`.
 
 `curl localhost:8000/plays/NIFTY` shows today's setups, why others were left
 out, and how past ones ended. The owner sees the same on the dashboard. A
 percentage appears only after 30 finished setups.
+
+**Check a past day**
+
+The dashboard has "Check a past day" for the owner: choose a day, and a strike if
+you like. It needs the prices of that day in the database. Live days are saved by
+themselves. For older ones, in the same terminal where `POSTGRES_URL` is set:
+
+```bash
+python -m pie_trader.live.past_prices 2026
+```
+
+This downloads about 160 MB a year from two public GitHub collections (NIFTY, and
+21 strikes around it, from November 2021) and needs about 650 MB a year in
+PostgreSQL. They are not checked against the exchange, and may not be shown to
+clients without a data licence. Expiry days have no trade, because the rules never
+buy on expiry day and the collection has only that week's contract.
+
+On these prices the rules as they are now lose money: 356 trades from November
+2021 to November 2026, 25% of them winners, on average −0.15 of the amount at
+risk after ₹1 a unit for charges. At the money it was −0.29.
 
 To run the engine again over every stored day, with option prices modelled from
 the index and India VIX: `pie past`. One-minute candles of every live strike are

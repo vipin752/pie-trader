@@ -37,7 +37,8 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 from threading import Thread
-from typing import Dict, Any
+from datetime import date
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -325,6 +326,17 @@ def plays(symbol: str):
     result = chart.plays(symbol)
     if result is None:
         raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
+
+
+@app.get("/past-day/{symbol}")
+def past_day(symbol: str, day: date, strike: Optional[float] = None, type: Optional[Literal["CE", "PE"]] = None):
+    """What the same rules would have bought on a past day, and how it would have ended."""
+    result = chart.past_day(symbol, day, strike, type)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
     return result
 
 

@@ -1,9 +1,87 @@
 {
-  "about": "What each play does on the way to its target, for 6 lots: [price reached in R, lots sold, stop moves to in R]. Checked against PlayBook.java and pie_trader/live/plays.py.",
-  "lots": 6,
-  "plays": {
-    "3": [[1, 0, 0], [2, 2, 1], [3, 4, null]],
-    "6": [[1, 0, 0], [3, 3, 1], [4, 1, 1], [5, 1, 1], [6, 1, null]],
-    "10": [[1, 0, 0], [5, 3, 1], [6.666666666666667, 1, 1], [8.333333333333334, 1, 1], [10, 1, null]]
+ "about": "What each play does on the way to its target: lots \u2192 play \u2192 [price reached in R, lots sold, stop moves to in R]. Checked against PlayBook.java and pie_trader/live/plays.py. With fewer than 6 lots only 1:3 is traded.",
+ "plays": {
+  "3": {
+   "3": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     2,
+     2,
+     0
+    ],
+    [
+     3,
+     1,
+     null
+    ]
+   ]
+  },
+  "6": {
+   "3": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     2,
+     4,
+     0
+    ],
+    [
+     3,
+     2,
+     null
+    ]
+   ],
+   "6": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     3,
+     3,
+     1
+    ],
+    [
+     5,
+     2,
+     1
+    ],
+    [
+     6,
+     1,
+     null
+    ]
+   ],
+   "10": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     5,
+     3,
+     3
+    ],
+    [
+     8,
+     2,
+     3
+    ],
+    [
+     10,
+     1,
+     null
+    ]
+   ]
   }
+ }
 }

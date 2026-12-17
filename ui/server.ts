@@ -640,6 +640,23 @@ app.get(
     res.json(await answer.json());
   })
 );
+app.get(
+  '/api/broker/past-day',
+  handle(async (req, res) => {
+    const { day, strike, type } = req.query as Record<string, string | undefined>;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day ?? '') || (strike && !(/^\d{4,6}$/.test(strike) && (type === 'CE' || type === 'PE')))) {
+      res.status(400).json({ error: 'Choose a day, and a strike such as 25900 if you want one.' });
+      return;
+    }
+    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
+    const query = new URLSearchParams({ day: day!, ...(strike && { strike, type: type! }) });
+    const answer = await fetch(`${base}/past-day/NIFTY?${query}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    const body = (await answer?.json().catch(() => null)) as { detail?: unknown } | null;
+    if (answer?.ok && body) res.json(body);
+    else if (answer?.status === 404 && typeof body?.detail === 'string') res.status(404).json({ error: body.detail });
+    else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+  })
+);
 app.get('/api/broker/prices', handle(async (req, res) => void res.json(await livePrices(ownerToken(req)))));
 app.post(
   '/api/broker/login',

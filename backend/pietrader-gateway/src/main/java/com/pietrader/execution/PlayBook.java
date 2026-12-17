@@ -2,7 +2,6 @@ package com.pietrader.execution;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -33,21 +32,22 @@ public final class PlayBook {
      */
     public static boolean followsChart(int play, int stepsDone) { return play > 3 && stepsDone >= 2; }
 
+    /** The bigger plays need six lots to be booked in three parts. With fewer it is always 1:3. */
+    public static int playFor(int play, int lots) { return lots < 6 ? 3 : play; }
+
     /** The steps before the final target, where everything left is sold. */
     public static List<Step> steps(int play, int lots) {
         return switch (play) {
-            case 3  -> List.of(new Step(1, 0, 0), new Step(2, Math.max(1, lots / 3), 1));
-            case 6  -> halfThenLotByLot(3, 6, lots);
-            case 10 -> halfThenLotByLot(5, 10, lots);
+            case 3  -> List.of(new Step(1, 0, 0), new Step(2, Math.max(1, lots * 2 / 3), 0));
+            case 6  -> inThreeParts(3, 5, 1, lots);
+            case 10 -> inThreeParts(5, 8, 3, lots);
             default -> throw new IllegalArgumentException("Unknown play 1:" + play);
         };
     }
 
-    /** Half at {@code halfAt}, then one lot at a time at equal steps (an arithmetic progression) ending at the target. */
-    private static List<Step> halfThenLotByLot(int halfAt, int target, int lots) {
-        int half = Math.max(1, lots / 2), rest = lots - half;
-        List<Step> steps = new ArrayList<>(List.of(new Step(1, 0, 0), new Step(halfAt, half, 1)));
-        for (int i = 1; i < rest; i++) steps.add(new Step(halfAt + (double) (target - halfAt) * i / rest, 1, 1));
-        return steps;
+    /** Half, then two thirds of the rest, then the target. Six lots: 3, 2, 1. */
+    private static List<Step> inThreeParts(int halfAt, int nextAt, int stopR, int lots) {
+        int half = Math.max(1, lots / 2), rest = lots - half, last = Math.max(1, rest / 3);
+        return List.of(new Step(1, 0, 0), new Step(halfAt, half, stopR), new Step(nextAt, rest - last, stopR));
     }
 }

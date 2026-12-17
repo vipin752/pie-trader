@@ -33,7 +33,9 @@ management:
 pie:
   risk:
     api-key: ${PIE_RISK_KEY}   # no default: without it the engine does not start
-    min-lots: 6
+    min-lots: 3                   # below large-amount-from
+    large-amount-from: 200000     # approved amount, not the broker balance
+    large-amount-min-lots: 6
     max-lots: 10
     max-trades-per-day: 3
     max-consecutive-losses: 2
@@ -41,11 +43,11 @@ pie:
     no-expiry-day-entries: true
     min-risk-reward: 3            # below 1:3 there is no trade
     max-stop-pct: 10              # entry 100, stop no lower than 90
-    first-entry: "09:15"          # Monday to Friday
+    first-entry: "09:20"          # Monday to Friday, after the first five minutes
     last-entry: "15:00"           # the last session ends; everything is closed at 15:10
     small-amount-below: 100000    # approved amount, not the broker balance
     small-amount-daily-loss-pct: 10
-    daily-loss-pct: 2
+    daily-loss-pct: 5
 
 server:
   port: ${PIE_RISK_PORT:8081}
