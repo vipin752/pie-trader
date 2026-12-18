@@ -6,13 +6,14 @@ const STATUS = { connected: 'Connected', expired: 'Ended, connect again', 'feed-
 const RETURN_MESSAGES: Record<string, { ok: boolean; text: string }> = {
   connected: { ok: true, text: 'Your broker account is connected.' },
   failed: { ok: false, text: 'The broker account was not connected. Try again with a fresh TOTP code, and finish within 10 minutes.' },
+  'not-allowed': { ok: false, text: 'Broker accounts are open to chosen testers only for now.' },
   unavailable: { ok: false, text: 'Angel One connections are not set up on this server yet.' },
 };
 
 const card = 'rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 p-5';
 
 /** Connect broker accounts, choose which one supplies each index, see prices. */
-export const BrokerConnections: React.FC = () => {
+export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) => {
   const [returned] = useState(() => RETURN_MESSAGES[new URLSearchParams(window.location.search).get('broker') ?? ''] ?? null);
   const [overview, setOverview] = useState<BrokerOverview | null>(null);
   const [market, setMarket] = useState<MarketPrices | null>(null);
@@ -33,7 +34,7 @@ export const BrokerConnections: React.FC = () => {
     void load();
   }, [load]);
 
-  const hasLive = overview?.connections.some((c) => c.status !== 'expired') ?? false;
+  const hasLive = allowed && (overview?.connections.some((c) => c.status !== 'expired') ?? false);
   useEffect(() => {
     if (!hasLive) {
       setMarket(null);
@@ -87,6 +88,11 @@ export const BrokerConnections: React.FC = () => {
           {error}
         </p>
       )}
+      {!allowed && (
+        <p role="note" className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm">
+          PIE Trader is in testing, so connecting a broker account is open to chosen testers only. Ask the owner to allow you. You can look at everything else meanwhile.
+        </p>
+      )}
       <p className="text-sm text-slate-600 dark:text-slate-300">
         Any API fee is charged by your broker and paid by you. Fees were checked in December 2026 and can change.
       </p>
@@ -106,7 +112,7 @@ export const BrokerConnections: React.FC = () => {
                   <li>PIE Trader does not place orders</li>
                 </ul>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{provider.signIn}</p>
-                {provider.status === 'ready' ? (
+                {!allowed ? null : provider.status === 'ready' ? (
                   <a
                     href={`/api/brokers/${provider.id}/connect`}
                     className="min-h-[44px] px-5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center justify-center"

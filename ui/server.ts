@@ -94,6 +94,8 @@ import {
   productDevelopmentAgent,
   tradingIntelligenceAgent,
 } from './server/ai/agentOrchestrator';
+import { changePerson, changeSettings, describePeople, invite, mayConnectBroker, mayRegister, removePerson } from './server/identity/people';
+import { signInPages } from './server/auth/signInPages';
 import { chatWithPlatform, platformHealth } from './server/ai/pieGenAiPlatformBridge';
 import {
   fetchSyncedMarketContracts,
@@ -109,6 +111,10 @@ const app = express();
 // Behind Caddy the visitor's address is in X-Forwarded-For. Only then may it be believed.
 if (process.env.PIE_BEHIND_PROXY?.trim() === 'true') app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
+
+// Set by scripts/share.sh, when this computer is shared over one public address.
+const keycloakBehindUs = process.env.PIE_SIGN_IN_PAGES_FROM?.trim();
+if (keycloakBehindUs) app.use(signInPages(keycloakBehindUs, process.env.APP_URL?.trim() ?? ''));
 
 app.use(
   express.json({
@@ -212,6 +218,14 @@ async function canUseWorkspace(session: UserSession, access: SessionAccess): Pro
   return access.permissions.includes(WORKSPACE_PERMISSION) && !(await hasExpired(session.email.trim().toLowerCase()));
 }
 
+/** Looking is for every user; using is for those who connected their broker. */
+async function hasFullAccess(session: UserSession, access: SessionAccess): Promise<boolean> {
+  return (await brokerAllowed(session, access)) && (isOwner(access.permissions) || (await authoritativeDb.hasBroker(session.email.trim().toLowerCase())));
+}
+
+const brokerAllowed = async (session: UserSession, access: SessionAccess) =>
+  isOwner(access.permissions) || (await mayConnectBroker(session.email.trim().toLowerCase()));
+
 async function requirePlan(req: Request, res: Response, next: NextFunction): Promise<void> {
   const { authSession, access } = req as AuthenticatedRequest;
   if (authSession && access && (await canUseWorkspace(authSession, access))) {
@@ -227,7 +241,7 @@ function requireOwner(req: Request, res: Response, next: NextFunction): void {
     next();
     return;
   }
-  res.status(403).json({ error: 'Only the platform owner can use the broker connection.' });
+  res.status(403).json({ error: 'Only the platform owner can do this.' });
 }
 
 /** Runs a route and turns the errors it can expect into a clear answer. */
@@ -371,10 +385,8 @@ app.post(
       res.status(429).json({ error: 'Too many attempts. Try again in an hour.' });
       return;
     }
-    // Until licences are in place, a public server lets in only the people on its list.
-    const invited = (process.env.PIE_ALLOWED_EMAILS ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean);
-    if (invited.length && !invited.includes(email)) {
-      res.status(403).json({ error: 'PIE Trader is open by invitation only for now.' });
+    if (!(await mayRegister(email))) {
+      res.status(403).json({ error: 'This email cannot register. PIE Trader may be open by invitation only for now.' });
       return;
     }
     const token = newBrowserToken();
@@ -429,6 +441,8 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     // Profiles saved before the approved amount existed have to add it.
     hasProfile: Boolean(onboarding.profiles.at(-1)?.approvedCapitalInr),
     brokerStepDone: onboarding.brokerStepDone,
+    mayConnectBroker: await brokerAllowed(check.session, check.access),
+    hasFullAccess: await hasFullAccess(check.session, check.access),
   });
 });
 
@@ -457,6 +471,29 @@ app.use(
   requirePlan
 );
 app.use(['/api/desk', '/api/profile'], oneAtATime);
+
+// Without a broker account a user can look at everything and stop or reduce
+// anything, but not trade or put capital to work.
+app.post(
+  [
+    '/api/desk/automation/run-cycle',
+    '/api/desk/basket/execute',
+    '/api/desk/orders/paper',
+    '/api/desk/capital/allocation',
+    '/api/desk/capital/config',
+    '/api/desk/strategies/update',
+    '/api/desk/positions/:id/scale',
+    '/api/desk/reservations/:id/fill',
+  ],
+  async (req: Request, res: Response, next: NextFunction) => {
+    const { authSession, access } = req as AuthenticatedRequest;
+    if (await hasFullAccess(authSession!, access!)) next();
+    else {
+      const allowed = await brokerAllowed(authSession!, access!);
+      res.status(403).json({ error: allowed ? 'Connect your broker account to use this. Until then you can look at everything.' : BROKER_LATER, code: 'NO_BROKER' });
+    }
+  }
+);
 
 // ---------- Plans: any signed-in user ----------
 function accountOf(req: Request): Account {
@@ -577,6 +614,16 @@ app.post('/api/profile', async (req: Request, res: Response) => {
 // ---------- Broker connections: each trader's own accounts ----------
 const BROKER_COOKIE = 'pie_broker';
 
+/** For the two pages of the sign-in trip and the prices that come of it. */
+async function requireBrokerAllowed(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const { authSession, access } = req as AuthenticatedRequest;
+  if (await brokerAllowed(authSession!, access!)) next();
+  else if (req.path.startsWith('/api/brokers/')) res.redirect(303, '/?broker=not-allowed');
+  else res.status(403).json({ error: BROKER_LATER });
+}
+const BROKER_LATER = 'Broker accounts are open to chosen testers only for now. Ask the owner of PIE Trader to allow you.';
+app.get(['/api/brokers/angel/connect', '/api/brokers/angel/callback', '/api/market/prices'], requireBrokerAllowed);
+
 app.get('/api/brokers', async (req: Request, res: Response) => {
   res.json(await describeConnections(getAuthenticatedUserId(req).userId));
 });
@@ -640,6 +687,44 @@ app.post('/api/brokers/continue', async (req: Request, res: Response) => {
 });
 
 app.get('/api/market/prices', handle(async (req, res) => void res.json(await livePricesFor(getAuthenticatedUserId(req).userId))));
+
+// ---------- The owner decides who may use PIE Trader ----------
+app.use('/api/people', requireAuthMiddleware, requireOwner);
+const invitations = new RateLimiter(30, 60 * 60 * 1000);
+app.get('/api/people', handle(async (_req, res) => void res.json(await describePeople())));
+app.post(
+  '/api/people/invite',
+  handle(async (req, res) => {
+    const owner = getAuthenticatedUserId(req).userId;
+    if (!invitations.allow(owner)) {
+      res.status(429).json({ error: 'That is many invitations. Try again in an hour.' });
+      return;
+    }
+    const emailed = await invite(req.body?.email, req.body?.role, owner, resolveAppBaseUrl(req));
+    res.json({ emailed, ...(await describePeople()) });
+  })
+);
+app.post(
+  '/api/people/remove',
+  handle(async (req, res) => {
+    await removePerson(req.body?.email, getAuthenticatedUserId(req).userId);
+    res.json(await describePeople());
+  })
+);
+app.post(
+  '/api/people/change',
+  handle(async (req, res) => {
+    await changePerson(req.body?.email, req.body ?? {}, getAuthenticatedUserId(req).userId);
+    res.json(await describePeople());
+  })
+);
+app.post(
+  '/api/people/settings',
+  handle(async (req, res) => {
+    await changeSettings(req.body ?? {}, getAuthenticatedUserId(req).userId);
+    res.json(await describePeople());
+  })
+);
 
 // ---------- The owner's own broker account: live prices, no orders ----------
 app.use('/api/broker', requireAuthMiddleware, requireOwner);

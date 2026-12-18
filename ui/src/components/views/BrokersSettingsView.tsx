@@ -15,6 +15,7 @@ import { BackendArchitecturePanel } from './BackendArchitecturePanel';
 interface BrokersSettingsViewProps {
   insideTab: BrokersInsideTab;
   isOwner: boolean;
+  mayConnectBroker: boolean;
   onProfileSaved: () => Promise<void>;
   auditLogs: AuditLogEntry[];
   session: UserSession;
@@ -28,6 +29,7 @@ interface BrokersSettingsViewProps {
 export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
   insideTab,
   isOwner,
+  mayConnectBroker,
   onProfileSaved,
   auditLogs,
   session,
@@ -53,7 +55,7 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
       {/* Inside Tab 1: Broker Adapters */}
       {insideTab === 'adapters' && (
         <div className="space-y-4">
-          <BrokerConnections />
+          <BrokerConnections allowed={mayConnectBroker} />
           {isOwner && <AngelOnePanel />}
         </div>
       )}

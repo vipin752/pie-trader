@@ -24,7 +24,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = 'test-session-secret-0123456789abcdef';
 const serverFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server.ts');
 
-const INVITED = 'asha@example.com, fresh@example.com, gone@example.com, guess@example.com, late@example.com, nocode@example.com, nomail@example.com, old@example.com, plain@example.com, sha@example.com, user@example.com, victim2@example.com, victim@example.com';
 const RISK_KEY = 'risk-key-for-tests-0123456789abcdef';
 const risk = { status: 200, approvals: [] as { path: string; key: unknown; body: string }[] };
 const idp = {
@@ -215,7 +214,7 @@ before(async () => {
       ANGEL_API_URL: standIn,
       ANGEL_LOGIN_URL: `${standIn}/angel-login`,
       PIE_VAULT_KEY: 'ab'.repeat(32),
-      PIE_ALLOWED_EMAILS: INVITED,
+      PIE_ADMIN_EMAIL: '',
       PIE_DEMO_MODE: '',
       PIE_REGISTRAR_CLIENT_ID: 'pie-registrar',
       PIE_REGISTRAR_CLIENT_SECRET: 's',
@@ -409,6 +408,7 @@ test('LOGIN-9: losing the role or the account ends access; an outage only pauses
 test('DESK-1: no orders on sample prices, and no pretend broker connection', async () => {
   resetIdp();
   const token = await login();
+  await giveBroker('user@example.com');
   for (const route of ['automation/run-cycle', 'orders/paper', 'basket/execute', 'reservations/r1/fill', 'positions/p1/scale', 'positions/p1/ltp']) {
     assert.equal((await call(`/api/desk/${route}`, token, 'POST')).status, 409, route);
   }
@@ -552,13 +552,6 @@ test('REGISTER-8: bad details are refused', async () => {
   for (const patch of [{ name: 'A' }, { name: '<b>x</b>' }, { email: 'nope' }, { mobile: '12345' }, { mobile: '1234567890' }, { acceptTerms: false }, { email: ['a@b.co'] }, { password: 'short' }, { password: undefined }, { password: ['x'] }, { password: 'Asha@example.com' }]) {
     assert.equal((await register(patch)).status, 400, JSON.stringify(patch));
   }
-});
-
-test('REGISTER-10: a server with an invitation list lets only those addresses register', async () => {
-  resetIdp();
-  const answer = await register({ email: 'stranger@example.net' });
-  assert.equal(answer.status, 403);
-  assert.equal(kcUser('stranger@example.net'), undefined);
 });
 
 test('REGISTER-9: when the email cannot be sent the user is told', async () => {
@@ -754,6 +747,32 @@ const profile = {
   maxTradesPerDay: 2, avoidExpiryDay: true, avoidOvernight: true, aiStyle: 'brief',
 };
 
+/** Gives a user a connected broker account, without the trip to the broker. */
+const giveBroker = async (email: string) => {
+  await db.query(`INSERT INTO app.broker_connection VALUES ('given', $1, 'angel', 'A1', '{NSE}', 'x', now(), now(), 'ended') ON CONFLICT DO NOTHING`, [email]);
+  await allowBroker(email, true);
+};
+const allowBroker = (email: string, allowed: boolean) =>
+  db.query(`INSERT INTO app.member (email, broker_allowed, added_by) VALUES ($1, $2, 'test') ON CONFLICT (email) DO UPDATE SET broker_allowed = $2`, [email, allowed]);
+
+test('ACCESS-1: without a broker account a user can look and stop, but not trade; with one, everything opens', async () => {
+  resetIdp();
+  const session = await login();
+  await db.query("DELETE FROM app.broker_connection WHERE email = 'user@example.com'");
+  const full = async () => (await json(await call('/api/auth/session', session))).hasFullAccess;
+  assert.equal(await full(), false);
+  assert.equal((await call('/api/desk/state', session)).status, 200);
+  assert.equal((await call('/api/desk/kill-switch', session, 'POST')).status, 200);
+  for (const url of ['orders/paper', 'basket/execute', 'automation/run-cycle', 'capital/config', 'capital/allocation', 'positions/p1/scale', 'orders/paper/', 'Orders/Paper']) {
+    const answer = await call(`/api/desk/${url}`, session, 'POST', { patch: {} });
+    assert.deepEqual([answer.status, (await json(answer)).code], [403, 'NO_BROKER'], url);
+  }
+  await giveBroker('user@example.com');
+  assert.equal(await full(), true);
+  assert.equal((await call('/api/desk/capital/config', session, 'POST', { patch: {} })).status, 200);
+  assert.equal((await call('/api/broker/status', session)).status, 403, 'the tools of the owner stay closed');
+});
+
 test('PROFILE-1: every save is a new version and can only tighten the limits', async () => {
   resetIdp();
   const token = await login();
@@ -834,6 +853,8 @@ const overview = async (session: string) => (await (await call('/api/brokers', s
 
 test('CONNECT-1: a trader connects through the broker; the token never reaches the browser or the disk in the clear', async () => {
   resetIdp();
+  await allowBroker('user@example.com', true);
+  await db.query("DELETE FROM app.broker_connection WHERE id = 'given'");
   const session = await login();
   const { start, back, result } = await connectAngel(session);
   assert.match(start.headers.get('location') ?? '', /angel-login\?api_key=angel-key&state=/);
@@ -853,6 +874,7 @@ test('CONNECT-1: a trader connects through the broker; the token never reaches t
 
 test('CONNECT-2: a broker reply without a matching start is refused', async () => {
   resetIdp();
+  await allowBroker('user@example.com', true);
   const session = await login();
   const back = async (cookies: string, query = 'auth_token=angel-token') => (await call(`/api/brokers/angel/callback?${query}`, cookies)).headers.get('location');
   assert.equal(await back(session), '/?broker=failed', 'no start at all');
@@ -866,6 +888,7 @@ test('CONNECT-2: a broker reply without a matching start is refused', async () =
 
 test('CONNECT-3: an outage is shown as a price problem; an ended broker session asks to reconnect', async () => {
   resetIdp();
+  await allowBroker('user@example.com', true);
   const session = await login();
   await connectAngel(session);
   const status = async () => {
@@ -887,6 +910,7 @@ test('CONNECT-3: an outage is shown as a price problem; an ended broker session 
 
 test('CONNECT-4: several accounts, a chosen source per index, and disconnecting', async () => {
   resetIdp();
+  await allowBroker('user@example.com', true);
   const session = await login();
   await connectAngel(session);
   idp.angel.account = 'B200';
@@ -901,4 +925,88 @@ test('CONNECT-4: several accounts, a chosen source per index, and disconnecting'
   assert.equal(idp.angel.logouts, 1);
   assert.equal((await overview(session)).dataSources.BANKNIFTY, undefined);
   assert.equal((await call('/api/brokers/disconnect', session, 'POST', { id: second.id })).status, 404);
+});
+
+test('PEOPLE-1: the owner invites and removes people; nobody else can, and strangers stay out', async () => {
+  resetIdp();
+  const trader = await login();
+  assert.equal((await call('/api/people', trader)).status, 403);
+  assert.equal((await call('/api/people/invite', trader, 'POST', { email: 'x@example.net', role: 'qa' })).status, 403);
+  assert.equal((await call('/api/people')).status, 401);
+
+  Object.assign(idp, { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } });
+  const owner = await login();
+  assert.equal((await call('/api/people/invite', owner, 'POST', { email: 'not an email', role: 'qa' })).status, 400);
+  assert.equal((await call('/api/people/invite', owner, 'POST', { email: 'a@example.net', role: 'owner' })).status, 400);
+  const invited = await json(await call('/api/people/invite', owner, 'POST', { email: ' Dev@Example.net ', role: 'developer' }));
+  assert.equal(invited.emailed, true);
+  const state = (answer: Record<string, unknown>, email: string) => (answer.people as { email: string; state: string }[]).find((p) => p.email === email)?.state;
+  assert.equal(state(invited, 'dev@example.net'), 'invited');
+  assert.equal(inbox.at(-1)!.to, 'dev@example.net');
+
+  const shut = await json(await call('/api/people/settings', owner, 'POST', { openRegistration: false }));
+  assert.equal(shut.openRegistration, false);
+  assert.equal((await call('/api/people/settings', trader, 'POST', { openRegistration: true })).status, 403);
+  assert.equal((await register({ email: 'stranger@example.net' })).status, 403);
+  assert.equal(kcUser('stranger@example.net'), undefined);
+  assert.equal((await register({ email: 'dev@example.net' })).status, 202);
+  assert.equal(kcUser('dev@example.net')!.enabled, true);
+
+  assert.equal((await call('/api/people/remove', owner, 'POST', { email: 'boss@example.com' })).status, 400);
+  const removed = await json(await call('/api/people/remove', owner, 'POST', { email: 'dev@example.net' }));
+  assert.equal(state(removed, 'dev@example.net'), 'removed');
+  assert.equal(kcUser('dev@example.net')!.enabled, false);
+  assert.equal((await json(await call('/api/people/settings', owner, 'POST', { openRegistration: true }))).openRegistration, true);
+  assert.equal((await register({ email: 'dev@example.net' })).status, 403, 'open to anyone, but not to somebody removed');
+
+  mailDown = true;
+  const again = await json(await call('/api/people/invite', owner, 'POST', { email: 'dev@example.net', role: 'qa' }));
+  mailDown = false;
+  assert.equal(again.emailed, false);
+  assert.equal(state(again, 'dev@example.net'), 'joining');
+  assert.equal(kcUser('dev@example.net')!.enabled, true);
+});
+
+test('PEOPLE-3: while testing only allowed people connect a broker; one switch opens it to everyone', async () => {
+  resetIdp();
+  await db.query("DELETE FROM app.member WHERE email = 'user@example.com'");
+  const trader = await login();
+  const may = async () => (await json(await call('/api/auth/session', trader))).mayConnectBroker;
+  const connect = async () => (await call('/api/brokers/angel/connect', trader)).headers.get('location');
+  assert.equal(await may(), false);
+  assert.equal(await connect(), '/?broker=not-allowed');
+  assert.equal((await call('/api/market/prices', trader)).status, 403);
+  assert.equal((await connectAngel(trader)).result, '/?broker=not-allowed');
+
+  Object.assign(idp, { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } });
+  const owner = await login();
+  const person = (answer: Record<string, unknown>) => (answer.people as { email: string; role: string; brokerAllowed: boolean }[]).find((p) => p.email === 'user@example.com')!;
+  const change = async (body: object, who = owner) => call('/api/people/change', who, 'POST', { email: 'user@example.com', ...body });
+  assert.equal((await change({ brokerAllowed: true }, trader)).status, 403);
+  assert.equal((await change({ role: 'admin' })).status, 400);
+  assert.equal((await call('/api/people/change', owner, 'POST', { email: 'nobody@example.net', role: 'qa' })).status, 404);
+  const allowed = person(await json(await change({ brokerAllowed: true })));
+  assert.deepEqual([allowed.role, allowed.brokerAllowed], ['user', true]);
+  const tagged = person(await json(await change({ role: 'qa' })));
+  assert.deepEqual([tagged.role, tagged.brokerAllowed], ['qa', true], 'one change leaves the other alone');
+  assert.match((await connect()) ?? '', /angel-login/);
+
+  await change({ brokerAllowed: false });
+  assert.equal(await may(), false);
+  assert.equal((await json(await call('/api/people/settings', owner, 'POST', { brokerForEveryone: true }))).openRegistration, true);
+  assert.equal(await may(), true);
+  await call('/api/people/settings', owner, 'POST', { brokerForEveryone: false });
+  assert.equal(await may(), false);
+});
+
+test('PEOPLE-2: removing somebody who is signed in makes their next request check with Keycloak', async () => {
+  resetIdp();
+  const trader = await login();
+  const calls = idp.refreshCalls;
+  Object.assign(idp, { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } });
+  const owner = await login();
+  assert.equal((await call('/api/people/remove', owner, 'POST', { email: 'user@example.com' })).status, 200);
+  idp.refreshStatus = 400; // what Keycloak answers for a disabled user
+  assert.equal((await call('/api/auth/session', trader)).status, 401);
+  assert.equal(idp.refreshCalls, calls + 1);
 });

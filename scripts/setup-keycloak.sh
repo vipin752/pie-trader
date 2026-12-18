@@ -52,6 +52,14 @@ set_env() {
   rm -f "$tmp"
 }
 
+unset_env() { # FILE KEY
+  local tmp
+  tmp="$(mktemp)"
+  grep -v "^$2=" "$1" >"$tmp" || true
+  cat "$tmp" >"$1"
+  rm -f "$tmp"
+}
+
 docker info >/dev/null 2>&1 || fail "Docker is not running. Open Docker Desktop and try again."
 
 INFRA_ENV="$INFRA/.env"
@@ -84,11 +92,23 @@ psql() { docker exec -i pietrader-postgres psql -U pietrader -d pietrader -q -v 
 say "PostgreSQL: databases for Keycloak and the website"
 APP_URL=http://localhost:3000
 AUTH_URL=http://localhost:8180
+LOCAL_AUTH="$AUTH_URL"
+PUBLIC_URL="$(infra PIE_PUBLIC_URL)" # written by scripts/share.sh
+[ -z "$SERVER" ] || PUBLIC_URL=
+if [ -n "$PUBLIC_URL" ]; then
+  [[ "$PUBLIC_URL" =~ ^https://[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || fail "PIE_PUBLIC_URL in infrastructure/.env is not an https address"
+  APP_URL="$PUBLIC_URL"
+  AUTH_URL="$PUBLIC_URL"
+  set_env "$INFRA_ENV" KC_HOSTNAME "$PUBLIC_URL" ''
+  set_env "$INFRA_ENV" KC_HOSTNAME_BACKCHANNEL_DYNAMIC true ''
+  set_env "$INFRA_ENV" KC_PROXY_HEADERS xforwarded ''
+elif [ -z "$SERVER" ]; then
+  for name in KC_HOSTNAME KC_HOSTNAME_BACKCHANNEL_DYNAMIC KC_PROXY_HEADERS; do unset_env "$INFRA_ENV" $name; done
+fi
 if [ -n "$SERVER" ]; then
   DOMAIN="$(infra DOMAIN)"
   [[ "$DOMAIN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || fail "Set DOMAIN in deploy/server/.env, such as pietrader.in"
   [ -n "$(infra SMTP_USER)" ] || fail "Set SMTP_USER and SMTP_PASSWORD in deploy/server/.env. Sign-up and approvals need email."
-  [ -n "$(infra PIE_ALLOWED_EMAILS)" ] || fail "Set PIE_ALLOWED_EMAILS in deploy/server/.env, so that strangers cannot register."
   APP_URL="https://$DOMAIN"
   AUTH_URL="https://auth.$DOMAIN"
   for name in POSTGRES_PASSWORD REDIS_PASSWORD KC_ADMIN_PASSWORD; do
@@ -264,6 +284,22 @@ GENAI_SECRET="$(secret "$GENAI")"
 OIDC="$AUTH_URL/realms/$REALM/protocol/openid-connect"
 OIDC_INSIDE="$OIDC"
 [ -z "$SERVER" ] || OIDC_INSIDE="http://keycloak:8080/realms/$REALM/protocol/openid-connect" # never leaves the server
+[ -n "$SERVER" ] || OIDC_INSIDE="$LOCAL_AUTH/realms/$REALM/protocol/openid-connect"
+if [ -n "$PUBLIC_URL" ]; then
+  set_env "$UI_ENV" APP_URL "$PUBLIC_URL"
+  set_env "$UI_ENV" PIE_BEHIND_PROXY true
+  set_env "$UI_ENV" PIE_SIGN_IN_PAGES_FROM "$LOCAL_AUTH"
+  set_env "$GATEWAY_ENV" JWT_ISSUER_URI "$PUBLIC_URL/realms/$REALM" ''
+  set_env "$GATEWAY_ENV" SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI "$OIDC_INSIDE/certs" ''
+  set_env "$GATEWAY_ENV" PIE_TRADER_FRONTEND_ORIGIN "$PUBLIC_URL" ''
+elif [ -z "$SERVER" ] && grep -q '^PIE_SIGN_IN_PAGES_FROM=' "$UI_ENV"; then # sharing was switched off
+  set_env "$UI_ENV" APP_URL "$APP_URL"
+  unset_env "$UI_ENV" PIE_BEHIND_PROXY
+  unset_env "$UI_ENV" PIE_SIGN_IN_PAGES_FROM
+  set_env "$GATEWAY_ENV" JWT_ISSUER_URI "$LOCAL_AUTH/realms/$REALM" ''
+  unset_env "$GATEWAY_ENV" SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI
+  set_env "$GATEWAY_ENV" PIE_TRADER_FRONTEND_ORIGIN "$APP_URL" ''
+fi
 set_env "$UI_ENV" CUSTOM_OIDC_NAME "PIE Trader"
 set_env "$UI_ENV" CUSTOM_OIDC_CLIENT_ID pie-trader-web
 set_env "$UI_ENV" CUSTOM_OIDC_CLIENT_SECRET "$WEB_SECRET"
@@ -293,7 +329,7 @@ if [ -n "$POSTMAN" ]; then
   fi
   set_env "$GATEWAY_ENV" PIE_DOCS_PUBLIC true '' # opens Swagger in the browser
   PM_SECRET="$(secret "$PM")"
-  TOKEN="$(curl -fsS "$OIDC/token" -d grant_type=client_credentials -d client_id=pie-trader-postman \
+  TOKEN="$(curl -fsS "$OIDC_INSIDE/token" -d grant_type=client_credentials -d client_id=pie-trader-postman \
     --data-urlencode "client_secret=$PM_SECRET" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
   [ -n "$TOKEN" ] || fail "Keycloak gave no token for Postman."
   mkdir -p "$ROOT/postman"
@@ -302,7 +338,7 @@ if [ -n "$POSTMAN" ]; then
     printf '{ "name": "PIE Trader local", "values": ['
     sep=
     for pair in "gateway_base_url=http://localhost:8080" "ui_base_url=http://localhost:3000" "genai_base_url=http://localhost:8010" \
-      "keycloak_auth_url=$OIDC/auth" "keycloak_token_url=$OIDC/token" "keycloak_client_id=pie-trader-postman" \
+      "keycloak_auth_url=$OIDC/auth" "keycloak_token_url=$OIDC_INSIDE/token" "keycloak_client_id=pie-trader-postman" \
       "keycloak_client_secret=$PM_SECRET" "access_token=$TOKEN"; do
       printf '%s\n  { "key": "%s", "value": "%s", "enabled": true }' "$sep" "${pair%%=*}" "${pair#*=}"
       sep=,
@@ -313,7 +349,7 @@ if [ -n "$POSTMAN" ]; then
 fi
 if [ -z "$SERVER" ] && [ -d "$(dirname "$GENAI_ENV")" ]; then
   [ -f "$GENAI_ENV" ] || cp "$(dirname "$GENAI_ENV")/.env.example" "$GENAI_ENV"
-  set_env "$GENAI_ENV" PIE_TRADER_TOKEN_URL "$OIDC/token"
+  set_env "$GENAI_ENV" PIE_TRADER_TOKEN_URL "$OIDC_INSIDE/token"
   set_env "$GENAI_ENV" PIE_TRADER_CLIENT_ID pie-genai-service
   set_env "$GENAI_ENV" PIE_TRADER_CLIENT_SECRET "$GENAI_SECRET"
 fi
@@ -331,4 +367,5 @@ if [ -n "$SERVER" ]; then
   exit 0
 fi
 compose up -d pgadmin
+[ -z "$PUBLIC_URL" ] || { printf '\nDONE. Login is set up for %s\n%s\n' "$PUBLIC_URL" "$INBOX"; exit 0; }
 printf '\nDONE. Restart the UI (npm run dev), then open http://localhost:3000\n%s\npgAdmin, to look into the database: http://localhost:5050\n' "$INBOX"

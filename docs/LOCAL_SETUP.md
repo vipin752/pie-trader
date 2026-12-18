@@ -517,6 +517,44 @@ The other screens still use sample data, apart from the owner's NIFTY play
 cards on the dashboard, and orders are off. `PIE_DEMO_MODE` in
 `ui/.env` allows paper orders on those samples for a demo.
 
+### Who can use PIE Trader
+
+The owner decides on the dashboard, under **Who can use PIE Trader**. It is kept in
+`app.member` and `app.site_setting`; nothing has to be changed in a file.
+
+| Choice | Meaning |
+|---|---|
+| **Anyone can register** | Off: only people on the list |
+| **Testing is over** | Off: only people with **Broker** ticked may connect a broker account |
+| **Role** (User, Developer, QA) | A tag for now. It opens nothing by itself |
+| **Remove** | Ends their sign-in at once; their data is kept |
+
+Without a broker account a user can look at everything, but not trade. The owner's
+own broker tools, prices and past-day checks are never shown to anybody else.
+
+### Let others open it from your computer
+
+Free, with no domain and no server. Your computer must stay on.
+
+1. Register and make yourself the owner first (`bash scripts/setup-keycloak.sh your@email`).
+2. Install [Tailscale](https://tailscale.com/download), sign in, and connect.
+3. Start the Risk Engine, gateway and Python as usual. Then open Git Bash with
+   **Run as administrator**:
+
+   ```bash
+   bash scripts/share.sh on
+   ```
+
+   The first time, Tailscale may print a link to switch Funnel on. Open it and agree.
+4. Restart the Java gateway once. Send the printed `https://….ts.net` address to others.
+   A new address can take ten minutes to work everywhere.
+
+`Ctrl+C` stops sharing. `bash scripts/share.sh off` goes back to `localhost:3000`.
+To connect broker accounts at the shared address, add
+`https://<your address>/api/brokers/angel/callback` as a redirect URL in SmartAPI.
+Only the website and the sign-in pages can be reached: not the databases, Keycloak's
+admin side, Java or Python.
+
 ## 6. Run `pie-genai-platform` (separate repo)
 
 ```bash

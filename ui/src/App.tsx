@@ -59,6 +59,7 @@ import {
   type SessionInfo,
 } from './services/pieApiClient';
 import { ManualOrder } from './components/ManualOrder';
+import { People } from './components/People';
 import { MarketNews } from './components/MarketNews';
 import { PastDay } from './components/PastDay';
 import { PlayCards } from './components/PlayCards';
@@ -626,7 +627,7 @@ export default function App() {
         intro="You sign in at the broker, not here. PIE Trader reads prices only, and paper mode stays on."
         onLogout={handleLogout}
       >
-        <BrokerConnections />
+        <BrokerConnections allowed={access.mayConnectBroker} />
         <button
           type="button"
           onClick={async () => {
@@ -712,12 +713,27 @@ export default function App() {
           </div>
         )}
 
+        {!access.hasFullAccess && (
+          <div role="note" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm">
+            <span>
+              You can look at everything here.{' '}
+              {access.mayConnectBroker ? 'Connect your broker account to use it.' : 'PIE Trader is in testing: the owner chooses who may connect a broker account and use it.'}
+            </span>
+            {access.mayConnectBroker && activeTab !== 'brokers' && (
+              <button type="button" onClick={() => { setActiveTab('brokers'); setInsideTabsState((p) => ({ ...p, brokers: 'adapters' })); }} className="min-h-[44px] rounded-lg bg-sky-700 px-4 font-semibold text-white cursor-pointer">
+                Connect a broker
+              </button>
+            )}
+          </div>
+        )}
+
         {activeTab === 'dashboard' && access.isOwner && (
           <div className="mb-6 space-y-6">
             <PlayCards />
             <ManualOrder />
             <PastDay />
             <MarketNews />
+            <People ownerEmail={session.email} />
           </div>
         )}
         {activeTab === 'dashboard' && (
@@ -1019,6 +1035,7 @@ export default function App() {
           <BrokersSettingsView
             insideTab={insideTabsState.brokers}
             isOwner={access.isOwner}
+            mayConnectBroker={access.mayConnectBroker}
             onProfileSaved={refreshDeskFromBackend}
             auditLogs={auditLogs}
             session={session}

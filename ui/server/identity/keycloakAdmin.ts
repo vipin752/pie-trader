@@ -132,6 +132,7 @@ async function changeUser(userId: string, change: Partial<KeycloakUser>): Promis
 
 export const markEmailVerified = (userId: string) => changeUser(userId, { emailVerified: true });
 export const suspendUser = (userId: string) => changeUser(userId, { enabled: false });
+export const allowUser = (userId: string) => changeUser(userId, { enabled: true });
 
 /** Turns workspace access on or off for a user. Safe to repeat. */
 export async function setPlanAccess(userId: string, granted: boolean): Promise<void> {

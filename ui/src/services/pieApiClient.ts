@@ -73,6 +73,10 @@ export interface SessionInfo {
   isOwner: boolean;
   hasProfile: boolean;
   brokerStepDone: boolean;
+  /** False while testing, until the owner allows this user. */
+  mayConnectBroker: boolean;
+  /** False until a broker account is connected: the user can look, not trade. */
+  hasFullAccess: boolean;
 }
 
 export interface PlayCard {
@@ -163,6 +167,21 @@ export interface OrderRecord {
   result: string;
 }
 
+export type Role = 'user' | 'developer' | 'qa';
+export interface Person {
+  email: string;
+  name: string;
+  role: Role;
+  brokerAllowed: boolean;
+  state: 'invited' | 'joining' | 'active' | 'removed';
+}
+
+export interface PeopleList {
+  openRegistration: boolean;
+  brokerForEveryone: boolean;
+  people: Person[];
+}
+
 export interface MarketNews {
   headlines: { url: string; source: string; title: string; published_at: string; about: string[] }[];
   flows: { day: string; fii_cr: number; dii_cr: number }[];
@@ -240,6 +259,11 @@ export const pieApi = {
   approveOrder: (id: string, code: string) => postSealed<OrderAnswer>(`/api/broker/orders/${id}/approve`, { code }),
   cancelOrder: (id: string) => post<{ ok: true }>(`/api/broker/orders/${id}/cancel`),
   getOrders: () => apiRequest<OrderRecord[]>('/api/broker/orders'),
+  getPeople: () => apiRequest<PeopleList>('/api/people'),
+  invitePerson: (email: string, role: Role) => post<PeopleList & { emailed: boolean }>('/api/people/invite', { email, role }),
+  removePerson: (email: string) => post<PeopleList>('/api/people/remove', { email }),
+  changePerson: (email: string, change: { role?: Role; brokerAllowed?: boolean }) => post<PeopleList>('/api/people/change', { email, ...change }),
+  changePeopleSettings: (change: { openRegistration?: boolean; brokerForEveryone?: boolean }) => post<PeopleList>('/api/people/settings', change),
   getMarketNews: () => apiRequest<MarketNews>('/api/broker/news'),
   getPastDay: (day: string, strike: string, type: 'CE' | 'PE') =>
     apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),

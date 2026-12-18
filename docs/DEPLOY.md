@@ -61,7 +61,7 @@ cp deploy/server/.env.example deploy/server/.env
 nano deploy/server/.env
 ```
 
-Fill in `DOMAIN`, `PIE_ALLOWED_EMAILS` (your own email) and the `SMTP_` lines.
+Fill in `DOMAIN`, `PIE_ADMIN_EMAIL` (your own email) and the `SMTP_` lines.
 Every other password is made by the next step.
 
 ## 5. Start
@@ -71,7 +71,8 @@ bash scripts/setup-keycloak.sh --server
 ```
 
 The first time takes about ten minutes. Then open `https://your-domain`, create
-your account and enter the code from your email. Make yourself the owner:
+your account and enter the code from your email. Make yourself the owner, then
+choose on the dashboard, under **Who can use PIE Trader**, whether anyone can register:
 
 ```bash
 bash scripts/setup-keycloak.sh --server you@example.com

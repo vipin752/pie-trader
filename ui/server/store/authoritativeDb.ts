@@ -260,6 +260,11 @@ class AuthoritativeDb {
     );
   }
 
+  /** Connected once and not removed. Angel One ends its session every day; that does not count as leaving. */
+  async hasBroker(email: string): Promise<boolean> {
+    return (await rows('SELECT 1 FROM broker_connection WHERE email = $1 LIMIT 1', [email])).length > 0;
+  }
+
   public async setBrokerHealth(id: string, health: BrokerConnectionRecord['health']): Promise<void> {
     await rows('UPDATE broker_connection SET health = $2 WHERE id = $1 AND health <> $2', [id, health]);
   }

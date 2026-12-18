@@ -162,7 +162,6 @@ services:
       PIE_GATEWAY_URL: http://gateway:8080
       PIE_RISK_ENGINE_URL: http://risk-engine:8080
       PIE_ANALYTICS_URL: http://analytics:8001
-      PIE_ALLOWED_EMAILS: ${PIE_ALLOWED_EMAILS:-}
       PIE_ADMIN_EMAIL: ${PIE_ADMIN_EMAIL:-}
       TZ: Asia/Kolkata
     depends_on: { postgres: { condition: service_healthy } }
