@@ -73,6 +73,10 @@ public class AngelTokenService {
     private final Map<String, List<String>> spotTokenMap = new ConcurrentHashMap<>();
     private volatile LocalDate downloadedOn;
 
+    /** Sector indices, shares, commodity and currency futures that are only looked at: Angel One's name → contract. */
+    private final Map<String, AngelInstrument> lookedAt = new ConcurrentHashMap<>();
+    private static final Set<String> CUES = Set.of("CRUDEOIL", "GOLD", "USDINR");
+
     @PostConstruct
     public void loadMasterContract() {
         List<Map<String, Object>> data = loadFromClasspath();
@@ -132,12 +136,14 @@ public class AngelTokenService {
         symbolMap.clear();
         spotTokenMap.clear();
         futures.clear();
+        lookedAt.clear();
 
         for (Map<String, Object> item : data) {
             String instrument = Optional.ofNullable((String) item.get("instrumenttype")).orElse("");
             String exchSeg    = Optional.ofNullable((String) item.get("exch_seg")).orElse("");
             String token      = (String) item.get("token");
             if (token == null || token.isBlank()) continue;
+            keepToLookAt(item, instrument, exchSeg, token);
 
             // ── OPTION TOKENS (OPTIDX; NFO, or BFO for SENSEX) ─────────────
             if ("OPTIDX".equalsIgnoreCase(instrument) && isOptionSegment(exchSeg)) {
@@ -213,6 +219,26 @@ public class AngelTokenService {
         spotTokenMap.forEach((sym, tok) ->
                 log.info("📍 Spot token: {} → {}", sym, tok));
     }
+
+    private void keepToLookAt(Map<String, Object> item, String instrument, String exchSeg, String token) {
+        String symbol = Optional.ofNullable((String) item.get("symbol")).orElse(""), name = Optional.ofNullable((String) item.get("name")).orElse("");
+        boolean future = instrument.startsWith("FUT") && CUES.contains(name), gift = (symbol + " " + name).toUpperCase(Locale.ENGLISH).matches(".*GIFT.?NIFTY.*") && !instrument.startsWith("OPT");
+        if (!future && !gift && !("NSE".equals(exchSeg) && ("AMXIDX".equals(instrument) || symbol.endsWith("-EQ")))) return;
+        AngelInstrument it = new AngelInstrument();
+        it.setToken(token);
+        it.setName(name);
+        it.setSymbol(symbol);
+        it.setTradingSymbol(symbol);
+        it.setExchSeg(exchSeg);
+        if (future) {
+            try { it.setExpiryDate(LocalDate.parse((String) item.get("expiry"), EXPIRY)); } catch (Exception e) { return; }
+            if (it.getExpiryDate().isBefore(LocalDate.now(INDIA))) return;
+        }
+        lookedAt.merge(future ? name : gift ? "GIFT NIFTY" : symbol, it, (a, b) -> future && b.getExpiryDate().isBefore(a.getExpiryDate()) ? b : a);
+    }
+
+    /** "Nifty IT", "HDFCBANK-EQ", "CRUDEOIL" (the nearest future) or "GIFT NIFTY"; empty when Angel One does not list it. */
+    public Optional<AngelInstrument> toLookAt(String name) { return Optional.ofNullable(lookedAt.get(name)); }
 
     // ── PUBLIC API — all methods below are UNCHANGED (zero regression) ───────
 

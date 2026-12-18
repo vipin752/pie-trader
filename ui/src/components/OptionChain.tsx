@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { pieApi, type OptionChain as Chain } from '../services/pieApiClient';
-import { Card, Page, Stat } from './Look';
+import { Card, Chip, Page, Stat } from './Look';
 import { usePolling } from './TradingDesk';
 
 const REFRESH_MS = 15_000;
@@ -55,6 +55,7 @@ export const OptionChain: React.FC = () => {
       {error && <p role="alert" className={`text-sm ${BAD}`}>{error} {chain && 'The values below are the last ones received.'}</p>}
       {!chain && !error && <p className="text-sm">Loading prices from Angel One. This takes a few seconds…</p>}
       {chain && <Writers chain={chain} />}
+      {chain && <Gamma chain={chain} />}
       {chain && <Table key={`${chain.symbol}${chain.expiry}`} chain={chain} />}
     </Page>
   );
@@ -102,6 +103,32 @@ export const Writers: React.FC<{ chain: Chain }> = ({ chain }) => {
         </Card>
       )}
     </>
+  );
+};
+
+/** A model of what option sellers would have to trade when the index moves 1%. */
+export const Gamma: React.FC<{ chain: Chain }> = ({ chain }) => {
+  const g = chain.reading?.gamma;
+  if (!g) return null;
+  const near = Object.entries(g.strikes).map(([k, v]) => [Number(k), v] as const).sort((a, b) => Math.abs(a[0] - chain.spot) - Math.abs(b[0] - chain.spot)).slice(0, 21).sort((a, b) => a[0] - b[0]);
+  const most = Math.max(0.1, ...near.map(([, v]) => Math.abs(v)));
+  return (
+    <Card id="gamma-title" title="Gamma exposure (GEX)" aside={<Chip tone="warn">Model, not observed</Chip>}>
+      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <Stat label="All strikes shown" tone={tone(g.total)} note="crore rupees for a 1% move">{`${g.total > 0 ? '+' : ''}${g.total.toLocaleString('en-IN')}`}</Stat>
+        <Stat label="Changes sign at" note="if the index stood there">{g.flip === null ? 'Not within 3%' : count(g.flip)}</Stat>
+      </dl>
+      <div className="overflow-x-auto"><div className="grid min-w-[620px] gap-1" style={{ gridTemplateColumns: `repeat(${near.length}, minmax(0, 1fr))` }}>
+        {near.map(([k, v]) => (
+          <div key={k} title={`${count(k)}: ${v} crore`} className="text-center">
+            <div className="flex h-16 items-end">{v > 0 && <span className="w-full rounded-t-sm bg-up" style={{ height: `${(v / most) * 100}%` }} />}</div>
+            <div className="flex h-16 items-start border-t border-edge">{v < 0 && <span className="w-full rounded-b-sm bg-down" style={{ height: `${(-v / most) * 100}%` }} />}</div>
+            <span className="num text-[10px] text-soft">{k % 100 === 0 ? k : ''}</span>
+          </div>
+        ))}
+      </div></div>
+      <p className="text-xs text-soft">It assumes that dealers bought the calls and sold the puts. Nobody can see that, so read the shape and not the number. Above zero, such dealers would slow a move; below zero, they would push it.</p>
+    </Card>
   );
 };
 

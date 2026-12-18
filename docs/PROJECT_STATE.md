@@ -80,6 +80,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 | Six months of candles, the day's side, setups | Built. A fault that cut long answers was fixed on 18 December; not yet confirmed on a live market day |
 | Option Chain, all five indices, weekly and monthly | Working, opened on the owner's PC |
 | New look, market state on every page, honest decision words | Working in the browser test; not yet seen on the owner's PC |
+| Both charts, liquidity map, opening outlook, sectors, gamma exposure, journal, capital curve, weekly limit, other indices (watch), PIE Intelligence | Built on 19 December, tested against the stand-in; not yet on the owner's PC or a live day |
 | Trade cards, missed cards, past day | Built; not yet seen on a live market day |
 | Paper trading from setup to exit | Built; not yet seen on a live market day |
 | Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |
@@ -88,10 +89,11 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 
 ## Known gaps
 
-- Setups are found for **NIFTY only**. The other four indices have prices and an option chain, no setups.
+- Only **NIFTY** is traded. The other four indices show side and setups, watch only, until each has its own past-day test.
 - Other users have no live desk, even with their own broker.
 - All roles open the same pages. Which pages Developer and QA may open is not decided.
-- The GenAI repository is not connected to the website.
+- PIE Intelligence explains from stored facts. The separate GenAI repository is not connected, and no real model was tried yet.
+- GIFT NIFTY is not in Angel One's contract list, so there is no value for it.
 - News comes from newspaper feeds only; no Twitter, Telegram or WhatsApp.
 - No server yet: Oracle's free tier in Mumbai has no capacity. The domain is on registry hold.
 

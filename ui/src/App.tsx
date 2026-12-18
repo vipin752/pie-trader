@@ -5,6 +5,7 @@ import { checkSessionSoon, useSessionWatch, type SignedOut } from './services/se
 import { AngelOnePanel } from './components/AngelOnePanel';
 import { BrokerConnections } from './components/BrokerConnections';
 import { GlobalTooltip } from './components/GlobalTooltip';
+import { Intelligence } from './components/Intelligence';
 import { LoginView, rememberAccount } from './components/LoginView';
 import { MemberDashboard, MemberIntel, MemberOptionChain } from './components/MemberPages';
 import { OptionChain } from './components/OptionChain';
@@ -181,6 +182,7 @@ export default function App() {
         {activeTab === 'dashboard' && (owner ? <TradingDesk onSetupSaved={loadAccess} /> : <MemberDashboard live={access.hasFullAccess} />)}
         {activeTab === 'options' && (owner ? <OptionChain /> : <MemberOptionChain />)}
         {activeTab === 'intelligence' && (owner ? <MarketIntel /> : <MemberIntel />)}
+        {activeTab === 'ai' && owner && <Intelligence />}
         {activeTab === 'trades' && owner && <TradeManagement />}
         {activeTab === 'research' && owner && <Research />}
         {activeTab === 'capital' && owner && <CapitalAndRisk onSetupSaved={loadAccess} />}

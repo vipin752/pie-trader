@@ -118,6 +118,10 @@ public class TradeJournalService {
     public List<TradeJournalEntity> getJournalForSymbol(String symbol) {
         return journalRepo.findBySymbolOrderByRecordedAtDesc(symbol);
     }
+    /** {@code tradeId} is the order's id, as in {@link #saveEntry}. */
+    public void addCosts(String tradeId, int quantity, double firstStop, int play, double charges) {
+        journalRepo.addCosts(tradeId, quantity, firstStop, play, charges);
+    }
     public List<TradeJournalEntity> getOpenEntries() {
         return journalRepo.findByIsClosedFalseOrderByRecordedAtDesc();
     }

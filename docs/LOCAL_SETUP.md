@@ -395,8 +395,14 @@ No strike is set anywhere. The 20 strikes on each side of the live index price a
 followed and move with it; any other listed one is added when it is asked for:
 `GET /api/broker/strikes?symbol=SENSEX`, then
 `GET /api/broker/option?symbol=SENSEX&strike=80100CE`.
- Trade plans
-still come only for the indices in Python's `PIE_INDICES`, which is `NIFTY`.
+ Setups are
+looked for on all five indices (`PIE_INDICES`); only NIFTY is traded, the others are watch only.
+
+### A model for PIE Intelligence (optional)
+
+The page answers by fixed rules. For answers in free words, install Ollama from ollama.com and run
+`ollama pull llama3.2:3b` once. The page finds it by itself; nothing leaves the computer.
+`PIE_AI_MODEL` in `ui/.env` chooses another one.
 
 ### Look into the database
 

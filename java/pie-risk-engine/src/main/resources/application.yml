@@ -53,6 +53,7 @@ pie:
     small-amount-below: 100000    # approved amount, not the broker balance
     small-amount-daily-loss-pct: 10
     daily-loss-pct: 5
+    weekly-loss-pct: 5            # as in rules.toml: 10,000 of 2 lakh; reached, the next trade is on Monday
 
 server:
   port: ${PIE_RISK_PORT:8081}

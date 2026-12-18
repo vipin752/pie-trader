@@ -25,6 +25,15 @@ public interface TradeJournalRepository extends JpaRepository<TradeJournalEntity
     @Query("SELECT j FROM TradeJournalEntity j WHERE j.isClosed = true AND j.exitAt >= :since ORDER BY j.exitAt DESC")
     List<TradeJournalEntity> findClosedSince(@Param("since") Long since);
 
+    /** The newest closed trades, newest first. */
+    @Query("SELECT j FROM TradeJournalEntity j WHERE j.isClosed = true AND j.pnl IS NOT NULL AND j.mode = 'PAPER' ORDER BY j.exitAt DESC LIMIT 500")
+    List<TradeJournalEntity> findClosedOnPaper();
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE TradeJournalEntity j SET j.quantity = :quantity, j.firstStop = :stop, j.play = :play, j.charges = :charges WHERE j.tradeId = :tradeId")
+    int addCosts(@Param("tradeId") String tradeId, @Param("quantity") int quantity, @Param("stop") double stop, @Param("play") int play, @Param("charges") double charges);
+
     /**
      * Find open entries for symbol, newest first.
      * Caller takes first() and closes it — avoids invalid JPQL LIMIT/ORDER BY in UPDATE.

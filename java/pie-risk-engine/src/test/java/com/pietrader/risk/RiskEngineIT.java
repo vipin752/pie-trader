@@ -255,6 +255,24 @@ class RiskEngineIT {
     }
 
     @Test
+    void a_lost_week_ends_on_monday() {
+        String id = client(200_000); // 10,000 a day and a week
+        for (int day = 0; day < 2; day++) { // Wednesday and Thursday
+            var c = good(id, TEN.plusDays(day));
+            assertThat(engine.approve(c).allowed()).isTrue();
+            engine.close(c.tradeId(), inr(day == 0 ? -6_000 : -3_000), TEN.plusDays(day).plusMinutes(10));
+        }
+        var friday = TEN.plusDays(2);
+        refused(good(id, friday), "only ₹1000 of this week's ₹10000");
+        assertThat(engine.today(id, friday).orElseThrow().realisedInWeekInr()).isEqualByComparingTo("-9000");
+        var small = trade(id, 6, 2, 6, friday); // loses ₹780
+        assertThat(engine.approve(small).allowed()).isTrue();
+        engine.close(small.tradeId(), inr(-1_100), friday.plusMinutes(10));
+        refused(good(id, friday.plusHours(2)), "Weekly loss limit of ₹10000 reached. No more trades until Monday");
+        assertThat(engine.approve(good(id, TEN.plusDays(5))).allowed()).as("Monday").isTrue();
+    }
+
+    @Test
     void a_profit_does_not_raise_what_may_be_lost() {
         String id = client(40_000);
         var win = good(id, TEN);

@@ -643,6 +643,17 @@ def test_a_confirmed_setup_becomes_a_plan(store):
     assert card["targets"]["3"] == pytest.approx(plan["entry"] + 3 * (plan["entry"] - plan["stop"]), abs=0.01)
 
 
+def test_an_index_that_is_only_watched_is_never_bought(store):
+    plans, now = [], T + dt.timedelta(microseconds=uuid.uuid4().int % 900000)
+    svc = Intelligence("NIFTY", store, plans.append, clock=lambda: T, trades=False)
+    svc.traded_in.clear()
+    svc.book = ready(25990, 26010)
+    s = setup(entry=26010.0, stop=25988.0, at=now)
+    svc._found(s)
+    card = {c["id"]: c["card"] for c in store.cards("NIFTY", now.date())}[s.id]
+    assert plans == [] and not card["traded"] and card["option"] == "25950 CE" and card["reason"].startswith("Watch only")
+
+
 def test_news_and_fii_futures_are_saved(store):
     from pie_trader.live.news import Headline
     h = Headline("https://a.in/" + uuid.uuid4().hex, "Mint", "RBI keeps rates", dt.datetime(2099, 1, 1), ["RBI"])

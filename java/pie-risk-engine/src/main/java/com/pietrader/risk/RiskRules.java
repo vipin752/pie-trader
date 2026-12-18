@@ -41,7 +41,8 @@ public record RiskRules(
     @NotEmpty List<Session> sessions,
     @Positive BigDecimal smallAmountBelow,
     @Positive BigDecimal smallAmountDailyLossPct,
-    @Positive BigDecimal dailyLossPct
+    @Positive BigDecimal dailyLossPct,
+    @Positive BigDecimal weeklyLossPct
 ) {
     /** New trades from {@code from} until just before {@code to}; one trade per index in each. */
     public record Session(LocalTime from, LocalTime to) {}
@@ -60,6 +61,11 @@ public record RiskRules(
     /** The fewest lots a client trades, and what an automatic trade uses. */
     public int lotsFor(BigDecimal approvedInr) {
         return approvedInr.compareTo(largeAmountFrom) < 0 ? minLots : largeAmountMinLots;
+    }
+
+    /** Most a client may lose from Monday to Friday; never less than one day's limit, which would otherwise mean nothing. */
+    public BigDecimal weeklyLossLimit(BigDecimal approvedInr) {
+        return approvedInr.multiply(weeklyLossPct).divide(BigDecimal.valueOf(100), 0, RoundingMode.FLOOR).max(dailyLossLimit(approvedInr));
     }
 
     /** Most a client may lose in a day, from the amount they approved and nothing else. */

@@ -101,6 +101,7 @@ export interface PlayCard {
     reason: string;
     valid_until: string;
     option?: string;
+    expiry?: string;
     entry?: number;
     stop?: number;
     play?: number;
@@ -141,13 +142,50 @@ export interface Desk {
   moneyState: 'READY' | 'NOT_APPROVED' | 'UNKNOWN';
   money: {
     approved: number; booked: number; open: number; lossLimit: number; canStillLose: number;
-    trades: number; maxTrades: number; lots: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
+    trades: number; maxTrades: number; lots: number; weekLossLimit?: number; week?: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
   } | null;
   positions: { symbol: string; option: string; quantity: number; bought: number; entry: number; price: number; stop: number; target: number; play: number; pnl: number; since: number }[];
   /** How far the past prices are on their way to the intelligence engine; null before the first login. */
   pastPrices?: { state: 'LOADING' | 'SENT' | 'FAILED'; candles: number; problem: string | null } | null;
   closedToday: { symbol: string; option: string | null; entry: number | null; exit: number | null; pnl: number | null; reason: string | null; at: number | null }[];
 }
+/** [minute, open, high, low, close] */
+export type Bar = [string, number, number, number, number];
+export interface Level { name: string; price: number; side: 'BSL' | 'SSL' | null; state: 'OPEN' | 'SWEPT' | 'TESTING' | 'BROKEN' | 'REFERENCE'; at?: string }
+/** From pie_trader/live/liquidity.py: both charts of a trade, and the liquidity map. */
+export interface Charts {
+  error?: string;
+  symbol: string; day: string; at: string; price: number;
+  levels: Level[];
+  pools: { side: 'BSL' | 'SSL'; price: number; touches: number; equal: boolean; since: string }[];
+  zones: { kind: string; side: 'CE' | 'PE'; top: number; bottom: number; state: string; since: string }[];
+  events: { at: string; kind: string; side: 'CE' | 'PE'; level: number; displacement: boolean }[];
+  range: { low: number; high: number; middle: number; where: 'DISCOUNT' | 'PREMIUM'; ote_calls: [number, number]; ote_puts: [number, number] } | null;
+  structure: Record<'15' | '5', string>;
+  targets: Record<'CE' | 'PE', number[]>;
+  index: Bar[];
+  option: { name: string; expiry: string; candles: Bar[] } | null;
+  options: string[];
+  checks: { name: string; state: 'LIVE' | 'PASS' | 'STALE' | 'HISTORICAL' | 'MISSING' | 'FAIL'; note: string | null }[];
+  both: boolean;
+}
+export interface Outlook {
+  error?: string;
+  day: string; finished: boolean; close: number; change_pct: number; place_pct: number;
+  measured: { days: number; period: string; opens_higher: number; rises_after_open: number; closes_higher: number } | null;
+}
+interface WideValue { name: string; price: number | null; changePct: number | null; note: string | null }
+export interface Wide {
+  readAt: number; sectors: WideValue[]; cues: WideValue[];
+  shares: { up: number; down: number; same: number; counted: number; asked: number; best: WideValue[]; worst: WideValue[] };
+}
+export interface Journal {
+  summary: { trades: number; won: number; lost: number; gross: number; charges: number; net: number; winRate: number | null; average: number | null; averageR: number | null; profitFactor: number | null; largestFall: number };
+  curve: { at: number; total: number }[];
+  trades: { symbol: string; option: string | null; lots: number | null; play: number | null; byHand: boolean; entry: number | null; stop: number | null; exit: number | null; reason: string | null; openedAt: number; closedAt: number; gross: number; charges: number | null; net: number; r: number | null }[];
+}
+export interface AiAnswer { text: string; from: 'MODEL' | 'RULES'; model: string | null; facts: string[]; note: string | null }
+
 export interface TodaysPlays {
   view?: MarketView;
   symbol: string;
@@ -180,6 +218,7 @@ export interface OptionChain {
     helps: 'CE' | 'PE' | null;
     today_helps: 'CE' | 'PE' | null;
     change_known: boolean;
+    gamma?: { total: number; flip: number | null; strikes: Record<string, number> } | null;
   } | null;
 }
 export interface Funds { net: number; cash: number; used: number }
@@ -355,6 +394,14 @@ export const pieApi = {
   getMarketNews: () => apiRequest<MarketNews>('/api/broker/news'),
   getPastDay: (day: string, strike: string, type: 'CE' | 'PE') =>
     apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),
+  getCharts: (symbol: string, option?: string, expiry?: string, until?: string) =>
+    apiRequest<Charts>(`/api/broker/charts?${new URLSearchParams({ symbol, ...(option && { option }), ...(expiry && { expiry }), ...(until && { until }) })}`),
+  getOutlook: () => apiRequest<Outlook>('/api/broker/outlook'),
+  getWatched: () => apiRequest<TodaysPlays[]>('/api/broker/watched'),
+  getWide: () => apiRequest<Wide>('/api/broker/wide'),
+  getJournal: () => apiRequest<Journal>('/api/broker/journal'),
+  getAi: () => apiRequest<{ model: string | null }>('/api/broker/ai'),
+  askAi: (question: string) => apiRequest<AiAnswer>('/api/broker/ai', { method: 'POST', body: JSON.stringify({ question }) }),
   getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),
   getDelayedDay: () => apiRequest<DelayedDay>('/api/market/delayed'),
   getMissedTrades: () => apiRequest<Missed>('/api/broker/missed'),

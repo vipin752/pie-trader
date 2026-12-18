@@ -136,6 +136,17 @@ public class RiskEngineService {
             }
         }
 
+        BigDecimal weekLimit = rules.weeklyLossLimit(approved);
+        BigDecimal week = realisedInWeek(c.clientId(), c.now());
+        if (week.compareTo(weekLimit.negate()) <= 0) {
+            why.add("Weekly loss limit of ₹%.0f reached. No more trades until Monday.".formatted(weekLimit));
+        } else {
+            BigDecimal left = weekLimit.add(week.min(BigDecimal.ZERO)).subtract(sum(open, RiskTradeEntity::getRiskInr));
+            if (week.signum() < 0 && c.risk().compareTo(left) > 0) {
+                why.add("This trade could lose ₹%.0f, but only ₹%.0f of this week's ₹%.0f limit is left.".formatted(c.risk(), left.max(BigDecimal.ZERO), weekLimit));
+            }
+        }
+
         if (trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.clientId(), dayStart, dayEnd) >= client.maxTrades(rules.maxTradesPerDay())) {
             why.add("%d trades already taken today.".formatted(client.maxTrades(rules.maxTradesPerDay())));
         }
@@ -145,6 +156,11 @@ public class RiskEngineService {
         }
         Optional.ofNullable(coolingDown(closedToday, c.now()).get(c.underlying()))
             .ifPresent(minutes -> why.add("Cooling down after a loss on %s: %d min left.".formatted(c.underlying(), minutes)));
+    }
+
+    private BigDecimal realisedInWeek(String clientId, LocalDateTime now) {
+        LocalDateTime monday = now.toLocalDate().with(java.time.DayOfWeek.MONDAY).atStartOfDay();
+        return sum(trades.findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(clientId, monday, monday.plusDays(7)), RiskTradeEntity::getPnlInr);
     }
 
     /** Minutes left per index after a loss on it. */
@@ -160,7 +176,7 @@ public class RiskEngineService {
     public record Today(BigDecimal approvedInr, BigDecimal dailyLossLimitInr, BigDecimal realisedInr, BigDecimal openRiskInr,
                         int trades, int maxTrades, int lots,
                         BigDecimal tenLotsFromInr, BigDecimal tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes,
-                        TradingStyle style) {}
+                        TradingStyle style, BigDecimal weeklyLossLimitInr, BigDecimal realisedInWeekInr) {}
 
     @Transactional(readOnly = true)
     public Optional<Today> today(String clientId, LocalDateTime now) {
@@ -172,7 +188,7 @@ public class RiskEngineService {
                 sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
                 a.maxTrades(rules.maxTradesPerDay()), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now),
-                a.getStyle());
+                a.getStyle(), rules.weeklyLossLimit(a.getApprovedInr()), realisedInWeek(clientId, now));
         });
     }
 

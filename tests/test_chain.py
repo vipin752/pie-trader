@@ -1,6 +1,7 @@
 """Figures from NSE's own chain for NIFTY, 18 December 2026, expiry 22 December."""
 import datetime as dt
 
+from pie_trader.auto.options import OptionContract, bs_exact
 from pie_trader.live.chain import read_chain
 
 NSE = {  # strike: (call price, call contracts, put price, put contracts)
@@ -36,3 +37,16 @@ def test_missing_sides_and_prices_do_not_break_it():
     r = read_chain("NIFTY", 65, 25728.55, dt.date(2026, 12, 22), dt.datetime(2026, 12, 18, 15, 30),
                    [{"strike": 25700, "call": None, "put": {"price": 0, "oi": 0, "volume": 0}}], {})
     assert r["max_pain"] is None and r["put_call_ratio"] is None and r["helps"] is None
+
+
+def test_gamma_exposure_is_signed_by_side_and_changes_sign_between_them():
+    spot, expiry, at = 25728.55, dt.date(2026, 12, 22), dt.datetime(2026, 12, 18, 15, 30)
+    price = lambda k, opt: {"price": bs_exact(spot, OptionContract("NIFTY", expiry, k, opt), at, 0.12), "volume": 65}
+    # Puts are held below the market, calls above it.
+    rows = [{"strike": k, "call": {**price(k, "CE"), "oi": 65 * (100 if k > spot else 1)}, "put": {**price(k, "PE"), "oi": 65 * (1 if k > spot else 100)}} for k in range(25300, 26151, 50)]
+    g = read_chain("NIFTY", 65, spot, expiry, at, rows, {})["gamma"]
+    assert all((v < 0) == (k < spot) for k, v in g["strikes"].items() if v) and abs(g["total"] - sum(g["strikes"].values())) < 1
+    assert 25600 < g["flip"] < 25850
+    only_puts = [{"strike": r["strike"], "call": None, "put": r["put"]} for r in rows]
+    assert read_chain("NIFTY", 65, spot, expiry, at, only_puts, {})["gamma"]["flip"] is None
+    assert read_chain("NIFTY", 65, spot, expiry, at, [], {})["gamma"] is None

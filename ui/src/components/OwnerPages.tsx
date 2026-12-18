@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { pieApi } from '../services/pieApiClient';
+import { LiquidityMap } from './Charts';
+import { Performance } from './Journal';
 import { Card, Page, Stat } from './Look';
+import { MarketAround, OpeningOutlook } from './Market';
 import { MarketNews } from './MarketNews';
 import { PastDay } from './PastDay';
 import { PastSetups } from './PlayCards';
@@ -17,6 +20,9 @@ export const MarketIntel: React.FC = () => {
     <Page title="Market intel">
       {plays.error && <p role="alert" className="text-sm text-down">{plays.error}</p>}
       <Side today={plays.value} waiting={noCandles(desk.value)} />
+      <OpeningOutlook />
+      <LiquidityMap />
+      <MarketAround />
       <MarketNews />
     </Page>
   );
@@ -44,6 +50,7 @@ export const CapitalAndRisk: React.FC<{ onSetupSaved: () => Promise<void> | void
           <p className="text-soft">This is your broker’s money, not the approved paper amount. Paper trades never touch it.</p>
         </Card>
       </div>
+      <Performance />
       {setup && <TradingSetupDialog onClose={() => setSetup(false)} onSaved={async () => { setSetup(false); await Promise.all([desk.again(), onSetupSaved()]); }} />}
     </Page>
   );

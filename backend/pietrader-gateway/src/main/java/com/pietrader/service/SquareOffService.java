@@ -39,6 +39,8 @@ public class SquareOffService {
             double pnl  = p.getBookedPnl() + (exit - p.getEntryPrice()) * p.getQuantity();
             positionManager.closePosition(symbol, exit, reason, pnl);
             journal.recordExit(symbol, exit, reason, pnl);
+            int booked = (int) stepsOf(p).stream().limit(p.getStepsDone()).filter(s -> s.lots() > 0).count();
+            journal.recordCosts(p, pnl, booked + 1);
             alertProducer.warn("SQUAREOFF", symbol + " closed → " + reason + " pnl=₹" + String.format("%.2f", pnl));
         } else {
             alertProducer.critical("SQUAREOFF_FAILED", symbol + " exit FAILED: " + resp.getErrorMessage());

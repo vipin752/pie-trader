@@ -1,6 +1,8 @@
-import React from 'react';
-import type { Desk, PlayCard, TodaysPlays } from '../services/pieApiClient';
+import React, { useState } from 'react';
+import { pieApi, type Desk, type PlayCard, type TodaysPlays } from '../services/pieApiClient';
+import { TwoCharts, type Line } from './Charts';
 import { Card as Box, Chip, Stat } from './Look';
+import { usePolling } from './TradingDesk';
 
 const EVIDENCE: [string, string][] = [
   ['order_block_15m', '15-minute order block'],
@@ -35,6 +37,30 @@ export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string; wai
   </section>
 );
 
+/** The indices PIE Trader does not trade yet: their side and setups, to look at. */
+export const WatchedIndices: React.FC = () => {
+  const { value, error } = usePolling(pieApi.getWatched, true, 15_000);
+  return (
+    <section aria-label="Other indices" className="space-y-4 text-sm">
+      <p className="card border-warn/50 p-4"><strong>Watch only.</strong> The same rules run on these indices, but they are not tested on their past days yet, so PIE Trader never buys them by itself.</p>
+      {error && !value && <p role="alert" className="text-down">{error}</p>}
+      {value?.map((w) => {
+        const side = w.view?.side;
+        return (
+          <div key={w.symbol} className="space-y-3">
+            <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+              <h3 className="text-base font-bold">{w.symbol}</h3>
+              <span className="text-soft">{w.view?.day ? `${new Date(`${w.view.day}T00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, ${w.cards.length} setups` : 'No prices yet'}</span>
+              <Chip tone={side === 'CE' ? 'up' : side === 'PE' ? 'down' : 'soft'}>{side === 'CE' ? '▲ Bullish' : side === 'PE' ? '▼ Bearish' : 'No clear side'}</Chip>
+            </div>
+            {w.cards.map((c) => <Card key={c.id} c={c} symbol={w.symbol} filled={false} />)}
+          </div>
+        );
+      })}
+    </section>
+  );
+};
+
 /** What the same rules found in the past prices. */
 export const PastSetups: React.FC<{ today: TodaysPlays | null; error: string }> = ({ today, error }) => (
   <Box id="setups-title" title="Last setups in the past prices">
@@ -61,13 +87,20 @@ export const PastSetups: React.FC<{ today: TodaysPlays | null; error: string }> 
   </Box>
 );
 
+const planLines = ({ entry, stop, targets }: PlayCard['card']): Line[] => [
+  ...(entry ? [{ name: 'Entry', price: entry, tone: 'accent' as const }] : []),
+  ...(stop ? [{ name: 'Stop', price: stop, tone: 'down' as const }] : []),
+  ...Object.entries(targets ?? {}).map(([n, price]) => ({ name: `1:${n}`, price, tone: 'up' as const })),
+];
+
 function ending({ plays, outcome }: NonNullable<TodaysPlays['past']>[number]): string {
   const hit = plays.filter((n) => outcome[n]?.hit).at(-1);
   const r = outcome[hit ?? plays[0] ?? 3]?.r ?? 0;
   return hit ? `1:${hit} reached` : r > 0 ? `ended early, +${r}R` : r < 0 ? `stopped, ${r}R` : 'ended at the buying price';
 }
 
-const Card: React.FC<{ c: PlayCard; filled: boolean }> = ({ c, filled }) => {
+const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, filled, symbol = 'NIFTY' }) => {
+  const [charts, setCharts] = useState(false);
   const { card, detail } = c;
   const past = card.probability;
   const known = EVIDENCE.filter(([key]) => detail.evidence[key] != null).length;
@@ -81,7 +114,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean }> = ({ c, filled }) => {
             {card.play && <Chip tone="accent">1:{card.play} plan</Chip>}
             <Chip tone={filled ? 'up' : !card.traded ? 'soft' : over ? 'warn' : 'accent'}>{filled ? 'Filled on paper' : !card.traded ? 'Rejected' : over ? `Expired at ${time(card.valid_until)}` : `Candidate until ${time(card.valid_until)}`}</Chip>
           </div>
-          <h3 className="text-lg font-bold">{card.option ? `NIFTY ${card.option}` : `NIFTY ${c.side === 'CE' ? 'call' : 'put'} setup`}</h3>
+          <h3 className="text-lg font-bold">{card.option ? `${symbol} ${card.option}` : `${symbol} ${c.side === 'CE' ? 'call' : 'put'} setup`}</h3>
           <p className="text-xs text-soft">Found at {time(c.found_at)}</p>
         </div>
         <dl className="sm:text-right"><Stat label="Evidence score" note={detail.coverage != null ? `${detail.coverage}% of the evidence known` : `${known} of ${EVIDENCE.length} checks known`}>{c.score}/100</Stat></dl>
@@ -89,7 +122,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean }> = ({ c, filled }) => {
       {!card.traded && <p>Why not: {card.reason}</p>}
       {card.entry && card.stop && (
         <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 sm:grid-cols-5">
-          <Stat label="Entry">{rupees(card.entry)}</Stat><Stat label="Stop" tone="text-down">{rupees(card.stop)}</Stat>
+          <Stat label="Entry">{rupees(card.entry)}</Stat><Stat label="Stop" tone="text-down" note={`${(((card.entry - card.stop) / card.entry) * 100).toFixed(1)}%, ${rupees(card.entry - card.stop)} a unit`}>{rupees(card.stop)}</Stat>
           {Object.entries(card.targets ?? {}).map(([n, at]) => <Stat key={n} label={`Target 1:${n}`} tone="text-up">{rupees(at)}</Stat>)}
         </dl>
       )}
@@ -131,6 +164,8 @@ const Card: React.FC<{ c: PlayCard; filled: boolean }> = ({ c, filled }) => {
           {detail.context.vix == null ? 'not known' : `${detail.context.vix.toFixed(2)} (${detail.context.mood})`}
         </p>
       )}
+      <button type="button" aria-expanded={charts} onClick={() => setCharts((v) => !v)} className="min-h-[44px] rounded-lg border border-edge px-4 font-semibold cursor-pointer hover:bg-raised">{charts ? 'Hide the charts' : 'Show both charts of this moment'}</button>
+      {charts && <TwoCharts symbol={symbol} option={card.option} expiry={card.expiry} until={c.found_at.slice(0, 19)} plan={planLines(card)} />}
       <ul className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
         {EVIDENCE.map(([key, label]) => {
           const v = detail.evidence[key];

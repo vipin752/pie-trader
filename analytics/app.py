@@ -37,7 +37,7 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 from threading import Thread
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -334,6 +334,33 @@ def plays(symbol: str):
 def chain_read(chain: dict):
     """Volatility, delta and where option writers sit, for a chain the gateway fetched."""
     return chart.read_chain(chain)
+
+
+@app.get("/watched")
+def watched():
+    """Side and setups of the indices that PIE Trader does not trade."""
+    result = chart.watched()
+    if result is None:
+        raise HTTPException(status_code=503, detail="The chart engine is not ready")
+    return result
+
+
+@app.get("/charts/{symbol}")
+def charts(symbol: str, option: Optional[str] = Query(default=None, pattern=r"^\d{3,6} (CE|PE)$"), expiry: Optional[date] = None, until: Optional[datetime] = None):
+    """The index chart, the option chart and the liquidity map; as they were at `until`, when it is given."""
+    result = chart.charts(symbol, option, expiry, until)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
+
+
+@app.get("/outlook/{symbol}")
+def next_opening(symbol: str):
+    """How the last day closed, and how often the next one opened higher after such a close."""
+    result = chart.outlook(symbol)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
 
 
 @app.get("/news")

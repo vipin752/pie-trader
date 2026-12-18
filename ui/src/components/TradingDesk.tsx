@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { pieApi, type Desk, type LivePrices, type Market, type MarketView, type TodaysPlays } from '../services/pieApiClient';
+import { TwoCharts } from './Charts';
 import { AngelOnePanel } from './AngelOnePanel';
 import { Dialog } from './Dialog';
 import { Card, Chip, Page, Stat, Tabs } from './Look';
+import { TradeJournal } from './Journal';
 import { ManualOrder } from './ManualOrder';
 import { MissedTrades } from './MissedTrades';
-import { PlayCards } from './PlayCards';
+import { PlayCards, WatchedIndices } from './PlayCards';
 import { TradingSetupDialog } from './TradingSetup';
 
 const REFRESH_MS = 5_000;
@@ -52,7 +54,7 @@ export const TradingDesk: React.FC<{ onSetupSaved: () => Promise<void> | void }>
   const prices = usePolling(pieApi.getLivePrices, connected);
   const plays = usePolling(pieApi.getTodaysPlays, true);
   const [setup, setSetup] = useState<'auto' | 'open' | 'closed'>('auto');
-  const [tab, setTab] = useState<'top' | 'active' | 'missed'>('top');
+  const [tab, setTab] = useState<'top' | 'charts' | 'active' | 'missed' | 'others'>('top');
   const notSet = desk.value?.moneyState === 'NOT_APPROVED';
 
   return (
@@ -74,12 +76,16 @@ export const TradingDesk: React.FC<{ onSetupSaved: () => Promise<void> | void }>
             tabs={[
               { id: 'top', name: 'Top opportunities', count: plays.value?.cards.length },
               { id: 'active', name: 'Active trades', count: desk.value?.positions.length },
+              { id: 'charts', name: 'Both charts' },
               { id: 'missed', name: 'Missed' },
+              { id: 'others', name: 'Other indices' },
             ]}
           >
             {tab === 'top' && <PlayCards today={plays.value} error={plays.error} waiting={noCandles(desk.value)} open={desk.value?.positions ?? []} />}
             {tab === 'active' && desk.value && <Positions desk={desk.value} onClosed={desk.again} />}
+            {tab === 'charts' && <TwoCharts />}
             {tab === 'missed' && <MissedTrades ready={Boolean(plays.value?.last_candle)} />}
+            {tab === 'others' && <WatchedIndices />}
           </Tabs>
         </div>
         {desk.value && <Money desk={desk.value} onSetup={() => setSetup('open')} />}
@@ -101,15 +107,16 @@ export const TradingDesk: React.FC<{ onSetupSaved: () => Promise<void> | void }>
 export const TradeManagement: React.FC = () => {
   const desk = usePolling(pieApi.getDesk, true);
   const plays = usePolling(pieApi.getTodaysPlays, true);
-  const [tab, setTab] = useState<'open' | 'missed' | 'hand'>('open');
+  const [tab, setTab] = useState<'open' | 'journal' | 'missed' | 'hand'>('open');
   return (
     <Page title="Trade management">
       {desk.error && <p role="alert" className="text-sm text-down">{desk.error}</p>}
       <Tabs
         label="Trade management" active={tab} onSelect={setTab}
-        tabs={[{ id: 'open', name: 'Open positions', count: desk.value?.positions.length }, { id: 'missed', name: 'Missed and refused' }, { id: 'hand', name: 'Order by hand' }]}
+        tabs={[{ id: 'open', name: 'Open positions', count: desk.value?.positions.length }, { id: 'journal', name: 'Journal' }, { id: 'missed', name: 'Missed and refused' }, { id: 'hand', name: 'Order by hand' }]}
       >
         {tab === 'open' && (desk.value ? <Positions desk={desk.value} onClosed={desk.again} /> : !desk.error && <p className="text-sm">Loading…</p>)}
+        {tab === 'journal' && <TradeJournal />}
         {tab === 'missed' && (plays.value?.last_candle ? <MissedTrades ready /> : <p className="card p-4 sm:p-5 text-sm">{plays.error || noCandles(desk.value)}</p>)}
         {tab === 'hand' && <ManualOrder closed={desk.value?.market && desk.value.market.state !== 'LIVE' ? desk.value.market.note ?? 'Prices are not live.' : ''} />}
       </Tabs>
@@ -211,6 +218,7 @@ export const Money: React.FC<{ desk: Desk; onSetup: () => void; title?: string }
     ['Open trades', <span className={tone(m.open)}>{signed(m.open)}</span>],
     ['Daily loss limit', rupees(m.lossLimit)],
     ['Can still lose', rupees(m.canStillLose)],
+    ...(m.weekLossLimit ? [['Lost this week', `${rupees(Math.max(0, -(m.week ?? 0)))} of ${rupees(m.weekLossLimit)}`] as [string, React.ReactNode]] : []),
     ['Trades today', `${m.trades} of ${m.maxTrades}`],
     ['Lots a trade', m.lots],
     ['Style', m.scalping ? 'scalping' : 'full plan'],

@@ -36,7 +36,7 @@ class DeskServiceTest {
     }
 
     private static RiskEngineClient.Today today(double realised, double openRisk) {
-        return new RiskEngineClient.Today(200_000, 10_000, realised, openRisk, 1, 2, 6, 300_000, 200_000, Map.of(), "SCALP");
+        return new RiskEngineClient.Today(200_000, 10_000, realised, openRisk, 1, 2, 6, 300_000, 200_000, Map.of(), "SCALP", 10_000, Math.min(0, realised));
     }
 
     private TradeState bought(double price) {
@@ -56,6 +56,12 @@ class DeskServiceTest {
         assertThat(desk.today().money().canStillLose()).isEqualTo(3_500);
         when(risk.todayIfApproved()).thenReturn(Optional.of(today(-11_000, 0)));
         assertThat(desk.today().money().canStillLose()).isZero();
+    }
+
+    @Test
+    void theWeekCanLeaveLessThanTheDay() {
+        when(risk.todayIfApproved()).thenReturn(Optional.of(new RiskEngineClient.Today(200_000, 10_000, 0, 0, 0, 2, 6, 300_000, 200_000, Map.of(), "FULL", 10_000, -8_500)));
+        assertThat(desk.today().money().canStillLose()).isEqualTo(1_500);
     }
 
     @Test

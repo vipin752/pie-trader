@@ -21,6 +21,7 @@ export type PrimaryWorkspaceTab =
   | 'options'
   | 'intelligence'
   | 'trades'
+  | 'ai'
   | 'capital'
   | 'research'
   | 'brokers'

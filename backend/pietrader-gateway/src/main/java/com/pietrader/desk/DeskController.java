@@ -14,10 +14,17 @@ import lombok.RequiredArgsConstructor;
 public class DeskController {
 
     private final DeskService desk;
+    private final JournalService journal;
 
     @GetMapping("/api/desk")
     @Operation(summary = "The trading day on one screen: broker, money, open positions, closed trades")
     public DeskService.Desk today() {
         return desk.today();
+    }
+
+    @GetMapping("/api/desk/journal")
+    @Operation(summary = "Closed paper trades after charges, and what they add up to")
+    public JournalService.Journal journal() {
+        return journal.read();
     }
 }

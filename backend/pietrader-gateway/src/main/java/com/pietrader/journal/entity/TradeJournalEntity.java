@@ -48,6 +48,12 @@ public class TradeJournalEntity {
     @Column(name = "session_phase", length = 30)                private String  sessionPhase;
     @Column(name = "fear_index")                                private Double  fearIndex;
 
+    /** Units bought, the first stop, the play (3, 6, 10), and an estimate of what the trade cost in charges. Null in old rows. */
+    @Column(name = "quantity")                                  private Integer quantity;
+    @Column(name = "first_stop")                                private Double  firstStop;
+    @Column(name = "play")                                      private Integer play;
+    @Column(name = "charges")                                   private Double  charges;
+
     @Column(name = "is_closed")                                 private Boolean isClosed = false;
     @Column(name = "recorded_at", nullable = false)             private Long    recordedAt;
     @Column(name = "exit_at")                                   private Long    exitAt;

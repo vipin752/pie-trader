@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
+import { BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
 import type { PrimaryWorkspaceTab, UserSession } from '../types/pie';
 
 interface WorkspaceShellProps {
@@ -21,6 +21,7 @@ const NAV: { id: PrimaryWorkspaceTab; label: string; mobileLabel: string; ownerO
   { id: 'dashboard', label: 'Trading Desk', mobileLabel: 'Desk', icon: LayoutDashboard },
   { id: 'intelligence', label: 'Market Intel', mobileLabel: 'Market', icon: Globe2 },
   { id: 'options', label: 'Options Intel', mobileLabel: 'Options', icon: Layers },
+  { id: 'ai', label: 'PIE Intelligence', mobileLabel: 'PIE AI', ownerOnly: true, icon: BrainCircuit },
   { id: 'trades', label: 'Trade Management', mobileLabel: 'Trades', ownerOnly: true, icon: ListChecks },
   { id: 'capital', label: 'Capital & Risk', mobileLabel: 'Risk', ownerOnly: true, icon: ShieldAlert },
   { id: 'research', label: 'Research & Replay', mobileLabel: 'Research', ownerOnly: true, icon: History },
@@ -41,6 +42,8 @@ const Mark: React.FC = () => <span className="flex h-8 w-8 shrink-0 items-center
 
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogout, isDark, onToggleTheme, activeTab, onSelectTab, isOwner, homeTab, status, children }) => {
   const nav = NAV.filter((item) => isOwner || !item.ownerOnly);
+  // Four places in the phone's bar; the rest is under More.
+  const bar = nav.filter((item) => item.id !== 'ai').slice(0, 4);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [folded, setFolded] = useState(wasFolded);
   useEffect(() => {
@@ -146,7 +149,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
 
       {/* Mobile Fixed Bottom Tab Bar (56px height, ergonomic thumb-zone) */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe bg-rail/95 backdrop-blur-md border-t border-line grid grid-cols-5">
-        {nav.slice(0, 4).map((item) => {
+        {bar.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -170,7 +173,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
           type="button"
           onClick={() => setMobileSheetOpen(true)}
           className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
-            !nav.slice(0, 4).some((item) => item.id === activeTab)
+            !bar.some((item) => item.id === activeTab)
               ? 'text-accent font-semibold'
               : 'text-soft'
           }`}

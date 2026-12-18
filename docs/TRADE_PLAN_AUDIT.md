@@ -24,7 +24,7 @@ unit for charges). It earns more when 1:3 is reached and less when the price tur
 | Expiry day only 1:10 | Implemented, tested | Risk Engine |
 | More lots only with an emailed code | Implemented, tested | One approval fits one order |
 | Daily loss, trades a day, losses in a row, waiting after a loss | Implemented, tested | Risk Engine |
-| **Weekly loss limit** | **Missing** | `rules.toml` has ₹10,000 a week, used only by the old command line program. The Risk Engine has none. With ₹2 lakh approved that is one full losing day, so the owner decides the amount |
+| Weekly loss limit | Implemented, tested | 5% of the approved amount from Monday to Friday, as in `rules.toml`; never below one day's limit. After it, the next trade is on Monday |
 | One trade for each index in a session, and none between sessions | Implemented, tested | Now in the Risk Engine too, so also for orders by hand |
 
 ## Which plan is chosen
@@ -49,7 +49,8 @@ unit for charges). It earns more when 1:3 is reached and less when the price tur
 | Exit order without an answer, then sent again | Missing. Needed before any live order |
 | Price gaps | Tested |
 | Spread | Entry refused above 3%. Exit: not looked at |
-| Slippage and charges in paper results | Missing |
+| Charges in paper results | Implemented, tested: an estimate, in the journal. The Risk Engine counts losses before charges |
+| Slippage in paper results | Missing |
 | The same signal twice | Tested: one trade id passes once, and one index holds one position |
 | Too little money, expiry day | Tested |
 | Approval for more lots | Tested |

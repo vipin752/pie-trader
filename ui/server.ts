@@ -96,6 +96,7 @@ import {
 } from './server/ai/agentOrchestrator';
 import { accessOf, addPerson, changePerson, changeSettings, listPeople, mayConnectBroker, removePerson } from './server/identity/people';
 import { signInPages } from './server/auth/signInPages';
+import { answer, findModel } from './server/ai/companion';
 import { chatWithPlatform, platformHealth } from './server/ai/pieGenAiPlatformBridge';
 import {
   fetchSyncedMarketContracts,
@@ -786,6 +787,59 @@ app.get(
     const answer = await fetch(`${base}/news`, { signal: AbortSignal.timeout(6000) }).catch(() => null);
     if (answer?.ok) res.json(await answer.json());
     else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+  })
+);
+const analytics = (path: string, ms = 8000): Promise<globalThis.Response | null> =>
+  fetch(`${process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000'}${path}`, { signal: AbortSignal.timeout(ms) }).catch(() => null);
+const fromAnalytics = async (res: Response, path: string, ms?: number): Promise<void> => {
+  const answer = await analytics(path, ms);
+  if (answer?.ok) res.json(await answer.json());
+  else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+};
+app.get(
+  '/api/broker/charts',
+  handle(async (req, res) => {
+    const { symbol = 'NIFTY', option, expiry, until } = req.query as Record<string, string | undefined>;
+    if (!/^[A-Z]{3,12}$/.test(symbol) || (option && !/^\d{3,6} (CE|PE)$/.test(option)) || (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) || (until && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(until))) {
+      res.status(400).json({ error: 'Choose an index, and an option with its expiry.' });
+      return;
+    }
+    await fromAnalytics(res, `/charts/${symbol}?${new URLSearchParams({ ...(option && { option }), ...(expiry && { expiry }), ...(until && { until }) })}`, 15_000);
+  })
+);
+app.get('/api/broker/outlook', handle(async (_req, res) => fromAnalytics(res, '/outlook/NIFTY')));
+app.get('/api/broker/watched', handle(async (_req, res) => fromAnalytics(res, '/watched')));
+app.get('/api/broker/wide', handle(async (req, res) => void res.json(await gateway('/api/market/wide', ownerToken(req), {}, 12_000))));
+app.get('/api/broker/journal', handle(async (req, res) => void res.json(await gateway('/api/desk/journal', ownerToken(req)))));
+
+// ---------- PIE Intelligence: reads the same facts the pages show, and can do nothing else ----------
+const askLimiter = new RateLimiter(20, 60 * 1000);
+app.get('/api/broker/ai', handle(async (_req, res) => void res.json({ model: await findModel() })));
+app.post(
+  '/api/broker/ai',
+  handle(async (req, res) => {
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
+    if (!question) {
+      res.status(400).json({ error: 'Type a question.' });
+      return;
+    }
+    if (!askLimiter.allow(getAuthenticatedUserId(req).userId)) {
+      res.status(429).json({ error: 'Too many questions. Wait a minute.' });
+      return;
+    }
+    const token = ownerToken(req);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const python = async (path: string): Promise<any> => {
+      const reply = await analytics(path, 10_000);
+      return reply?.ok ? reply.json().catch(() => null) : null;
+    };
+    const java = (path: string) => gateway(path, token).catch(() => null);
+    const [desk, plays, charts, outlook, journal] = await Promise.all([java('/api/desk'), python('/plays/NIFTY'), python('/charts/NIFTY'), python('/outlook/NIFTY'), java('/api/desk/journal')]);
+    // The candles are for the eye; the model gets what was read from them.
+    const read = charts && { day: charts.day, price: charts.price, levels: charts.levels, events: charts.events, zones: charts.zones, range: charts.range, structure: charts.structure, targets: charts.targets, checks: charts.checks };
+    const cards = plays && { view: plays.view, cards: plays.cards?.slice(0, 3), not_taken: plays.not_taken };
+    const sums = journal && { summary: (journal as { summary?: unknown }).summary };
+    res.json(await answer(question, { desk, plays: cards, charts: read, outlook, journal: sums }));
   })
 );
 app.get('/api/broker/funds', handle(async (req, res) => void res.json(await gateway('/api/broker/funds', ownerToken(req)))));

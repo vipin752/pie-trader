@@ -160,7 +160,8 @@ public class RiskEngineClient {
 
     public record Today(double approvedInr, double dailyLossLimitInr, double realisedInr, double openRiskInr,
                         int trades, int maxTrades, int lots,
-                        double tenLotsFromInr, double tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes, String style) {
+                        double tenLotsFromInr, double tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes, String style,
+                        double weeklyLossLimitInr, double realisedInWeekInr) {
         public boolean scalping() { return "SCALP".equals(style); }
     }
 

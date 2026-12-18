@@ -18,6 +18,7 @@ OPEN, CLOSE = dt.time(9, 15), dt.time(15, 30)
 WARM_UP = dt.timedelta(days=120)   # enough weeks for the weekly trend
 VIX = "INDIA VIX"
 VALID_FOR = dt.timedelta(minutes=5)
+WATCH_ONLY = "Watch only. The rules are tested on past NIFTY days; this index first needs its own test."
 
 
 def now_india() -> dt.datetime:
@@ -44,7 +45,9 @@ class Intelligence:
     """`send_plan(dict)` hands a trade plan to the Java gateway; `send_break(dict)`
     tells it that a three-minute candle closed beyond the last higher low (calls) or lower high (puts)."""
 
-    def __init__(self, symbol: str, store, send_plan, send_break=lambda message: None, clock=now_india):
+    def __init__(self, symbol: str, store, send_plan, send_break=lambda message: None, clock=now_india, trades: bool = True):
+        """`trades` False: setups of this index are shown and measured, and nothing is ever bought."""
+        self.trades = trades
         self.symbol, self.store, self.send_plan, self.send_break, self.clock = symbol, store, send_plan, send_break, clock
         self.traded: tuple[dt.date, float] | None = None   # the future's volume so far today
         self.counted: tuple[dt.datetime, float] | None = None  # … and up to which minute it is in our candles
@@ -162,14 +165,14 @@ class Intelligence:
                 "valid_until": (s.found_at + VALID_FOR).isoformat()}
         if pick:
             play = 10 if pick.expiry_day else choose_play(s.plays, prob)
-            self.traded_in.add(part)
             risk = pick.entry - pick.stop
-            card |= {"traded": True, "option": f"{pick.contract.strike:g} {pick.contract.opt}", "expiry": pick.contract.expiry.isoformat(),
+            card |= {"traded": self.trades, "reason": "" if self.trades else WATCH_ONLY, "option": f"{pick.contract.strike:g} {pick.contract.opt}", "expiry": pick.contract.expiry.isoformat(),
                      "entry": pick.entry, "stop": pick.stop, "play": play, "expiry_day": pick.expiry_day, "option_detail": pick.detail,
                      "targets": {str(n): round(pick.entry + n * risk, 2) for n in s.plays}}
         self.store.save_setup("live", s, card=card)
         log.info("%s setup %s score %d: %s", self.symbol, s.side, s.score, reason or f"1:{card['play']} plan sent")
-        if pick:
+        if pick and self.trades:
+            self.traded_in.add(part)
             self.send_plan({"planId": s.id, "symbol": self.symbol, "option": card["option"], "expiry": card["expiry"],
                             "entry": pick.entry, "stop": pick.stop, "play": play, "score": s.score,
                             "validUntil": card["valid_until"]})

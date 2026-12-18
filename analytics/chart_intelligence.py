@@ -20,12 +20,15 @@ from pie_trader.live.chain import read_chain
 from pie_trader.live.options import OptionCandle
 from pie_trader.live.delayed import delayed_day
 from pie_trader.live.news import load_flows, load_news, overview
+from pie_trader.live.liquidity import two_charts
+from pie_trader.live.outlook import outlook
 from pie_trader.live.pastday import missed, review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
 
 logger = logging.getLogger(__name__)
-INDICES = [s.strip().upper() for s in os.getenv("PIE_INDICES", "NIFTY").split(",") if s.strip()]
+INDICES = [s.strip().upper() for s in os.getenv("PIE_INDICES", "NIFTY,BANKNIFTY,FINNIFTY,MIDCPNIFTY,SENSEX").split(",") if s.strip()]
+TRADED = {"NIFTY"}  # the others are shown; each needs its own past-day proof and the owner's yes first
 
 
 class ChartIntelligence:
@@ -44,7 +47,7 @@ class ChartIntelligence:
         while not self._engines:
             try:
                 store = Store(self._url)
-                self._engines = {s: Intelligence(s, store, self._send_plan, self._send_break) for s in INDICES}
+                self._engines = {s: Intelligence(s, store, self._send_plan, self._send_break, trades=s in TRADED) for s in INDICES}
                 logger.info("✅ Chart engine ready for %s", ", ".join(INDICES))
             except Exception as e:
                 logger.error("❌ Chart engine is waiting for the database: %s", e)
@@ -162,6 +165,27 @@ class ChartIntelligence:
     def plays(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())
         return engine.cards() if engine else None
+
+    def charts(self, symbol: str, option: str | None, expiry: dt.date | None, until: dt.datetime | None) -> dict | None:
+        """Both charts of a trade, and the liquidity map. "25650 CE" with its expiry, or none of them."""
+        engine = self._engines.get(symbol.upper())
+        if engine is None:
+            return None
+        contract = None
+        if bool(option) != bool(expiry):  # never another contract than the one asked for
+            return {"error": "The option's expiry is not known, so its chart cannot be shown."}
+        if option:
+            strike, opt = option.split()
+            contract = OptionContract(engine.symbol, expiry, float(strike), opt)
+        return two_charts(engine.store, engine.symbol, now_india(), contract, until)
+
+    def outlook(self, symbol: str) -> dict | None:
+        engine = self._engines.get(symbol.upper())
+        return engine and (outlook(engine.symbol, engine.store.candles(engine.symbol, now_india() - dt.timedelta(days=12))) or {"error": "No prices are stored yet. Connect Angel One once."})
+
+    def watched(self) -> list[dict] | None:
+        """The indices that are only looked at: today's side and setups."""
+        return [e.cards() for e in self._engines.values() if not e.trades] if self._engines else None
 
     def read_chain(self, chain: dict) -> dict:
         """Works without the database too; then only the change since the day before is missing."""

@@ -45,7 +45,8 @@ public class DeskService {
 
     /** {@code canStillLose}: what is left of today's loss limit after losses and open risk. A profit does not raise it. */
     public record Money(double approved, double booked, double open, double lossLimit, double canStillLose,
-                        int trades, int maxTrades, int lots, boolean scalping, Map<String, Long> coolingDownMinutes) {}
+                        int trades, int maxTrades, int lots, boolean scalping, Map<String, Long> coolingDownMinutes,
+                        double weekLossLimit, double week) {}
 
     public record Position(String symbol, String option, int quantity, int bought, double entry, double price, double stop,
                            double target, int play, double pnl, long since) {}
@@ -79,8 +80,10 @@ public class DeskService {
 
     private static Money toMoney(RiskEngineClient.Today t, List<Position> open) {
         double left = t.dailyLossLimitInr() + Math.min(0, t.realisedInr()) - t.openRiskInr();
+        left = Math.min(left, t.weeklyLossLimitInr() + Math.min(0, t.realisedInWeekInr()) - t.openRiskInr());
         return new Money(t.approvedInr(), t.realisedInr(), open.stream().mapToDouble(Position::pnl).sum(), t.dailyLossLimitInr(),
-            Math.max(0, left), t.trades(), t.maxTrades(), t.lots(), t.scalping(), t.coolingDownMinutes());
+            Math.max(0, left), t.trades(), t.maxTrades(), t.lots(), t.scalping(), t.coolingDownMinutes(),
+            t.weeklyLossLimitInr(), t.realisedInWeekInr());
     }
 
     private static Position toPosition(TradeState s) {

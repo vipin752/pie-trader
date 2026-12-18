@@ -5,6 +5,7 @@ import com.pietrader.execution.model.Trade;
 import com.pietrader.journal.TradeJournalService;
 import com.pietrader.journal.model.JournalEntry;
 import com.pietrader.journal.model.JournalExitEntry;
+import com.pietrader.state.TradeState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -71,6 +72,16 @@ public class TradeJournalFacade {
             log.info("📓 Journal EXIT → {} reason={} pnl=₹{:.2f}", symbol, exitReason, pnl);
         } catch (Exception e) {
             log.error("❌ Journal exit failed for {}: {}", symbol, e.getMessage(), e);
+        }
+    }
+
+    /** After {@link #recordExit}: the size, the first stop and the estimated charges of the whole trade. */
+    public void recordCosts(TradeState p, double pnl, int sales) {
+        try {
+            double charges = Charges.estimate(p.getEntryPrice() * p.getInitialQuantity(), p.getEntryPrice() * p.getInitialQuantity() + pnl, 1 + sales);
+            journalService.addCosts(p.getOrderId(), p.getInitialQuantity(), p.getEntryPrice() - p.getRiskPerUnit(), p.getPlay(), charges);
+        } catch (Exception e) {
+            log.error("❌ Charges of {} not recorded: {}", p.getSymbol(), e.getMessage());
         }
     }
 
