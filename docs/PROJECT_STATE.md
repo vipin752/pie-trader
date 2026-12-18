@@ -1,0 +1,105 @@
+# PIE Trader: project state
+
+Read this first, in every new chat and before every change. If another document
+or an old chat says something else, this file wins.
+
+Updated: 19 December 2026. Branch: `feature/local-setup-genai-login`.
+
+## How we work
+
+1. One item at a time, from the list below. Finished, tested and shown before the next one starts.
+2. No new feature or design change until the team's list is done. New ideas go under **Later**.
+3. Nothing that works is changed unless the item needs it, and the owner is told first.
+4. A trading rule changes only if the owner says so, or a test on past days shows the new one is better.
+5. Ask before a design decision, with one recommendation. No shortcuts, no settings files for what belongs in the database.
+6. No update on the day of a demo.
+7. Every item ends with: tests pass, this file updated, pushed.
+
+Never: real orders (live stays locked, the gateway stays on PAPER), secrets in the repo or in
+chat, the owner's trade history files in the repo, changes to `development` or git history
+without the owner's yes.
+
+## Decided, and not open again
+
+**What it is.** Option buying on NIFTY 50 first, with NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY and
+SENSEX followed. Our edge is the technical intelligence in Python (SMC/ICT, order blocks, break
+of structure, liquidity sweeps, volume spread). Python decides, Java executes, GenAI talks to
+users. `docs/WHO_DOES_WHAT.md` has the split.
+
+**When to trade**
+- Direction first: day, week and month bias must agree with the opening against the last 15-minute higher high or lower low, or the day before's high or low.
+- Nothing in the first 5 minutes; from 9:20.
+- A pullback, then a turn on the 5-minute chart, confirmed on the 3 and 1-minute charts.
+- Sessions 9:15 to 10:30, 11:30 to 1:00, 1:30 to 3:00. One trade in a session.
+- Option writers must be moving our way.
+
+**What to buy**
+- In the money, at the previous 15-minute higher high (puts: lower low).
+- The stop is 6 to 10% of the option price, from the chart.
+
+**How much**
+
+| Approved amount | Lots | Most to lose in a day |
+|---|---|---|
+| Below ₹1 lakh | 3 | 10% |
+| ₹1 lakh to below ₹2 lakh | 3 | 5% |
+| From ₹2 lakh | 6, and 10 for a 1:10 play | 5% |
+
+**When to sell.** At 1:1 the stop moves to the buying price and stays there.
+
+| Play | Lots sold |
+|---|---|
+| 1:3 | 2 at 1:2, 1 at 1:3 |
+| 1:6 | 3 at 1:3, 2 at 1:5, 1 at 1:6 |
+| 1:10 | 3 at 1:3, 5 at 1:5, 1 at 1:8, 1 at 1:10 |
+
+In 1:6 and 1:10, once half is sold, a 3-minute NIFTY candle that closes beyond the last higher low
+(puts: lower high) sells the rest.
+
+1:10 needs ₹3 lakh, or ₹2 lakh on an expiry day. An expiry day allows only 1:10.
+More lots than the plan: never by the system; by hand only after the owner's approval with an emailed code.
+
+**Who sees what**
+- Anyone registers with an emailed code. The owner decides on the Admin page who joins, their role, and who may connect a broker while we test.
+- The owner's live prices, money and positions are for the owner.
+- Others see a real market day at least 30 days old, and live index prices after connecting their own broker.
+
+## The team's list
+
+Not received yet. Each point goes here with a state (working, partly, missing, broken by a later
+change), what "done" means, and its order.
+
+| # | Point, in their words | State | Done when |
+|---|---|---|---|
+| | | | |
+
+## What works, and how it was checked
+
+Checked with tests and in a browser against a stand-in for Angel One, unless it says otherwise.
+
+| Part | State |
+|---|---|
+| Register, emailed code, sign in, authenticator, suspension | Working, also on the owner's PC |
+| Admin: people, roles, who may connect a broker | Working |
+| Angel One login and live index prices | Working, also on the owner's PC |
+| Six months of candles, the day's side, setups | Built. A fault that cut long answers was fixed on 18 December; not yet confirmed on a live market day |
+| Option Chain, all five indices, weekly and monthly | Working, opened on the owner's PC |
+| Trade cards, missed cards, past day | Built; not yet seen on a live market day |
+| Paper trading from setup to exit | Built; not yet seen on a live market day |
+| Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |
+| Sharing from the laptop | Working, also on the owner's PC |
+| Mirae Asset | Login and prices in Java; used by no page; not tried with a real account |
+
+## Known gaps
+
+- Setups are found for **NIFTY only**. The other four indices have prices and an option chain, no setups.
+- Other users have no live desk, even with their own broker.
+- All roles open the same pages. Which pages Developer and QA may open is not decided.
+- The GenAI repository is not connected to the website.
+- News comes from newspaper feeds only; no Twitter, Telegram or WhatsApp.
+- No server yet: Oracle's free tier in Mumbai has no capacity. The domain is on registry hold.
+
+## Later
+
+Live desk for every broker user, choice between Angel One and Mirae Asset, setups for the other
+indices, self-learning, compounding, GenAI code changes by approval, payments and licences.

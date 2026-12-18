@@ -1,5 +1,9 @@
 # PIE Trader — Option Buyer's Playbook (NIFTY first)
 
+> **Old rulebook, kept for its ideas.** Where it differs, `docs/PROJECT_STATE.md` wins. For example,
+> this file says no expiry-day entries, a 1:2 minimum and a trailing stop. The decided rules allow
+> 1:10 on expiry days, start at 1:3, and keep the stop at the buying price.
+
 The owner's distilled rulebook. Everything here is either enforced in code
 (marked ⚙) or is a manual pre-market/mindset discipline (marked ✋).
 Data-feed-dependent checks are marked 📡 until the feed exists.
