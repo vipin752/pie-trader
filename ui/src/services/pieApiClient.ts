@@ -63,7 +63,7 @@ export interface SubscriptionInfo {
 }
 
 export interface LivePrices {
-  prices: { index: string; price: number | null }[];
+  prices: { index: string; price: number | null; close: number | null }[];
   fetchedAt: number;
 }
 
@@ -106,7 +106,34 @@ export interface PlayCard {
   };
   outcome: Record<string, { r: number; hit: boolean }> | null;
 }
+/** Today's side and its reasons, from pie_trader/live/dayplan.py. */
+export interface MarketView {
+  day: string | null;
+  side: 'CE' | 'PE' | null;
+  bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>;
+  opening: 'CE' | 'PE' | null;
+  agree: boolean;
+  level: number | null;
+  yesterday: { high: number; low: number } | null;
+  today: { open: number; high: number; low: number } | null;
+  session: number | null;
+  vix: number | null;
+  mood: string | null;
+}
+/** The owner's trading day, from com.pietrader.desk in Java. */
+export interface Desk {
+  brokerConnected: boolean;
+  mode: string;
+  moneyState: 'READY' | 'NOT_APPROVED' | 'UNKNOWN';
+  money: {
+    approved: number; booked: number; open: number; lossLimit: number; canStillLose: number;
+    trades: number; maxTrades: number; lots: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
+  } | null;
+  positions: { symbol: string; option: string; quantity: number; bought: number; entry: number; price: number; stop: number; target: number; play: number; pnl: number; since: number }[];
+  closedToday: { symbol: string; option: string | null; entry: number | null; exit: number | null; pnl: number | null; reason: string | null; at: number | null }[];
+}
 export interface TodaysPlays {
+  view?: MarketView;
   symbol: string;
   history: number;
   last_candle: string | null;
@@ -200,7 +227,11 @@ export interface TraderProfileInput {
   avoidExpiryDay: boolean;
   avoidOvernight: boolean;
   aiStyle: 'brief' | 'detailed' | 'coach';
+  tradingStyle: 'FULL' | 'SCALP';
 }
+
+/** What the user is asked. The rest of the profile stays as it was. */
+export type TradingSetupInput = Pick<TraderProfileInput, 'approvedCapitalInr' | 'approveAmount' | 'tradingStyle' | 'maxTradesPerDay'>;
 
 export interface TraderProfile extends TraderProfileInput {
   version: number;
@@ -259,6 +290,8 @@ export const pieApi = {
   approveOrder: (id: string, code: string) => postSealed<OrderAnswer>(`/api/broker/orders/${id}/approve`, { code }),
   cancelOrder: (id: string) => post<{ ok: true }>(`/api/broker/orders/${id}/cancel`),
   getOrders: () => apiRequest<OrderRecord[]>('/api/broker/orders'),
+  getDesk: () => apiRequest<Desk>('/api/broker/desk'),
+  closeAllPositions: () => post<object>('/api/broker/close-all'),
   getPeople: () => apiRequest<PeopleList>('/api/people'),
   invitePerson: (email: string, role: Role) => post<PeopleList & { emailed: boolean }>('/api/people/invite', { email, role }),
   removePerson: (email: string) => post<PeopleList>('/api/people/remove', { email }),
@@ -273,7 +306,7 @@ export const pieApi = {
   getAuthOptions: () => apiRequest<{ signInReady: boolean; registrationReady: boolean }>('/api/auth/options'),
   logout: () => post<{ ok: true }>('/api/auth/logout'),
   getProfile: () => apiRequest<{ profile: TraderProfile | null }>('/api/profile'),
-  saveProfile: (body: TraderProfileInput) => post<{ profile: TraderProfile }>('/api/profile', body),
+  saveTradingSetup: (body: TradingSetupInput) => post<{ profile: TraderProfile }>('/api/profile', body),
   getBrokers: () => apiRequest<BrokerOverview>('/api/brokers'),
   disconnectBroker: (id: string) => post<BrokerOverview>('/api/brokers/disconnect', { id }),
   chooseDataSource: (index: string, id: string) => post<BrokerOverview>('/api/brokers/source', { index, id }),

@@ -6,7 +6,7 @@ import { inputClass } from './RegisterForm';
 const REFRESH_MS = 5_000;
 
 /** The owner's own Angel One connection. Prices only, no orders. */
-export const AngelOnePanel: React.FC = () => {
+export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void }> = ({ onConnected }) => {
   const [status, setStatus] = useState<{ connected: boolean; clientId: string } | null>(null);
   const [live, setLive] = useState<LivePrices | null>(null);
   const [login, setLogin] = useState<SavedBrokerLogin | null>(null);
@@ -105,6 +105,7 @@ export const AngelOnePanel: React.FC = () => {
             await pieApi.connectBroker(code);
             setAskCode(false);
             await loadStatus();
+            await onConnected?.();
           }}
         />
       )}

@@ -8,7 +8,7 @@ import {
   UserSession,
 } from '../../types/pie';
 import { BrokerConnections } from '../BrokerConnections';
-import { ProfileForm } from '../ProfileForm';
+import { TradingSetup } from '../TradingSetup';
 import { AngelOnePanel } from '../AngelOnePanel';
 import { BackendArchitecturePanel } from './BackendArchitecturePanel';
 
@@ -16,6 +16,7 @@ interface BrokersSettingsViewProps {
   insideTab: BrokersInsideTab;
   isOwner: boolean;
   mayConnectBroker: boolean;
+  onBrokerConnected: () => void;
   onProfileSaved: () => Promise<void>;
   auditLogs: AuditLogEntry[];
   session: UserSession;
@@ -30,6 +31,7 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
   insideTab,
   isOwner,
   mayConnectBroker,
+  onBrokerConnected,
   onProfileSaved,
   auditLogs,
   session,
@@ -55,8 +57,7 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
       {/* Inside Tab 1: Broker Adapters */}
       {insideTab === 'adapters' && (
         <div className="space-y-4">
-          <BrokerConnections allowed={mayConnectBroker} />
-          {isOwner && <AngelOnePanel />}
+          {isOwner ? <AngelOnePanel onConnected={onBrokerConnected} /> : <BrokerConnections allowed={mayConnectBroker} />}
         </div>
       )}
 
@@ -132,7 +133,12 @@ export const BrokersSettingsView: React.FC<BrokersSettingsViewProps> = ({
       )}
 
       {/* Inside Tab 4: Preferences */}
-      {insideTab === 'preferences' && <ProfileForm submitLabel="Save as a new version" onSaved={onProfileSaved} />}
+      {insideTab === 'preferences' && (
+        <section className="max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5">
+          <h2 className="mb-4 font-display text-lg font-bold">Trading limits</h2>
+          <TradingSetup onSaved={onProfileSaved} />
+        </section>
+      )}
       {insideTab === 'preferences' && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4 max-w-2xl">
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">

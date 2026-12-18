@@ -97,7 +97,7 @@ public class SquareOffService {
             : brokerOrderService.squareOff(p.getSymbol(), p.getStrike(), quantity);
     }
 
-    private static boolean sold(OrderResponse r) {
+    public static boolean sold(OrderResponse r) {
         return "SUCCESS".equals(r.getStatus()) || "PAPER".equals(r.getStatus());
     }
 

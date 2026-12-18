@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Asks java/pie-risk-engine before every order, paper or live. The gateway has
@@ -142,6 +143,10 @@ public class RiskEngineClient {
             log.warn("⚠️ Lots per trade not known: {}", e.getMessage());
         }
         if (t == null) return new Size(PositionSizingEngine.FEWEST_LOTS, 3, null);
+        if (t.scalping()) {
+            if (expiryDay) return new Size(0, play, "You chose scalping, and on expiry day only a 1:10 trade is allowed.");
+            return new Size(Math.max(PositionSizingEngine.FEWEST_LOTS, t.lots()), 3, null);
+        }
         if (play == 10) {
             double needed = expiryDay ? t.tenLotsFromOnExpiryInr() : t.tenLotsFromInr();
             if (needed > 0 && t.approvedInr() >= needed) return new Size(10, 10, null);
@@ -155,7 +160,18 @@ public class RiskEngineClient {
 
     public record Today(double approvedInr, double dailyLossLimitInr, double realisedInr, double openRiskInr,
                         int trades, int maxTrades, int lots,
-                        double tenLotsFromInr, double tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes) {}
+                        double tenLotsFromInr, double tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes, String style) {
+        public boolean scalping() { return "SCALP".equals(style); }
+    }
+
+    /** Empty: the client has not approved an amount yet. @throws RuntimeException if the engine cannot be asked. */
+    public Optional<Today> todayIfApproved() {
+        try {
+            return configured ? Optional.of(today()) : Optional.empty();
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        }
+    }
 
     /** @throws RuntimeException if the engine cannot be asked or the client has approved nothing. */
     public Today today() {

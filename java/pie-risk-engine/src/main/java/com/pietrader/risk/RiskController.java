@@ -45,11 +45,12 @@ public class RiskController {
         return ResponseEntity.status(status).body(Map.of("outcome", outcome));
     }
 
-    public record Approval(@NotNull @Positive @Digits(integer = 12, fraction = 2) BigDecimal approvedInr) {}
+    public record Approval(@NotNull @Positive @Digits(integer = 12, fraction = 2) BigDecimal approvedInr,
+                           TradingStyle style, @Positive Integer maxTradesPerDay) {}
 
     @PutMapping("/api/risk/clients/{clientId}/approval")
     public ResponseEntity<Map<String, Object>> approval(@PathVariable String clientId, @Valid @RequestBody Approval body) {
-        BigDecimal limit = engine.setApproval(clientId, body.approvedInr(), LocalDateTime.now(INDIA));
+        BigDecimal limit = engine.setApproval(clientId, body.approvedInr(), body.style(), body.maxTradesPerDay(), LocalDateTime.now(INDIA));
         if (limit == null) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(Map.of("error", "Open trades already use more than this amount."));

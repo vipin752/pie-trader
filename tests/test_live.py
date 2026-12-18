@@ -240,6 +240,18 @@ def test_live_vix_is_kept_by_the_minute():
     assert svc.finder.vix.at(clock[0]) == 15.2 and [c.close for c in store.saved] == [15.2, 100]
 
 
+def test_the_dashboard_gets_todays_side_with_its_reasons():
+    plan = DayPlan(Flow(), Structure())
+    assert plan.view()["side"] is None and plan.view()["day"] is None and plan.view()["yesterday"] is None
+    plan.flow.bias = {"day": "CE", "week": "CE", "month": None}
+    plan.day, plan.before, plan.box, plan.open, plan.higher_high = T.date(), (110, 100), (115, 111), 112, 108
+    up = plan.view()
+    assert (up["side"], up["opening"], up["agree"], up["level"]) == ("CE", "CE", True, 108) and up["today"]["high"] == 115
+    plan.flow.bias = {"day": "PE", "week": "PE", "month": None}
+    against = plan.view()
+    assert against["side"] is None and not against["agree"], "bias and opening disagree: no trade today"
+
+
 # ── probability is measured or absent ──
 def history(n, hits, score=55):
     return [(score, {p: {"r": 2.0 if i < hits else -1.0, "hit": i < hits} for p in ("3", "6", "10")}) for i in range(n)]

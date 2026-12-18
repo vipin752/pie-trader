@@ -22,6 +22,9 @@ public interface TradeJournalRepository extends JpaRepository<TradeJournalEntity
            "ORDER BY j.recordedAt DESC")
     List<TradeJournalEntity> findClosedTradesForTraining();
 
+    @Query("SELECT j FROM TradeJournalEntity j WHERE j.isClosed = true AND j.exitAt >= :since ORDER BY j.exitAt DESC")
+    List<TradeJournalEntity> findClosedSince(@Param("since") Long since);
+
     /**
      * Find open entries for symbol, newest first.
      * Caller takes first() and closes it — avoids invalid JPQL LIMIT/ORDER BY in UPDATE.

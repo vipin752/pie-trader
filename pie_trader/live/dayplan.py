@@ -68,6 +68,15 @@ class DayPlan:
             return None
         return bias or opening
 
+    def view(self) -> dict:
+        """Today's side and the reasons for it, for the dashboard."""
+        opening, side = self.opening(), self.side()
+        return {"day": self.day.isoformat() if self.day else None, "side": side, "bias": dict(self.flow.bias), "opening": opening,
+                "agree": not (side is None and opening is not None and any(self.flow.bias.values())),
+                "level": self.strike_level(side) if side else None, "higher_high": self.higher_high, "lower_low": self.lower_low,
+                "yesterday": {"high": self.before[0], "low": self.before[1]} if self.before else None,
+                "today": {"open": self.open, "high": self.box[0], "low": self.box[1]} if self.box else None, "quiet": self.quiet}
+
     def yesterday_taken(self, side: str) -> bool:
         """Yesterday's high (calls) or low (puts) is already behind us: wait for a pullback."""
         if not self.before:

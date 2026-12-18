@@ -49,7 +49,7 @@ import {
   verifySessionToken,
   WORKSPACE_PERMISSION,
 } from './server/auth/authService';
-import { brokerLogin, brokerStatus, GatewayError, livePrices } from './server/broker/angelOne';
+import { brokerLogin, brokerStatus, gateway, GatewayError, livePrices } from './server/broker/angelOne';
 import {
   beginConnection,
   chooseDataSource,
@@ -565,8 +565,9 @@ app.get('/api/profile', async (req: Request, res: Response) => {
 
 app.post('/api/profile', async (req: Request, res: Response) => {
   const { userId } = getAuthenticatedUserId(req);
-  const approvedBefore = (await authoritativeDb.getOnboarding(userId)).profiles.at(-1)?.approvedCapitalInr;
-  const parsed = parseProfile(req.body, approvedBefore);
+  const before = (await authoritativeDb.getOnboarding(userId)).profiles.at(-1);
+  const approvedBefore = before?.approvedCapitalInr;
+  const parsed = parseProfile(req.body, before);
   if (parsed.ok === false) {
     res.status(400).json({ error: parsed.error });
     return;
@@ -577,7 +578,11 @@ app.post('/api/profile', async (req: Request, res: Response) => {
     return;
   }
   // The Risk Engine first: it decides on orders, so it must never be behind the profile.
-  const sent = await sendApproval(userId, parsed.value.approvedCapitalInr);
+  const sent = await sendApproval(userId, {
+    approvedInr: parsed.value.approvedCapitalInr,
+    style: parsed.value.tradingStyle,
+    maxTradesPerDay: parsed.value.maxTradesPerDay,
+  });
   if (sent !== 'saved') {
     res.status(sent === 'in-use' ? 409 : 503).json({
       error:
@@ -714,6 +719,16 @@ app.use('/api/broker', requireAuthMiddleware, requireOwner);
 const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
 
 app.get('/api/broker/status', handle(async (req, res) => void res.json(await brokerStatus(ownerToken(req)))));
+app.get('/api/broker/desk', handle(async (req, res) => void res.json(await gateway('/api/desk', ownerToken(req)))));
+app.post(
+  '/api/broker/close-all',
+  handle(async (req, res) => {
+    const result = await gateway('/api/squareoff', ownerToken(req), { method: 'POST', body: '{"symbol":"ALL"}' }, 30_000);
+    const failed = Array.isArray(result.failed) ? result.failed : [];
+    if (failed.length) throw new GatewayError(502, `Not closed: ${failed.join(', ')}. Try again, or close it in your broker's app.`);
+    res.json(result);
+  })
+);
 // The cards are built from the owner's own Angel One prices, so only the owner sees them.
 app.get(
   '/api/broker/plays',

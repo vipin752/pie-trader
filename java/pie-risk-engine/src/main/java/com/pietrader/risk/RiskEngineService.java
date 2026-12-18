@@ -39,7 +39,7 @@ public class RiskEngineService {
     public RiskDecision approve(TradeCandidate c) {
         List<String> why = new ArrayList<>();
         approvals.lock(c.clientId()).ifPresentOrElse(
-            approval -> check(c, approval.getApprovedInr(), why),
+            approval -> check(c, approval, why),
             () -> why.add("This client has not approved an amount for PIE Trader to use."));
         if (why.isEmpty()) {
             trades.save(new RiskTradeEntity(c));
@@ -49,7 +49,8 @@ public class RiskEngineService {
         return new RiskDecision(why.isEmpty(), why);
     }
 
-    private void check(TradeCandidate c, BigDecimal approved, List<String> why) {
+    private void check(TradeCandidate c, ClientApprovalEntity client, List<String> why) {
+        BigDecimal approved = client.getApprovedInr();
         if (trades.existsById(c.tradeId())) {
             why.add("This trade was already sent once.");
             return;
@@ -99,6 +100,10 @@ public class RiskEngineService {
         if (c.reward().compareTo(c.risk().multiply(BigDecimal.valueOf(rules.minRiskReward()))) < 0) {
             why.add("Risk to reward is below 1:%.0f.".formatted(rules.minRiskReward()));
         }
+        // A little more than 1:3, because prices are rounded.
+        if (client.getStyle() == TradingStyle.SCALP && c.reward().compareTo(c.risk().multiply(new BigDecimal("3.5"))) > 0) {
+            why.add("You chose scalping, so only 1:3 trades.");
+        }
 
         LocalDateTime dayStart = c.now().toLocalDate().atStartOfDay();
         LocalDateTime dayEnd = dayStart.plusDays(1);
@@ -124,8 +129,8 @@ public class RiskEngineService {
             }
         }
 
-        if (trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.clientId(), dayStart, dayEnd) >= rules.maxTradesPerDay()) {
-            why.add("%d trades already taken today.".formatted(rules.maxTradesPerDay()));
+        if (trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.clientId(), dayStart, dayEnd) >= client.maxTrades(rules.maxTradesPerDay())) {
+            why.add("%d trades already taken today.".formatted(client.maxTrades(rules.maxTradesPerDay())));
         }
         long lossesInARow = closedToday.stream().filter(t -> t.getPnlInr().signum() != 0).takeWhile(t -> t.getPnlInr().signum() < 0).count();
         if (lossesInARow >= rules.maxConsecutiveLosses()) {
@@ -147,7 +152,8 @@ public class RiskEngineService {
 
     public record Today(BigDecimal approvedInr, BigDecimal dailyLossLimitInr, BigDecimal realisedInr, BigDecimal openRiskInr,
                         int trades, int maxTrades, int lots,
-                        BigDecimal tenLotsFromInr, BigDecimal tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes) {}
+                        BigDecimal tenLotsFromInr, BigDecimal tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes,
+                        TradingStyle style) {}
 
     @Transactional(readOnly = true)
     public Optional<Today> today(String clientId, LocalDateTime now) {
@@ -158,7 +164,8 @@ public class RiskEngineService {
             return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getPnlInr),
                 sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
-                rules.maxTradesPerDay(), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now));
+                a.maxTrades(rules.maxTradesPerDay()), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now),
+                a.getStyle());
         });
     }
 
@@ -189,14 +196,15 @@ public class RiskEngineService {
         return CloseOutcome.APPLIED;
     }
 
-    /** @return the new daily loss limit, or null if open trades already use more than this amount. */
+    /** Null for a choice leaves it as it is. @return the new daily loss limit, or null if open trades already use more than this amount. */
     @Transactional
-    public BigDecimal setApproval(String clientId, BigDecimal approvedInr, LocalDateTime now) {
-        approvals.lock(clientId);
+    public BigDecimal setApproval(String clientId, BigDecimal approvedInr, TradingStyle style, Integer maxTradesPerDay, LocalDateTime now) {
+        ClientApprovalEntity client = approvals.lock(clientId).orElseGet(() -> new ClientApprovalEntity(clientId, approvedInr, now));
         if (sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getCostInr).compareTo(approvedInr) > 0) {
             return null;
         }
-        approvals.save(new ClientApprovalEntity(clientId, approvedInr, now));
+        client.change(approvedInr, style, maxTradesPerDay, now);
+        approvals.save(client);
         return rules.dailyLossLimit(approvedInr);
     }
 }

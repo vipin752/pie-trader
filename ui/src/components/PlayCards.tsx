@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { pieApi, type PlayCard, type TodaysPlays } from '../services/pieApiClient';
+import React from 'react';
+import type { PlayCard, TodaysPlays } from '../services/pieApiClient';
 
-const REFRESH_MS = 5_000;
 const EVIDENCE: [string, string][] = [
   ['order_block_15m', '15-minute order block'],
   ['confirmation', 'Break of structure'],
@@ -21,32 +20,7 @@ const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionD
 const time = (iso: string) => iso.slice(11, 16);
 
 /** Today's setups from the chart engine, and how often each play worked before. */
-export const PlayCards: React.FC = () => {
-  const [today, setToday] = useState<TodaysPlays | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    let timer = 0;
-    const load = async () => {
-      try {
-        const next = await pieApi.getTodaysPlays();
-        if (active) {
-          setToday(next);
-          setError('');
-        }
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : 'Today’s plays are not available.');
-      }
-      if (active) timer = window.setTimeout(load, REFRESH_MS);
-    };
-    void load();
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, []);
-
+export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string }> = ({ today, error }) => {
   return (
     <section aria-labelledby="plays-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
       <div>
@@ -59,7 +33,7 @@ export const PlayCards: React.FC = () => {
       {!error && !today && <p className="text-sm">Loading…</p>}
       {today && today.cards.length === 0 && (
         <p className="text-sm">
-          {today.last_candle ? 'No setup yet today. PIE Trader takes a trade only when every rule is met.' : 'No candles yet. Connect Angel One on the Brokers tab.'}
+          {today.last_candle ? 'No setup yet today. PIE Trader takes a trade only when every rule is met.' : 'No candles yet. Connect your broker first.'}
         </p>
       )}
       {today?.cards.map((c) => <Card key={c.id} c={c} />)}

@@ -61,7 +61,8 @@ export async function brokerLogin(token: string, email: string, totp: unknown): 
 }
 
 export interface LivePrices {
-  prices: { index: IndexSymbol; price: number | null }[];
+  /** `close` is yesterday's, so that the day's change can be shown. */
+  prices: { index: IndexSymbol; price: number | null; close: number | null }[];
   fetchedAt: number;
 }
 
@@ -83,8 +84,8 @@ async function loadPrices(token: string): Promise<LivePrices> {
   const prices = await Promise.all(
     INDICES.map(async ({ index, symbol, token: instrument, exchange = 'NSE' }) => {
       const body = await gateway(`/api/broker/test/ltp?symbol=${encodeURIComponent(symbol)}&token=${instrument}&exchange=${exchange}`, token);
-      const price = body.success === true && typeof body.ltp === 'number' && body.ltp > 0 ? body.ltp : null;
-      return { index, price };
+      const positive = (value: unknown) => (body.success === true && typeof value === 'number' && value > 0 ? value : null);
+      return { index, price: positive(body.ltp), close: positive(body.close) };
     })
   );
   return { prices, fetchedAt: Date.now() };

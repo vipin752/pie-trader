@@ -128,7 +128,9 @@ public class AngelLoginController {
             if (node != null && node.path("status").asBoolean())
                 return ResponseEntity.ok(Map.of(
                     "success", true, "symbol", symbol,
-                    "ltp", node.path("data").path("ltp").asDouble()));
+                    "ltp", node.path("data").path("ltp").asDouble(),
+                    // Yesterday's closing price; 0 when Angel One does not send it.
+                    "close", node.path("data").path("close").asDouble()));
             return ResponseEntity.ok(Map.of(
                 "success", false, "raw", node != null ? node.toString() : "null"));
         } catch (Exception e) {

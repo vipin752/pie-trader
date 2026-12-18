@@ -56,7 +56,7 @@ class RiskEngineIT {
 
     private String client(double approved) {
         String id = UUID.randomUUID() + "@example.com";
-        engine.setApproval(id, inr(approved), TEN);
+        engine.setApproval(id, inr(approved), null, null, TEN);
         return id;
     }
 
@@ -72,6 +72,23 @@ class RiskEngineIT {
         RiskDecision d = engine.approve(c);
         assertThat(d.allowed()).isFalse();
         assertThat(d.reasons()).anyMatch(r -> r.contains(reason));
+    }
+
+    @Test
+    void the_clients_own_choices_only_make_the_rules_tighter() {
+        String id = client(300_000);
+        assertThat(engine.today(id, TEN).orElseThrow().style()).isEqualTo(TradingStyle.FULL);
+        engine.setApproval(id, inr(300_000), TradingStyle.SCALP, 1, TEN);
+        refused(trade(id, 6, 5, 30, TEN), "scalping");
+        assertThat(engine.approve(good(id, TEN)).allowed()).isTrue();
+        refused(good(id, TEN.plusMinutes(5)), "1 trades already");
+
+        engine.setApproval(id, inr(400_000), null, null, TEN); // only the amount
+        var today = engine.today(id, TEN).orElseThrow();
+        assertThat(today.style()).isEqualTo(TradingStyle.SCALP);
+        assertThat(today.maxTrades()).isEqualTo(1);
+        engine.setApproval(id, inr(400_000), TradingStyle.FULL, 20, TEN);
+        assertThat(engine.today(id, TEN).orElseThrow().maxTrades()).as("never more than the platform allows").isEqualTo(3);
     }
 
     @Test
@@ -203,7 +220,7 @@ class RiskEngineIT {
             LocalDate.of(2026, 12, 22), TEN), "only ₹30000 of the approved amount");
         assertThat(engine.approve(good(id, TEN)).allowed()).isTrue(); // costs 19,500
         refused(trade(id, 6, 1, 3, TEN), "only ₹10500 of the approved amount");
-        assertThat(engine.setApproval(id, inr(19_000), TEN)).as("cannot drop below open trades").isNull();
+        assertThat(engine.setApproval(id, inr(19_000), null, null, TEN)).as("cannot drop below open trades").isNull();
     }
 
     @Test

@@ -4,7 +4,10 @@
  */
 export type ApprovalResult = 'saved' | 'in-use' | 'unreachable';
 
-export async function sendApproval(userId: string, approvedInr: number): Promise<ApprovalResult> {
+export async function sendApproval(
+  userId: string,
+  approval: { approvedInr: number; style?: 'FULL' | 'SCALP'; maxTradesPerDay?: number }
+): Promise<ApprovalResult> {
   const key = process.env.PIE_RISK_KEY?.trim();
   if (!key) return 'saved';
   const base = process.env.PIE_RISK_ENGINE_URL?.trim() || 'http://localhost:8081';
@@ -12,7 +15,7 @@ export async function sendApproval(userId: string, approvedInr: number): Promise
     const res = await fetch(`${base}/api/risk/clients/${encodeURIComponent(userId)}/approval`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'X-Risk-Key': key },
-      body: JSON.stringify({ approvedInr }),
+      body: JSON.stringify(approval),
       signal: AbortSignal.timeout(4000),
     });
     if (res.ok) return 'saved';
@@ -42,7 +45,7 @@ export async function approveOrder(
 /** Sends amounts approved before the engine was set up. Tries again until it has them all. */
 export async function syncApprovals(approvals: Map<string, number>): Promise<void> {
   for (const [userId, amount] of approvals) {
-    const result = await sendApproval(userId, amount);
+    const result = await sendApproval(userId, { approvedInr: amount });
     if (result === 'unreachable') break;
     if (result === 'in-use') console.warn('An approved amount is below what open trades use; the Risk Engine keeps the old one.');
     approvals.delete(userId);

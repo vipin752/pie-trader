@@ -103,7 +103,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
             </p>
           </div>
           <ol className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-slate-600 dark:text-slate-300">
-            {['Register and verify your email', 'Sign in and choose a plan', 'Set your trader profile', 'Connect your broker, or skip'].map((step, i) => (
+            {['Register and verify your email', 'Sign in and choose a plan', 'Connect your broker, or skip', 'Set your trading limits'].map((step, i) => (
               <li key={step} className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                 <span>

@@ -58,17 +58,15 @@ import {
   pieApi,
   type SessionInfo,
 } from './services/pieApiClient';
-import { ManualOrder } from './components/ManualOrder';
 import { People } from './components/People';
-import { MarketNews } from './components/MarketNews';
-import { PastDay } from './components/PastDay';
-import { PlayCards } from './components/PlayCards';
 import { BrokerConnections } from './components/BrokerConnections';
-import { ProfileForm } from './components/ProfileForm';
+import { AngelOnePanel } from './components/AngelOnePanel';
+import { TradingDesk } from './components/TradingDesk';
+import { TradingSetupDialog } from './components/TradingSetup';
 import { OnboardingShell } from './components/views/OnboardingShell';
 import { PlansView } from './components/views/PlansView';
 import { LoginView, rememberAccount } from './components/LoginView';
-import { InsideTabOption, WorkspaceShell } from './components/WorkspaceShell';
+import { InsideTabOption, isSamplePage, WorkspaceShell } from './components/WorkspaceShell';
 import { DashboardView } from './components/views/DashboardView';
 import { OptionChainView } from './components/views/OptionChainView';
 import { IntelligenceView } from './components/views/IntelligenceView';
@@ -248,6 +246,7 @@ export default function App() {
   const [backendConfig, setBackendConfig] = useState<BackendConnectionConfig>(initialPrefs.backendConfig);
   const [session, setSession] = useState<UserSession | null>(null);
   const [access, setAccess] = useState<Omit<SessionInfo, 'session'> | null>(null);
+  const [askSetup, setAskSetup] = useState(false);
   const [serverProblem, setServerProblem] = useState('');
   const [restoringSession, setRestoringSession] = useState<boolean>(true);
 
@@ -343,6 +342,8 @@ export default function App() {
       const info = await pieApi.getSession();
       setSession(info.session);
       setAccess(info);
+      // The owner's desk asks by itself, because only it knows that their broker is connected.
+      setAskSetup(!info.isOwner && info.hasFullAccess && !info.hasProfile && info.brokerStepDone);
       setServerProblem('');
       rememberAccount();
       if (info.hasWorkspace) await refreshDeskFromBackend();
@@ -357,7 +358,7 @@ export default function App() {
   // Each step is a new page to the user, so start it at the top.
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [access?.hasWorkspace, access?.hasProfile, access?.brokerStepDone]);
+  }, [access?.hasWorkspace, access?.brokerStepDone]);
 
   useEffect(() => {
     void loadAccess().finally(() => setRestoringSession(false));
@@ -610,27 +611,15 @@ export default function App() {
   if (!access.hasWorkspace) {
     return <PlansView name={session.displayName} email={session.email} onActivated={loadAccess} onLogout={handleLogout} />;
   }
-  if (!access.hasProfile) {
-    return (
-      <OnboardingShell
-        step={1}
-        title="Your trader profile"
-        intro="These choices set your limits and how PIE Trader talks to you. You can change them later."
-        onLogout={handleLogout}
-      >
-        <ProfileForm submitLabel="Save and continue" onSaved={loadAccess} />
-      </OnboardingShell>
-    );
-  }
   if (!access.brokerStepDone) {
     return (
       <OnboardingShell
-        step={2}
+        step={1}
         title="Connect your broker"
-        intro="You sign in at the broker, not here. PIE Trader reads prices only, and paper mode stays on."
+        intro={access.isOwner ? 'Save your Angel One details once. The 6-digit code is asked each time. Paper trading stays on.' : 'You sign in at the broker, not here. PIE Trader reads prices only, and paper trading stays on.'}
         onLogout={handleLogout}
       >
-        <BrokerConnections allowed={access.mayConnectBroker} />
+        {access.isOwner ? <AngelOnePanel /> : <BrokerConnections allowed={access.mayConnectBroker} />}
         <button
           type="button"
           onClick={async () => {
@@ -661,6 +650,7 @@ export default function App() {
     authorizedInr: deploymentConfig.authorizedAllocationInr,
   });
 
+  const onSamples = isSamplePage(activeTab, access.isOwner);
   const currentInsideTab = insideTabsState[activeTab];
   const handleSelectInsideTab = (id: string) => {
     setInsideTabsState((prev) => ({ ...prev, [activeTab]: id }));
@@ -669,14 +659,15 @@ export default function App() {
   return (
     <>
       <GlobalTooltip />
-      <div role="status" className="bg-amber-500 text-slate-950 text-xs sm:text-sm font-semibold text-center px-4 py-2">
-        Educational demo. Prices and setups on these screens are samples, and orders are off.
-        {' Live prices from your own broker are under Brokers.'}
+      <div role="status" className={`text-xs sm:text-sm text-center px-4 py-2 ${onSamples ? 'bg-amber-500 text-slate-950 font-semibold' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'}`}>
+        {onSamples ? 'Sample page: the prices and setups here are made up.' : 'Educational demo with paper trading. Not investment advice.'}
       </div>
+      {askSetup && <TradingSetupDialog onClose={() => setAskSetup(false)} onSaved={async () => { setAskSetup(false); await loadAccess(); }} />}
       <WorkspaceShell
         session={session}
         onLogout={handleLogout}
         isOwner={access.isOwner}
+        onSamples={onSamples}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         activeTab={activeTab}
@@ -731,15 +722,8 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'dashboard' && access.isOwner && (
-          <div className="mb-6 space-y-6">
-            <PlayCards />
-            <ManualOrder />
-            <PastDay />
-            <MarketNews />
-          </div>
-        )}
-        {activeTab === 'dashboard' && (
+        {activeTab === 'dashboard' && access.isOwner && <TradingDesk onSetupSaved={loadAccess} />}
+        {activeTab === 'dashboard' && !access.isOwner && (
           <DashboardView
             insideTab={insideTabsState.dashboard}
             onChangeInsideTab={(t) => setInsideTabsState((p) => ({ ...p, dashboard: t }))}
@@ -1042,6 +1026,7 @@ export default function App() {
             isOwner={access.isOwner}
             mayConnectBroker={access.mayConnectBroker}
             onProfileSaved={refreshDeskFromBackend}
+            onBrokerConnected={() => setActiveTab('dashboard')}
             auditLogs={auditLogs}
             session={session}
             isDark={isDark}

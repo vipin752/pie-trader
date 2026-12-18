@@ -498,8 +498,10 @@ Open `http://localhost:3000`. A new visitor sees **Register** first.
 3. **Sign in**. Keycloak checks the password on its own page, then returns.
    Three wrong passwords suspend the account for 30 minutes. Signing in without
    having entered a code only leads to the code page.
-4. Choose the free **Demo** plan, save a **trader profile**, then **connect a
-   broker** or skip. The workspace opens.
+4. Choose the free **Demo** plan, then **connect a broker** or skip. The
+   dashboard opens. Only after the broker is connected does it ask for the
+   trading limits: approved amount, **Scalping** or **Full plan**, and the most
+   trades in a day. The Risk Engine enforces them.
 5. After 30 days the plans page returns. Data is kept.
 
 **Sessions.** The browser holds one HttpOnly cookie. Keycloak's access and
@@ -528,8 +530,9 @@ own account and are shown only to them. There is no order call in this code.
 The platform owner can also connect through the Java gateway with a 6-digit
 code (Brokers tab), using the `ANGELONE_*` values in the gateway's `.env`.
 
-The other screens still use sample data, apart from the owner's NIFTY play
-cards on the dashboard, and orders are off. `PIE_DEMO_MODE` in
+The owner's dashboard shows only real values. Option Chain, Market Intel, Basket
+and Capital, and the dashboard of other users, still use sample data and say so.
+Orders are paper only. `PIE_DEMO_MODE` in
 `ui/.env` allows paper orders on those samples for a demo.
 
 ### Who can use PIE Trader
@@ -553,15 +556,16 @@ Free, with no domain and no server. Your computer must stay on.
 
 1. Register and make yourself the owner first (`bash scripts/setup-keycloak.sh your@email`).
 2. Install [Tailscale](https://tailscale.com/download), sign in, and connect.
-3. Start the Risk Engine, gateway and Python as usual. Then open Git Bash with
-   **Run as administrator**:
+3. Open Docker Desktop. Then open Git Bash with **Run as administrator**:
 
    ```bash
    bash scripts/share.sh on
    ```
 
    The first time, Tailscale may print a link to switch Funnel on. Open it and agree.
-4. Restart the Java gateway once. Send the printed `https://….ts.net` address to others.
+4. When it prints **SHARED at**, start the rest in a second Git Bash window:
+   `bash scripts/start.sh`. Stop it first if it was already running.
+5. Send the printed `https://….ts.net` address to others.
    A new address can take ten minutes to work everywhere.
 
 `Ctrl+C` stops sharing. `bash scripts/share.sh off` goes back to `localhost:3000`.

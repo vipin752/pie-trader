@@ -3,6 +3,9 @@
 #
 #   bash scripts/start.sh
 #
+# To share it with others, run "bash scripts/share.sh on" in a second window
+# first, then this.
+#
 # Docker:        PostgreSQL, Redis, Kafka, Keycloak, Risk Engine
 # This window:   Java gateway, Python engine, website
 #
@@ -68,7 +71,6 @@ echo "   PostgreSQL, Redis and Kafka are started"
 say "Login (Keycloak)"
 bash "$ROOT/scripts/setup-keycloak.sh" >"$LOGS/login.log" 2>&1 || { tail -n 15 "$LOGS/login.log" >&2; fail "The login could not be set up."; }
 PUBLIC="$(value "$ROOT/infrastructure/.env" PIE_PUBLIC_URL)"
-[ -z "$PUBLIC" ] || fail "PIE Trader is set up for $PUBLIC. Run: bash scripts/share.sh off"
 echo "   Keycloak is ready"
 
 say "Risk Engine (Java 25, in Docker)"
@@ -127,28 +129,34 @@ else
 fi
 
 say "Website"
-up http://localhost:3000/api/health && fail "Something already runs on port 3000. Close the old website window (Ctrl+C) and run this again."
-cd "$ROOT/ui"
-if [ ! -d node_modules ] || changed website package.json package-lock.json; then
-  echo "   Installing packages..."
-  npm install >"$LOGS/website.log" 2>&1 || { tail -n 15 "$LOGS/website.log" >&2; fail "The website packages could not be installed."; }
-  remember website package.json package-lock.json
+WEBSITE_PID=
+if [ -n "$PUBLIC" ]; then
+  # While shared, scripts/share.sh runs the website in its own window.
+  echo "   Shared at $PUBLIC, so the website runs in the share.sh window"
+else
+  up http://localhost:3000/api/health && fail "Something already runs on port 3000. Close the old website window (Ctrl+C) and run this again."
+  cd "$ROOT/ui"
+  if [ ! -d node_modules ] || changed website package.json package-lock.json; then
+    echo "   Installing packages..."
+    npm install >"$LOGS/website.log" 2>&1 || { tail -n 15 "$LOGS/website.log" >&2; fail "The website packages could not be installed."; }
+    remember website package.json package-lock.json
+  fi
+  node --import tsx server.ts >"$LOGS/website.log" 2>&1 </dev/null &
+  WEBSITE_PID=$!
+  PIDS+=("$WEBSITE_PID")
 fi
-node --import tsx server.ts >"$LOGS/website.log" 2>&1 </dev/null &
-WEBSITE_PID=$!
-PIDS+=("$WEBSITE_PID")
 
 say "Waiting for all parts (the gateway takes about a minute)"
 [ -z "$GATEWAY_PID" ] || wait_for gateway http://localhost:8080/health 240 "$GATEWAY_PID"
 [ -z "$PYTHON_PID" ] || wait_for python http://localhost:8000/health 120 "$PYTHON_PID"
-wait_for website http://localhost:3000/api/health 120 "$WEBSITE_PID"
+[ -z "$WEBSITE_PID" ] || wait_for website http://localhost:3000/api/health 120 "$WEBSITE_PID"
 
 [ -n "$(value "$ROOT/infrastructure/.env" SMTP_HOST)" ] && MAIL="real inboxes" || MAIL="http://localhost:8025"
 cat <<TEXT
 
 PIE TRADER IS RUNNING
 
-  Open it      http://localhost:3000
+  Open it      ${PUBLIC:-http://localhost:3000}
   Email codes  $MAIL
   Database     http://localhost:5050
 
@@ -157,7 +165,7 @@ TEXT
 # Until Ctrl+C, or until one of the parts stops by itself.
 while true; do
   for pid in "${PIDS[@]}"; do
-    kill -0 "$pid" 2>/dev/null || { tail -n 20 "$LOGS"/{gateway,python,website}.log >&2; fail "One of the parts has stopped. See above."; }
+    kill -0 "$pid" 2>/dev/null || { tail -n 20 "$LOGS"/{gateway,python,website}.log >&2 || true; fail "One of the parts has stopped. See above."; }
   done
   sleep 5
 done

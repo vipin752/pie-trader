@@ -51,6 +51,7 @@ interface WorkspaceShellProps {
   onOpenExperienceChat: () => void;
   isExperienceChatActive?: boolean;
   isOwner: boolean;
+  onSamples: boolean;
   children: React.ReactNode;
 }
 
@@ -124,6 +125,10 @@ const ADMIN_NAV: (typeof PRIMARY_NAV)[number] = {
 
 const INDEX_LIST: IndexSymbol[] = ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 
+/** A page whose numbers are made up. The dashboard of the owner is real; the others still see the sample one. */
+export const isSamplePage = (tab: PrimaryWorkspaceTab, isOwner: boolean) =>
+  PRIMARY_NAV.find((item) => item.id === tab)?.sample === true || (tab === 'dashboard' && !isOwner);
+
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   session,
   onLogout,
@@ -145,11 +150,13 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   onOpenExperienceChat,
   isExperienceChatActive = false,
   isOwner,
+  onSamples,
   children,
 }) => {
   const nav = isOwner ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const currentSpec = indices[activeIndex];
+  const title = nav.find((item) => item.id === activeTab)?.label;
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
@@ -164,7 +171,8 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </span>
         </div>
 
-        {/* Shared Active Index Quick Selector in Rail */}
+        {onSamples && (<>
+{/* Shared Active Index Quick Selector in Rail */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-2">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
             Sample prices
@@ -201,6 +209,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             })}
           </div>
         </div>
+        </>)}
 
         {/* Workspace Navigation */}
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -220,7 +229,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
-                {item.sample && <SampleTag />}
+                {isSamplePage(item.id, isOwner) && <SampleTag />}
               </button>
             );
           })}
@@ -234,7 +243,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 {session.displayName}
               </div>
               <div className="text-slate-500 dark:text-slate-400 truncate">
-                {session.riskProfile} · {session.sessionMode === 'PAPER_DESK' ? 'Paper Desk' : 'Read-Only'}
+                {isOwner ? 'Owner' : 'Member'} · Paper trading
               </div>
             </div>
             <button
@@ -255,6 +264,8 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Desktop Top Bar (Single row, crisp metrics) */}
         <header className="hidden lg:flex items-center justify-between gap-6 px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md sticky top-0 z-30">
+          {!onSamples && <span className="font-display font-semibold text-sm">{title}</span>}
+          {onSamples && (<>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 min-w-0 text-xs">
             <div className="flex items-center gap-2 whitespace-nowrap">
               <span className="font-display font-semibold text-sm text-slate-900 dark:text-white">
@@ -303,6 +314,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               </span>
             </div>
           </div>
+          </>)}
 
           <div className="flex items-center gap-2.5 shrink-0">
             <button
@@ -320,6 +332,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               <span>AI Coach</span>
             </button>
 
+            {onSamples && (
             <button
               type="button"
               onClick={onToggleKillSwitch}
@@ -334,6 +347,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               <Power className="w-3.5 h-3.5" />
               <span>{limits.killSwitchEngaged ? 'Kill Switch Active' : 'Kill Switch'}</span>
             </button>
+            )}
 
             <button
               type="button"
@@ -354,6 +368,8 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             <div className="w-7 h-7 rounded-md bg-sky-600 text-white font-display font-bold flex items-center justify-center text-xs shrink-0">
               π
             </div>
+            {!onSamples && <span className="font-display font-semibold text-sm truncate">{title}</span>}
+            {onSamples && (<>
             <div className="relative flex items-center">
               <select
                 aria-label="Select option index"
@@ -372,9 +388,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 truncate">
               {currentSpec.spot.toLocaleString('en-IN')}
             </span>
+            </>)}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onSamples && (
             <span
               className={`font-mono text-xs font-semibold tabular-nums px-2 py-1 ${
                 totalPnlInr >= 0 ? 'text-sky-600 dark:text-sky-400' : 'text-rose-600 dark:text-rose-400'
@@ -382,6 +400,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             >
               {totalPnlInr >= 0 ? '+' : ''}₹{totalPnlInr.toLocaleString('en-IN')}
             </span>
+            )}
             <button
               type="button"
               onClick={onOpenExperienceChat}
@@ -413,6 +432,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
         </header>
 
+        {(onSamples || activeTab === 'brokers') && (<>
         {/* Shared Inside Tab Bar (Synchronized with active workspace & active index) */}
         <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]/60 px-4 lg:px-6">
           <div className="flex items-center justify-between gap-4">
@@ -438,13 +458,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               })}
             </div>
 
-            <div className="hidden md:flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+            <div className={`${onSamples ? 'hidden md:flex' : 'hidden'} items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0`}>
               <span>Shared Context: {activeIndex}</span>
               <span aria-hidden="true">·</span>
               <span>{currentSpec.expiries[0]} Expiry</span>
             </div>
           </div>
         </div>
+        </>)}
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-8 max-w-[1380px] w-full mx-auto">
@@ -505,7 +526,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   {session.displayName} · PIE Desk
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {session.riskProfile} Profile · Net Equity ₹{netEquityInr.toLocaleString('en-IN')}
+                  Paper trading
                 </p>
               </div>
               <button
@@ -517,6 +538,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               </button>
             </div>
 
+            {onSamples && (<>
             {/* Shared Index Pills */}
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Switch Shared Index</div>
@@ -540,6 +562,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 ))}
               </div>
             </div>
+            </>)}
 
             {/* All Workspaces */}
             <div className="space-y-1.5">
@@ -563,7 +586,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span>{item.label}</span>
-                      {item.sample && <SampleTag />}
+                      {isSamplePage(item.id, isOwner) && <SampleTag />}
                     </button>
                   );
                 })}
@@ -572,6 +595,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
             {/* Emergency Kill Switch & Logout */}
             <div className="grid grid-cols-2 gap-2.5 pt-2">
+              {onSamples && (
               <button
                 type="button"
                 onClick={onToggleKillSwitch}
@@ -586,6 +610,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 <Power className="w-4 h-4" />
                 <span>{limits.killSwitchEngaged ? 'Disengage Kill' : 'Kill Switch'}</span>
               </button>
+              )}
               <button
                 type="button"
                 onClick={onLogout}

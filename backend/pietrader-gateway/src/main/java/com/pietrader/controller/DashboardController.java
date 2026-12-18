@@ -331,7 +331,8 @@ public class DashboardController {
         String symbol = body.getOrDefault("symbol", "").toUpperCase();
         if ("ALL".equals(symbol)) {
             List<com.pietrader.broker.model.OrderResponse> r = squareOffService.squareOffAll("MANUAL_UI");
-            return ResponseEntity.ok(Map.of("status", "OK", "closed", r.size()));
+            List<String> failed = r.stream().filter(x -> !SquareOffService.sold(x) && !"NO_POSITION".equals(x.getStatus())).map(x -> String.valueOf(x.getSymbol())).toList();
+            return ResponseEntity.ok(Map.of("status", failed.isEmpty() ? "OK" : "FAILED", "closed", r.stream().filter(SquareOffService::sold).count(), "failed", failed));
         }
         if (!positionManager.hasActivePosition(symbol))
             return ResponseEntity.ok(Map.of("status", "NO_POSITION", "symbol", symbol));

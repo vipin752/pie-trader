@@ -29,8 +29,8 @@ Done in this order, one page at a time, so that everything keeps working between
 |---|---|---|
 | 1 | People, roles, who may register or connect a broker | **In Java** |
 | 2 | Broker logins, connections and manual order approval | `ui/server/broker` |
-| 3 | Desk: positions, capital, profit and loss | `ui/server.ts` on sample prices |
-| 4 | Trader profile and approved amount | `ui/server/profile`, then the Risk Engine |
+| 3 | Desk: positions, money, profit and loss | **In Java** for the owner (`com.pietrader.desk`); other users still see samples |
+| 4 | Trading limits: amount, style, trades a day | Kept in `ui/server/profile`, enforced by the Risk Engine |
 | 5 | Plans and payments | `ui/server/subscription` |
 | 6 | Registration and email codes | `ui/server/identity` |
 
@@ -38,8 +38,9 @@ Done in this order, one page at a time, so that everything keeps working between
 
 | Page | Numbers |
 |---|---|
-| Register, email code, sign in, plans, profile | Real |
+| Register, email code, sign in, plans, trading limits | Real |
 | Admin | Real, from Java |
 | Brokers | Real, once Angel One is connected |
-| Dashboard: plays, order by hand, past day, news | Real, once Angel One is connected. The cards below them are samples |
+| Owner's dashboard: prices, side, money, positions, plays, past day, news | Real, once Angel One is connected |
+| Dashboard of other users | **Samples** |
 | Option Chain, Market Intel, Basket, Capital | **Samples**, and marked so in the menu |

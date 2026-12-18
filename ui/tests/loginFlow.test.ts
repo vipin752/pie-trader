@@ -46,7 +46,7 @@ const idp = {
   angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 },
 };
 /** Stands in for com.pietrader.access in the Java gateway. Its rules are tested there. */
-const java = { openRegistration: true, brokerForEveryone: false, brokerAllowed: new Set<string>(), removed: new Set<string>(), seen: [] as string[], down: false };
+const java = { openRegistration: true, brokerForEveryone: false, brokerAllowed: new Set<string>(), removed: new Set<string>(), seen: [] as string[], down: false, stuck: false };
 function resetIdp() {
   Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, signsInAs: { email: 'user@example.com', sub: 'kc-user-1' }, down: false, roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 } });
 }
@@ -152,6 +152,11 @@ before(async () => {
         if (body.includes('"OWNER"')) return send(400, { error: 'Choose a role from the list.' });
         if (req.method === 'POST') return send(200, { registered: false });
         return send(200, { openRegistration: java.openRegistration, brokerForEveryone: java.brokerForEveryone, people: [] });
+      }
+      if (url === '/api/desk') return send(200, { brokerConnected: true, mode: 'PAPER', moneyState: 'NOT_APPROVED', money: null, positions: [], closedToday: [] });
+      if (url === '/api/squareoff') {
+        assert.equal(body, '{"symbol":"ALL"}');
+        return send(200, java.stuck ? { status: 'FAILED', closed: 1, failed: ['NIFTY'] } : { status: 'OK', closed: 2, failed: [] });
       }
       if (url.startsWith('/api/manual-trade')) {
         const order = JSON.parse(body) as Record<string, string>;
@@ -798,11 +803,16 @@ test('PROFILE-1: every save is a new version and can only tighten the limits', a
   const second = await save({ maxTradesPerDay: 20 });
   assert.equal(second.profile.version, first.profile.version + 1);
   assert.equal((await limits()).maxTradesPerDay, 4, 'the platform limit still applies');
-  for (const bad of [{ instruments: [] }, { instruments: 'NIFTY 50' }, { maxTradesPerDay: 0 }, { maxTradesPerDay: 2.5 }, { maxTradesPerDay: '2' }, { riskPreference: 'YOLO' }, { aiStyle: undefined }]) {
+  for (const bad of [{ instruments: [] }, { instruments: 'NIFTY 50' }, { maxTradesPerDay: 0 }, { maxTradesPerDay: 2.5 }, { maxTradesPerDay: '2' }, { riskPreference: 'YOLO' }, { tradingStyle: 'YOLO' }]) {
     assert.equal((await call('/api/profile', token, 'POST', { ...profile, ...bad })).status, 400, JSON.stringify(bad));
   }
   const info = (await (await call('/api/auth/session', token)).json()) as Record<string, unknown>;
   assert.equal(info.hasProfile, true);
+  // The pop-up sends three choices only; the others stay as they were.
+  const short = await (await call('/api/profile', token, 'POST', { approvedCapitalInr: 200000, tradingStyle: 'SCALP', maxTradesPerDay: 1 })).json() as { profile: Record<string, unknown> };
+  assert.deepEqual([short.profile.tradingStyle, short.profile.maxTradesPerDay, short.profile.aiStyle], ['SCALP', 1, 'brief']);
+  assert.equal(risk.approvals.at(-1)!.body, '{"approvedInr":200000,"style":"SCALP","maxTradesPerDay":1}');
+  await save({ tradingStyle: 'FULL' });
 });
 
 test('APPROVAL-1: nothing can go past the amount the client approved', async () => {
@@ -846,7 +856,7 @@ test('APPROVAL-2: the Risk Engine gets the amount first, and nothing is saved wi
   const saved = async () => ((await (await call('/api/profile', token)).json()) as { profile: { approvedCapitalInr: number } }).profile.approvedCapitalInr;
   assert.equal((await save(200000)).status, 200);
   assert.match(risk.approvals.at(-1)!.path, /^\/api\/risk\/clients\/[^/@]+%40[^/]+\/approval$/);
-  assert.deepEqual({ ...risk.approvals.at(-1), path: '' }, { path: '', key: RISK_KEY, body: '{"approvedInr":200000}' });
+  assert.deepEqual({ ...risk.approvals.at(-1), path: '' }, { path: '', key: RISK_KEY, body: '{"approvedInr":200000,"style":"FULL","maxTradesPerDay":2}' });
   for (const [status, expected] of [[500, 503], [401, 503], [409, 409]]) {
     risk.status = status;
     assert.equal((await save(30000)).status, expected);
@@ -1022,4 +1032,20 @@ test('PEOPLE-4: removing somebody who is signed in makes their next request chec
   idp.refreshStatus = 400; // what Keycloak answers for a disabled user
   assert.equal((await call('/api/auth/session', trader)).status, 401);
   assert.equal(idp.refreshCalls, calls + 1);
+});
+
+test('DESK-2: the desk and "close all" are for the owner, and a position that stays open is never called closed', async () => {
+  resetIdp();
+  const trader = await login();
+  assert.equal((await call('/api/broker/desk', trader)).status, 403);
+  assert.equal((await call('/api/broker/close-all', trader, 'POST')).status, 403);
+  Object.assign(idp, OWNER_LOGIN);
+  const owner = await login();
+  assert.equal((await json(await call('/api/broker/desk', owner))).moneyState, 'NOT_APPROVED');
+  assert.equal((await call('/api/broker/close-all', owner, 'POST')).status, 200);
+  java.stuck = true;
+  const stuck = await call('/api/broker/close-all', owner, 'POST');
+  java.stuck = false;
+  assert.equal(stuck.status, 502);
+  assert.match(String((await json(stuck)).error), /Not closed: NIFTY/);
 });

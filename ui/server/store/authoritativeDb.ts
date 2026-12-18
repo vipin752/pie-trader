@@ -129,6 +129,7 @@ interface ProfileRow {
   avoid_expiry_day: boolean;
   avoid_overnight: boolean;
   ai_style: TraderProfile['aiStyle'];
+  trading_style: TraderProfile['tradingStyle'];
   saved_at: Date;
 }
 
@@ -143,6 +144,7 @@ const toProfile = (row: ProfileRow): TraderProfile => ({
   avoidExpiryDay: row.avoid_expiry_day,
   avoidOvernight: row.avoid_overnight,
   aiStyle: row.ai_style,
+  tradingStyle: row.trading_style,
   savedAt: row.saved_at.toISOString(),
 });
 
@@ -216,11 +218,11 @@ class AuthoritativeDb {
       await sql.query('SELECT 1 FROM account WHERE email = $1 FOR UPDATE', [email]);
       const saved = await sql.query<ProfileRow>(
         `INSERT INTO trader_profile (email, version, approved_capital_inr, experience, instruments, timeframe,
-           risk_preference, max_trades_per_day, avoid_expiry_day, avoid_overnight, ai_style)
-         SELECT $1, COALESCE(max(version), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM trader_profile WHERE email = $1
+           risk_preference, max_trades_per_day, avoid_expiry_day, avoid_overnight, ai_style, trading_style)
+         SELECT $1, COALESCE(max(version), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 FROM trader_profile WHERE email = $1
          RETURNING *`,
         [email, input.approvedCapitalInr, input.experience, input.instruments, input.timeframe, input.riskPreference,
-          input.maxTradesPerDay, input.avoidExpiryDay, input.avoidOvernight, input.aiStyle]
+          input.maxTradesPerDay, input.avoidExpiryDay, input.avoidOvernight, input.aiStyle, input.tradingStyle]
       );
       return toProfile(saved.rows[0]);
     });

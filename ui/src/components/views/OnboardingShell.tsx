@@ -1,10 +1,10 @@
 import React from 'react';
 
-const STEPS = ['Plan', 'Trader profile', 'Broker'];
+const STEPS = ['Plan', 'Broker'];
 
-/** The frame around the three steps between signing in and the workspace. */
+/** The frame around the steps between signing in and the workspace. */
 export const OnboardingShell: React.FC<{
-  step: 0 | 1 | 2;
+  step: 0 | 1;
   title: string;
   intro: string;
   onLogout: () => void;

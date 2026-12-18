@@ -53,7 +53,8 @@ SHARED at   https://$NAME
 Sign in as  $OWNER
 Anyone with the address can register. Change that, or remove
 people, on the Admin page.
-Restart the Java gateway once, so that it accepts the new address.
+Now start the rest in a second window: bash scripts/start.sh
+(already running? Ctrl+C there and start it again)
 Keep this window open. Ctrl+C stops sharing.
 
 TEXT

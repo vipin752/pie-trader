@@ -29,4 +29,16 @@ class ManualTradeTest {
         assertThat(controller.quote(Map.of("symbol", "NIFTY", "strike", "26000 CE", "lots", "many")).getStatusCode().value()).isEqualTo(400);
         verify(orders, times(1)).forceExecute(any(), any(), any(), anyInt(), any());
     }
+
+    @Test
+    void closing_everything_says_which_position_is_still_open() {
+        var exits = mock(com.pietrader.service.SquareOffService.class);
+        when(exits.squareOffAll("MANUAL_UI")).thenReturn(java.util.List.of(
+            OrderResponse.builder().status("PAPER").symbol("NIFTY").build(),
+            OrderResponse.builder().status("FAILED").symbol("SENSEX").errorMessage("broker down").build()));
+        var controller = new DashboardController(null, null, null, null, null, exits, null, null, null, null, null, null, null);
+
+        assertThat(controller.squareoff(Map.of("symbol", "ALL")).getBody())
+            .containsEntry("status", "FAILED").containsEntry("closed", 1L).containsEntry("failed", java.util.List.of("SENSEX"));
+    }
 }

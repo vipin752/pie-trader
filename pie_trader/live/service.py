@@ -7,7 +7,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 from ..auto.candles import Candle
-from .context import Vix, session
+from .context import Vix, mood, session
 from .finder import Finder, Setup
 from .options import OptionBook
 from .plays import Outcome, choose_play, probabilities
@@ -175,7 +175,10 @@ class Intelligence:
                             "validUntil": card["valid_until"]})
 
     def cards(self) -> dict:
-        today = self.clock().date()
+        now = self.clock()
+        today = now.date()
         with self.lock:
-            return {"symbol": self.symbol, "history": len(self.outcomes), "last_candle": self.last.isoformat() if self.last else None,
+            vix = self.finder.vix.at(now)
+            view = {**self.finder.plan.view(), "session": session(now.time()), "vix": vix, "mood": mood(vix)}
+            return {"view": view, "symbol": self.symbol, "history": len(self.outcomes), "last_candle": self.last.isoformat() if self.last else None,
                     "cards": self.store.cards(self.symbol, today), "not_taken": dict(self.finder.why_not.most_common(8))}
