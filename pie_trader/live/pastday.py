@@ -11,13 +11,12 @@ from collections import Counter
 from ..auto.options import UNDERLYINGS, OptionContract, bs_price
 from .context import Vix, session
 from .finder import Finder
-from .options import MAX_RISK_PCT, MIN_RISK_PCT, WRITERS_MINUTES, implied_volatility, strikes_to_try, writers, writers_refuse
+from .options import MAX_RISK_PCT, MIN_RISK_PCT, NOT_RISEN, WRITERS_MINUTES, has_risen, implied_volatility, strikes_to_try, writers, writers_refuse
 from .option_outcomes import InvalidPurchase, Purchase, follow
-from .plays import PLAYS
+from .selector import WAIT, select
 
 WARM_UP = dt.timedelta(days=120)
 MINUTE = dt.timedelta(minutes=1)
-
 
 def _buy(setup, contract: OptionContract, chart: dict) -> Purchase | str:
     """The purchase, or why this strike cannot be bought."""
@@ -31,6 +30,11 @@ def _buy(setup, contract: OptionContract, chart: dict) -> Purchase | str:
     if stop >= c.open:
         return "no room for a stop"
     risk = (c.open - stop) / c.open * 100
+    turn, last = max((t for t in chart if t <= setup.touched_at), default=None), chart.get(setup.found_at - MINUTE)
+    if turn is None or last is None:
+        return "its chart is too short to confirm"
+    if not has_risen(chart[turn].close, last.close):
+        return NOT_RISEN
     if risk > MAX_RISK_PCT:
         return f"the stop risks {risk:.1f}% of its price; the most allowed is {MAX_RISK_PCT:.0f}%"
     if risk < MIN_RISK_PCT:
@@ -49,62 +53,80 @@ def _writers(charts: dict, spot: float, at: dt.datetime):
     return writers(spot, oi(max(then, first)), oi(last))
 
 
-def option_charts(store, symbol: str, day: dt.date) -> tuple[dict, dt.date | None]:
-    """(strike, type) → minute → candle of the nearest expiry, and that expiry."""
+def option_charts(store, symbol: str, day: dt.date) -> list[tuple[dt.date, dict]]:
+    """The two nearest expiries with prices, each with (strike, type) → minute → candle."""
     charts = store.option_day(symbol, day)
-    expiry = min((k.expiry for k in charts if k.expiry >= day), default=None)
-    return {(k.strike, k.opt): v for k, v in charts.items() if k.expiry == expiry}, expiry
+    return [(e, {(k.strike, k.opt): v for k, v in charts.items() if k.expiry == e}) for e in sorted({k.expiry for k in charts if k.expiry >= day})[:2]]
 
 
-def decide(symbol: str, setups: list, charts: dict, expiry: dt.date | None, broken: dict, strike: float | None = None, opt: str | None = None) -> list[dict]:
-    """One day's setups in order: which are traded, which refused and why, and how each trade ended.
-    `broken`: side → minutes of that day whose close broke the 3-minute trail."""
-    contract = lambda k, side: OptionContract(symbol, expiry, k, side)
+def _option(setup, book: list) -> tuple[Purchase | None, dict]:
+    """The option to buy, by the order and checks of OptionBook.pick, and what the card tells about the choice."""
+    day, about = setup.found_at.date(), {"tried": []}
+    for expiry, charts in book:
+        today = expiry == day
+        if today and 10 not in setup.plays:
+            about["tried"].append("The option that ends today is only for 1:10, and there is no room for it.")
+            continue
+        seen = _writers(charts, setup.entry, setup.found_at)
+        about |= {"pcr": seen and round(seen.pcr, 2), "writers": seen and round(seen.shift * 100, 1)}
+        why = writers_refuse(seen, setup.side)
+        if why:
+            about["tried"].append(why)
+        else:
+            for k in strikes_to_try(setup, [k for k, side in charts if side == setup.side]):
+                got = _buy(setup, OptionContract(setup.symbol, expiry, k, setup.side), charts[k, setup.side])
+                if not isinstance(got, str):
+                    return got, about
+                about["tried"].append(f"{k:g} {setup.side}: {got}.")
+            if len(about["tried"]) == 0:
+                about["tried"].append("No strike in the money had a price.")
+        if not today:
+            break
+    return None, about
 
-    expiry_day = bool(setups) and expiry == setups[0].found_at.date()
-    main = 10 if expiry_day else 3
+
+def decide(symbol: str, setups: list, book: list, broken: dict, records: list[dict], strike: float | None = None, opt: str | None = None) -> list[dict]:
+    """One day's setups in order: which are traded and with which plan, which are refused and why, and how each trade ended.
+    The plan is the selector's, from `records` that had finished by then. `broken`: side → minutes of that day whose close
+    broke the 3-minute trail. "purchase" and "decision" are objects for the caller, not for JSON."""
     trades, free_from, used = [], None, set()
     for s in setups:
         card = {"at": s.found_at.isoformat(), "side": s.side, "kind": s.kind, "score": s.score, "index": round(s.entry, 2),
                 "index_stop": round(s.stop, 2), "pattern": (s.context or {}).get("pattern"), "evidence": s.evidence, "plays": s.plays}
         trades.append(card)
-        if strike is not None and opt == s.side and (strike, opt) in charts:
-            got = _buy(s, contract(strike, opt), charts[strike, opt])
-            card["yours"] = {"reason": got} if isinstance(got, str) else follow(got, charts[strike, opt], main, broken[s.side])
-        if not charts:
-            card["reason"] = "No option prices are stored for that day."
-            continue
-        if free_from and s.found_at < free_from:
-            card["reason"] = "An earlier trade was still open."
-            continue
-        part = session(s.found_at.time())
-        if part in used:
-            card["reason"] = "This session already had its trade."
-            continue
-        if expiry_day and 10 not in s.plays:
-            card["reason"] = "Expiry day: only a 1:10 trade is allowed, and there was no room for one."
-            continue
-        seen = _writers(charts, s.entry, s.found_at)
-        card |= {"pcr": seen and round(seen.pcr, 2), "writers": seen and round(seen.shift * 100, 1)}
-        why = writers_refuse(seen, s.side)
-        if why:
-            card["reason"] = why
-            continue
-        for k in strikes_to_try(s, [k for k, side in charts if side == s.side]):
-            got = _buy(s, contract(k, s.side), charts[k, s.side])
-            if isinstance(got, str):
-                card.setdefault("reason", f"{k:g} {s.side}: {got}.")
-                continue
-            card.pop("reason", None)
-            # 1:3 for every client, 1:10 on expiry day; the bigger plays only where there was room for them.
-            card |= {"option": f"{k:g} {s.side}", "trade": follow(got, charts[k, s.side], main, broken[s.side]),
-                     "bigger": [follow(got, charts[k, s.side], n, broken[s.side]) for n in s.plays if n > 3 and n != main]}
+        part, bought, reason = session(s.found_at.time()), None, ""
+        if not book:
+            reason = "No option prices are stored for that day."
+        elif free_from and s.found_at < free_from:
+            reason = "An earlier trade was still open."
+        elif part in used:
+            reason = "This session already had its trade."
+        else:
+            bought, about = _option(s, book)
+            card |= about
+            reason = "" if bought else next(iter(about["tried"]), "No strike in the money had a price.")
+        decision = select(s, records, bought, reason)
+        card |= {"purchase": bought, "decision": decision}
+        chart = bought and dict(book)[bought.expiry][bought.strike, bought.opt]
+        if decision.selected_plan == WAIT:
+            card["reason"] = decision.reason
+        else:
+            card |= {"option": bought.name, "expiry": bought.expiry.isoformat(), "trade": follow(bought, chart, decision.selected_plan, broken[s.side]),
+                     "bigger": [follow(bought, chart, n, broken[s.side]) for n in s.plays if n != decision.selected_plan and not decision.expiry_day]}
             used.add(part)
             free_from = dt.datetime.fromisoformat(card["trade"]["ended"])
-            break
-        else:
-            card.setdefault("reason", "No strike in the money had a price.")
+        if strike is not None and opt == s.side:
+            mine = next(((e, c[strike, opt]) for e, c in book if (strike, opt) in c), None)
+            if mine:
+                got = _buy(s, OptionContract(symbol, mine[0], strike, opt), mine[1])
+                plan = 10 if mine[0] == s.found_at.date() else 3 if decision.selected_plan == WAIT else decision.selected_plan
+                card["yours"] = {"reason": got} if isinstance(got, str) else follow(got, mine[1], plan, broken[s.side])
     return trades
+
+
+def plain(card: dict) -> dict:
+    """A card of `decide` for JSON."""
+    return {**{k: v for k, v in card.items() if k not in ("purchase", "decision")}, "selector": card["decision"].shown()}
 
 
 def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: str | None = None) -> dict:
@@ -127,19 +149,19 @@ def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: s
                 broken[side].add(c.ts)
     refused = finder.why_not
     plan, lot = finder.plan, UNDERLYINGS[symbol].lot
-    charts, expiry = option_charts(store, symbol, day)
-    expiry_day = expiry == day
-    trades = decide(symbol, setups, charts, expiry, broken, strike, opt)
+    book = option_charts(store, symbol, day)
+    expiry = book[0][0] if book else None
+    trades = [plain(c) for c in decide(symbol, setups, book, broken, store.option_evidence(symbol), strike, opt)]
 
     r2 = lambda x: None if x is None else round(x, 2)
-    out = {"symbol": symbol, "day": day.isoformat(), "lot": lot, "expiry": expiry and expiry.isoformat(), "expiry_day": expiry_day,
+    out = {"symbol": symbol, "day": day.isoformat(), "lot": lot, "expiry": expiry and expiry.isoformat(), "expiry_day": expiry == day,
            "side": plan.side(), "opening": plan.opening(), "bias": dict(finder.flow.bias), "quiet": plan.quiet,
            "open": r2(plan.open), "high": r2(plan.box[0]), "low": r2(plan.box[1]), "close": r2(today[-1].close),
            "yesterday": plan.before and [r2(x) for x in plan.before], "higher_high": r2(plan.higher_high), "lower_low": r2(plan.lower_low),
            "trades": trades, "result": sum(t["trade"]["result"] for t in trades if "trade" in t),
            "not_taken": dict(refused.most_common(5))}
     if strike is not None and opt:
-        chart = charts.get((strike, opt))
+        chart = next((c[strike, opt] for _, c in book if (strike, opt) in c), None)
         out["strike"] = {"option": f"{strike:g} {opt}", "error": "No prices are stored for this strike on that day."} if not chart else \
             {"option": f"{strike:g} {opt}", **_hindsight(chart)}
     return out

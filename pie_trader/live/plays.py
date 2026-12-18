@@ -7,7 +7,6 @@ The Java gateway applies the same rules to the option's price (PlayBook.java).
 from __future__ import annotations
 
 import datetime as dt
-import math
 from dataclasses import dataclass, field
 
 from ..auto.candles import Candle
@@ -20,7 +19,6 @@ PLAYS = {
     10: ((1, 0, 0), (3, 0.3, 0), (5, 0.5, 0), (8, 0.1, 0), (10, 1, None)),  # 10 lots: 3 at 1:3, 5 at 1:5, 1 at 1:8, 1 at 1:10
 }
 DAY_END = dt.time(15, 10)
-MIN_HISTORY = 30  # fewer finished setups than this is not evidence
 
 
 @dataclass
@@ -73,28 +71,3 @@ class Outcome:
                 self.result[str(n)] = done
                 del self.legs[n]
         return self.result if not self.legs else None
-
-
-def band(score: int) -> str:
-    return "70+" if score >= 70 else "50-69" if score >= 50 else "under 50"
-
-
-def probabilities(outcomes: list[tuple[int, dict]], score: int) -> dict:
-    """How often each play reached its full target. Measured, never estimated:
-    with too little history the answer is None, and the card says so."""
-    same = [o for s, o in outcomes if band(s) == band(score)]
-    used, basis = (same, f"past setups scoring {band(score)}") if len(same) >= MIN_HISTORY else ([o for _, o in outcomes], "past setups")
-    n = len(used)
-    out = {"history": n, "basis": basis, "plays": {}}
-    for play in PLAYS:
-        if n < MIN_HISTORY:
-            out["plays"][play] = None
-            continue
-        p = sum(o[str(play)]["hit"] for o in used) / n
-        z = 1.96  # Wilson 95% range
-        mid = (p + z * z / (2 * n)) / (1 + z * z / n)
-        half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-        out["plays"][play] = {"probability": round(p, 3), "low": round(max(0.0, mid - half), 3), "high": round(mid + half, 3),
-                              "average_r": round(sum(o[str(play)]["r"] for o in used) / n, 2)}
-    return out
-

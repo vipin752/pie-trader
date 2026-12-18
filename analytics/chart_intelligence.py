@@ -40,8 +40,6 @@ class ChartIntelligence:
         self._missed: dict[str, tuple[float, dict]] = {}
         self._missed_lock = threading.Lock()
         self._delayed: dict[str, tuple[float, dict]] = {}
-        self._history: dict[tuple, dict] = {}      # (index, days back) → state, the last candle it was made from, result
-        self._history_lock = threading.Lock()
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="ChartIntelligence", daemon=True).start()
@@ -183,26 +181,13 @@ class ChartIntelligence:
         return two_charts(engine.store, engine.symbol, now_india(), contract, until)
 
     def history(self, symbol: str, days: int) -> dict | None:
-        """Every setup of these days. Reading five years takes a minute, so it runs beside the request and is kept until a new day is stored."""
+        """Every setup of these days. The engine reads all stored days once, at its start."""
         engine = self._engines.get(symbol.upper())
         if engine is None:
             return None
-        first, key = now_india().date() - dt.timedelta(days=days), (engine.symbol, days)
-        fresh = (now_india().date(), engine.last and engine.last.date())
-        with self._history_lock:
-            kept = self._history.get(key)
-            if kept and kept["of"] == fresh and kept["state"] != "FAILED":
-                return {"state": kept["state"], **kept["result"]}
-            job = self._history[key] = {"state": "WORKING", "of": fresh, "result": {}}
-
-        def work():
-            try:
-                job.update(result=history.trades(engine.store, engine.symbol, first), state="READY")
-            except Exception:
-                logger.exception("❌ Trade history of %s", engine.symbol)
-                job["state"] = "FAILED"
-        threading.Thread(target=work, name="TradeHistory", daemon=True).start()
-        return {"state": "WORKING"}
+        if engine.past is None:
+            return {"state": "WORKING" if engine.learning and engine.learning.is_alive() else "FAILED"}
+        return {"state": "READY", **history.trades(engine.past, engine.symbol, now_india().date() - dt.timedelta(days=days))}
 
     def replay(self, symbol: str, at: dt.datetime) -> dict | None:
         engine = self._engines.get(symbol.upper())

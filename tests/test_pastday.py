@@ -71,6 +71,11 @@ class Memory:
     def candles(self, symbol, since=None):
         return [c for c in self.index if since is None or c.ts >= since] if symbol == "NIFTY" else []
 
+    records = ()
+
+    def option_evidence(self, symbol):
+        return list(self.records)
+
     def fii_dii(self):
         return {}
 

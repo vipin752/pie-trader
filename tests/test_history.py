@@ -17,7 +17,14 @@ from test_pastday import Memory
 def past():
     cs = minutes(90, 4)
     first = sorted({c.ts.date() for c in cs})[45]
-    return cs, first, history.trades(Memory(cs), "NIFTY", first)
+    run = history.run(Memory(cs), "NIFTY")
+    return cs, first, {**history.trades(run, "NIFTY", first), "records": run["records"]}
+
+
+def stored(cs, h):
+    store = Memory(cs)
+    store.records = h["records"]
+    return store
 
 
 def test_the_list_says_the_same_as_the_past_day_page(past):
@@ -46,7 +53,7 @@ def test_without_option_prices_nothing_is_made_up(past):
     class Bare(Memory):
         def option_day(self, symbol, day):
             return {}
-    h = history.trades(Bare(cs), "NIFTY", first)
+    h = history.trades(history.run(Bare(cs), "NIFTY"), "NIFTY", first)
     assert h["days_with_prices"] == 0 and h["trades"] and all(t["result"] == "REJECTED" and not t["prices"] and t["selector"] == "WAIT" for t in h["trades"])
     r = history.replay(Bare(cs), "NIFTY", dt.datetime.fromisoformat(h["trades"][0]["at"]))
     assert r["option"] is None and r["steps"] == [] and "No option prices" in r["missing"]
@@ -56,7 +63,7 @@ def test_a_replay_decides_with_nothing_that_came_later(past):
     cs, _, h = past
     t = next(t for t in h["trades"] if t["result"] != "REJECTED")
     at = dt.datetime.fromisoformat(t["at"])
-    r = history.replay(Memory(cs), "NIFTY", at)
+    r = history.replay(stored(cs, h), "NIFTY", at)
     assert r["card"] == t and len(r["index"]) == 375 and len(r["option"]) == 375
     assert r["steps"][0]["at"] == t["at"] and r["steps"][0]["price"] == t["entry"]
     assert all(e["known"] > e["at"] for e in r["events"] + r["pat"]["marks"])
@@ -65,7 +72,7 @@ def test_a_replay_decides_with_nothing_that_came_later(past):
     changed = history.replay(Memory(other), "NIFTY", at)
     for part in ("decision", "zones", "levels", "structure", "targets", "plan"):
         if part == "decision":      # what the writers did comes from option prices, which this test also works out from the index
-            assert {k: v for k, v in changed[part].items() if k not in ("writers", "pcr", "selector")} == {k: v for k, v in r[part].items() if k not in ("writers", "pcr", "selector")}
+            assert {k: v for k, v in changed[part].items() if k not in ("writers", "pcr", "selector", "tried")} == {k: v for k, v in r[part].items() if k not in ("writers", "pcr", "selector", "tried")}
         else:
             assert changed[part] == r[part], part
     assert changed["pat"]["blocks"] == r["pat"]["blocks"]

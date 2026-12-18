@@ -9,67 +9,73 @@ from __future__ import annotations
 
 import datetime as dt
 
-from ..auto.options import UNDERLYINGS
 from .context import Vix
 from .finder import Bars, Finder
 from .liquidity import read_map
 from .pastday import MINUTE, WARM_UP, decide, option_charts
 from .pat import Pat
-from .option_outcomes import Purchase, excursion, word
-from .plays import PLAYS, Outcome
-from .selector import select
+from .option_outcomes import excursion, record, word
+from .plays import PLAYS
+
+OLD_ENOUGH = dt.timedelta(days=40)     # earlier candles that the direction of a day needs
 
 
-def _walk(store, symbol: str, first: dt.date, last: dt.date | None = None):
-    """(day, its setups, its trail breaks, setup id → the setups that had finished before it)."""
-    start = dt.datetime.combine(first, dt.time())
-    candles = [c for c in store.candles(symbol, start - WARM_UP) if last is None or c.ts.date() <= last]
-    vix = Vix(store.candles("INDIA VIX", start - WARM_UP))
+def _walk(store, symbol: str, first: dt.date | None, last: dt.date | None = None):
+    """(day, its setups, its trail breaks), oldest first. Without `first`: every stored day after the warm-up."""
+    start = first and dt.datetime.combine(first, dt.time())
+    candles = [c for c in store.candles(symbol, start and start - WARM_UP) if last is None or c.ts.date() <= last]
+    if not candles:
+        return
+    start = start or candles[0].ts + OLD_ENOUGH
+    vix = Vix(store.candles("INDIA VIX", candles[0].ts))
     finder = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions())
-    running, finished, found, proof, broken, day = [], [], [], {}, {"CE": set(), "PE": set()}, None
+    found, broken, day = [], {"CE": set(), "PE": set()}, None
     for c in candles:
         if c.ts.date() != day:
             if found:
-                yield day, found, broken, {k: finished[:n] for k, n in proof.items()}
-            day, found, proof, broken = c.ts.date(), [], {}, {"CE": set(), "PE": set()}
-        new, still = finder.on_candle(c), []
-        for o in running:
-            result = o.update(c, finder.broken)
-            finished.append((o.setup.score, result)) if result else still.append(o)
-        running = still + [Outcome(s) for s in new]
+                yield day, found, broken
+            day, found, broken = c.ts.date(), [], {"CE": set(), "PE": set()}
+        new = finder.on_candle(c)
         for side in finder.broken:
             broken[side].add(c.ts)
         if c.ts >= start:
             found += new
-            for s in new:
-                proof[s.id] = len(finished)
     if found:
-        yield day, found, broken, {k: finished[:n] for k, n in proof.items()}
+        yield day, found, broken
 
 
-def _card(setup, proof: list, card: dict, charts: dict, expiry) -> dict:
+def _line(setup, card: dict, book: list) -> dict:
     """What the list needs of one decision."""
-    c, trade = setup.context, card.get("trade")
-    expiry_day = expiry == setup.found_at.date()
-    out = {"at": card["at"], "side": setup.side, "kind": setup.kind, "score": setup.score, "option": card.get("option"), "expiry": expiry and expiry.isoformat(),
-           "expiry_day": expiry_day, "session": c["session"], "mood": c["mood"], "quiet": setup.quiet, "charts": c["confidence"]["charts"],
-           "pace": "quiet" if setup.quiet else "normal", "prices": bool(charts), "reason": card.get("reason"),
-           "selector": select(setup, proof, expiry_day, "" if trade else card.get("reason") or "Not traded.")["plan"]}
+    c, trade, bought, decision = setup.context, card.get("trade"), card["purchase"], card["decision"]
+    out = {"at": card["at"], "side": setup.side, "kind": setup.kind, "score": setup.score, "option": card.get("option"), "expiry": bought and bought.expiry.isoformat(),
+           "expiry_day": decision.expiry_day, "session": c["session"], "mood": c["mood"], "quiet": setup.quiet, "charts": c["confidence"]["charts"],
+           "pace": "quiet" if setup.quiet else "normal", "prices": bool(book), "reason": card.get("reason"), "selector": decision.selected_plan, "evidence": decision.evidence["trades"]}
     if not trade:
         return out | {"result": "REJECTED"}
-    strike, opt = card["option"].split()
-    p = Purchase(setup.id, setup.symbol, opt, float(strike), expiry, UNDERLYINGS[setup.symbol].lot, setup.found_at, trade["entry"], trade["stop"])
-    return out | {"result": word(trade["r"]), "plan": trade["play"], **{k: trade[k] for k in ("lots", "units", "entry", "stop", "ended", "gross", "charges", "r", "gross_r", "missing")},
-                  "net": trade["result"], "exits": trade["orders"] - 1, **excursion(p, charts[float(strike), opt])}
+    return out | {"result": word(trade["r"]), "plan": trade["play"], **{k: trade[k] for k in ("lots", "units", "entry", "stop", "ended", "gross", "charges", "r", "gross_r", "missing", "how")},
+                  "net": trade["result"], "exits": trade["orders"] - 1, **excursion(bought, dict(book)[bought.expiry][bought.strike, bought.opt])}
 
 
-def trades(store, symbol: str, first: dt.date) -> dict:
-    """Newest first."""
-    out, priced, days = [], 0, 0
-    for day, setups, broken, proof in _walk(store, symbol, first):
-        charts, expiry = option_charts(store, symbol, day)
-        days, priced = days + 1, priced + bool(charts)
-        out += [_card(s, proof[s.id], c, charts, expiry) for s, c in zip(setups, decide(symbol, setups, charts, expiry, broken))]
+def run(store, symbol: str) -> dict:
+    """Every stored day once, oldest first. Each decision sees only the option trades that had finished before it."""
+    lines, records, days = [], [], []
+    for day, setups, broken in _walk(store, symbol, None):
+        book = option_charts(store, symbol, day)
+        days.append({"day": day.isoformat(), "prices": bool(book)})
+        for s, card in zip(setups, decide(symbol, setups, book, broken, records)):
+            lines.append(_line(s, card, book))
+            bought = card["purchase"]
+            if "trade" in card:
+                records.append(record(bought, dict(book)[bought.expiry][bought.strike, bought.opt], broken[s.side], s.plays,
+                                      expiry_day=card["decision"].expiry_day, session=s.context["session"], quiet=s.quiet, mood=s.context["mood"], vix=s.context["vix"],
+                                      chosen=card["decision"].selected_plan))
+    return {"lines": lines, "records": records, "days": days}
+
+
+def trades(past: dict, symbol: str, first: dt.date) -> dict:
+    """The list of the page, newest first, from `run`."""
+    since = first.isoformat()
+    out, days = [x for x in past["lines"] if x["at"] >= since], [d for d in past["days"] if d["day"] >= since]
     taken = [t for t in out if t["result"] != "REJECTED"]
     rs = [t["r"] for t in taken]
     curve = top = fall = 0.0
@@ -79,7 +85,7 @@ def trades(store, symbol: str, first: dt.date) -> dict:
         fall = max(fall, top - curve)
     mean = sum(rs) / len(rs) if rs else None
     half = 1.96 * (sum((r - mean) ** 2 for r in rs) / (len(rs) - 1) / len(rs)) ** 0.5 if len(rs) > 1 else None
-    return {"symbol": symbol, "from": first.isoformat(), "days_with_setups": days, "days_with_prices": priced, "trades": out[::-1],
+    return {"symbol": symbol, "from": since, "days_with_setups": len(days), "days_with_prices": sum(d["prices"] for d in days), "trades": out[::-1],
             "sum": {"taken": len(taken), "rejected": len(out) - len(taken), **{k: sum(t["result"] == v for t in taken) for k, v in (("wins", "WIN"), ("losses", "LOSS"), ("even", "BREAK EVEN"))},
                     "average_r": mean if mean is None else round(mean, 2), "range_r": half and round(half, 2), "net": sum(t["net"] for t in taken), "fall_r": round(fall, 2)}}
 
@@ -103,25 +109,23 @@ def replay(store, symbol: str, at: dt.datetime) -> dict:
     place = next((i for i, s in enumerate(one[1]) if s.found_at == at), None) if one else None
     if place is None:
         return {"error": "No setup was found at that minute."}
-    _, setups, broken, proof = one
-    charts, expiry = option_charts(store, symbol, day)
-    s, card = setups[place], decide(symbol, setups, charts, expiry, broken)[place]
+    _, setups, broken = one
+    book = option_charts(store, symbol, day)
+    s, card = setups[place], decide(symbol, setups, book, broken, store.option_evidence(symbol))[place]
     candles = [c for c in store.candles(symbol, dt.datetime.combine(day, dt.time()) - dt.timedelta(days=65)) if c.ts.date() <= day]
     today, before = [c for c in candles if c.ts.date() == day], [c for c in candles if c.ts < at]
     then, whole = read_map(symbol, before, day), read_map(symbol, candles, day)
     rows = lambda cs: [[c.ts.isoformat(), round(c.open, 2), round(c.high, 2), round(c.low, 2), round(c.close, 2)] for c in cs]
     way = 1 if s.side == "CE" else -1
-    trade, option = card.get("trade"), None
-    if card.get("option"):
-        strike, opt = card["option"].split()
-        chart = charts[float(strike), opt]
-        option = rows(sorted((c for c in chart.values()), key=lambda c: c.ts))
+    trade, option, bought = card.get("trade"), None, card["purchase"]
+    if trade:
+        option = rows(sorted(dict(book)[bought.expiry][bought.strike, bought.opt].values(), key=lambda c: c.ts))
     plan = trade["play"] if trade else 3
     level = {c.ts: c.close for c in today}
     steps = [{**x, "index": level.get(dt.datetime.fromisoformat(x["at"]) - MINUTE, round(s.entry, 2))} for x in (trade or {}).get("steps", [])]
     return {
-        "symbol": symbol, "day": day.isoformat(), "card": _card(s, proof[s.id], card, charts, expiry), "index": rows(today), "option": option,
-        "missing": None if option else "No option prices are stored for that day." if not charts else "No option was bought, so there is no option chart.",
+        "symbol": symbol, "day": day.isoformat(), "card": _line(s, card, book), "index": rows(today), "option": option,
+        "missing": None if option else "No option prices are stored for that day." if not book else "No option was bought, so there is no option chart.",
         "plan": {"entry": round(s.entry, 2), "stop": round(s.stop, 2), "targets": {str(n): round(s.entry + way * n * s.risk, 2) for n, *_ in PLAYS[plan] if n >= 2},
                  "note": "Targets on NIFTY are the same multiples of the stop. The trade itself follows the option's price."},
         "steps": steps, "events": [{**e, "known": (dt.datetime.fromisoformat(e["at"]) + dt.timedelta(minutes=5)).isoformat()} for e in whole["events"]],
@@ -129,4 +133,4 @@ def replay(store, symbol: str, at: dt.datetime) -> dict:
         "breaks": sorted((t + MINUTE).isoformat() for t in broken[s.side] if t >= at), "pat": _pat(candles, day, at),
         "decision": {"charts": {str(k): v for k, v in s.context["charts"].items()}, "confidence": s.context["confidence"], "score": s.score, "coverage": s.coverage,
                      "items": s.items(), "writers": card.get("writers"), "pcr": card.get("pcr"),
-                     "selector": select(s, proof[s.id], expiry == day, "" if trade else card.get("reason") or "Not traded.")}}
+                     "selector": card["decision"].shown(), "tried": card.get("tried", [])}}

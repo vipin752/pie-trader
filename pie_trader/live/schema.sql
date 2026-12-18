@@ -90,3 +90,17 @@ CREATE TABLE IF NOT EXISTS market_state (
     id BIGSERIAL PRIMARY KEY, symbol TEXT NOT NULL, spot DOUBLE PRECISION, atm DOUBLE PRECISION,
     iv DOUBLE PRECISION, pcr DOUBLE PRECISION, regime TEXT, recorded_at BIGINT NOT NULL, raw_json JSONB NOT NULL
 );
+
+-- What each bought option did under the three plans, on its own candles (option_outcomes.record). The evidence of the
+-- plan selector. Worked out again from the stored prices at every start, so a correction of the rules reaches all of it.
+CREATE TABLE IF NOT EXISTS option_outcomes (
+    setup_id   UUID PRIMARY KEY,
+    symbol     TEXT NOT NULL,
+    expiry     DATE NOT NULL,
+    strike     DOUBLE PRECISION NOT NULL CHECK (strike > 0),
+    opt        TEXT NOT NULL CHECK (opt IN ('CE', 'PE')),
+    lot        INT NOT NULL CHECK (lot > 0),
+    bought_at  TIMESTAMP NOT NULL,
+    data       JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS option_outcomes_symbol ON option_outcomes (symbol, bought_at);

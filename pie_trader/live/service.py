@@ -7,11 +7,15 @@ import threading
 from zoneinfo import ZoneInfo
 
 from ..auto.candles import Candle
+from ..auto.options import UNDERLYINGS
+from . import history
 from .context import Vix, mood, session
+from .evidence import chances
 from .finder import Finder, Setup
+from .option_outcomes import InvalidPurchase, Purchase, usable
 from .options import OptionBook
-from .plays import Outcome, probabilities
-from .selector import select
+from .plays import Outcome
+from .selector import WAIT, select
 
 log = logging.getLogger(__name__)
 INDIA = ZoneInfo("Asia/Kolkata")
@@ -58,6 +62,9 @@ class Intelligence:
         self.minute: Candle | None = None
         self.running: list[Outcome] = []
         self.traded_in: set = set()   # (day, session) that had a trade
+        self.past: dict | None = None  # history.run over every stored day; None while it is being read
+        self.evidence: list[dict] = store.option_evidence(symbol)
+        self.learning: threading.Thread | None = None
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -78,6 +85,24 @@ class Intelligence:
                     at = dt.datetime.fromisoformat(c["found_at"])
                     self.traded_in.add((at.date(), session(at.time())))
             log.info("%s: %d candles read, %d finished setups in history", self.symbol, len(recent), len(self.outcomes))
+
+        self.learn()
+
+    def learn(self) -> None:
+        """Reads every stored day again beside the live prices. Until it is done, the evidence of the last start counts."""
+        def work():
+            try:
+                past = history.run(self.store, self.symbol)
+                if self.learning is not threading.current_thread():
+                    return  # newer prices arrived and are being read
+                self.store.replace_option_evidence(self.symbol, past["records"])
+                self.past, self.evidence = past, past["records"]
+                log.info("%s: %d past option trades are the evidence for the plans", self.symbol, len(self.evidence))
+            except Exception:
+                log.exception("%s: the past option trades could not be read", self.symbol)
+        self.past = None
+        self.learning = threading.Thread(target=work, name=f"Learn {self.symbol}", daemon=True)
+        self.learning.start()
 
     def on_flows(self) -> None:
         """New FII and DII figures are in the database."""
@@ -159,14 +184,22 @@ class Intelligence:
     def _found(self, s: Setup) -> None:
         now = self.clock()
         self.running.append(Outcome(s))
-        prob = probabilities(self.outcomes, s.score)
         part = s.found_at.date(), session(s.found_at.time())
         pick, reason = (None, "This session already had its trade.") if part in self.traded_in else self.book.pick(s, now)
-        card = {"probability": prob, "plays": s.plays, "traded": False, "reason": reason,
-                "valid_until": (s.found_at + VALID_FOR).isoformat()}
-        card["selector"] = select(s, self.outcomes, bool(pick and pick.expiry_day), "" if pick else reason)
+        bought = None
         if pick:
-            play = card["selector"]["plan"]
+            c = pick.contract
+            try:
+                bought = Purchase(s.id, c.underlying, c.opt, c.strike, c.expiry, UNDERLYINGS[c.underlying].lot, s.found_at, pick.entry, pick.stop)
+            except InvalidPurchase as e:
+                reason = str(e)
+        decision = select(s, self.evidence, bought, reason)
+        if decision.selected_plan == WAIT:
+            pick, reason = None, decision.reason
+        card = {"probability": chances(usable(self.evidence, s.found_at)[0], decision.expiry_day), "plays": s.plays, "traded": False, "reason": reason,
+                "valid_until": (s.found_at + VALID_FOR).isoformat(), "selector": decision.shown()}
+        if pick:
+            play = decision.selected_plan
             risk = pick.entry - pick.stop
             card |= {"traded": self.trades, "reason": "" if self.trades else WATCH_ONLY, "option": f"{pick.contract.strike:g} {pick.contract.opt}", "expiry": pick.contract.expiry.isoformat(),
                      "entry": pick.entry, "stop": pick.stop, "play": play, "expiry_day": pick.expiry_day, "option_detail": pick.detail,

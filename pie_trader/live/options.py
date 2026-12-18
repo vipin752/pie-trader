@@ -177,8 +177,8 @@ class OptionBook:
         before = [p for m, p, _ in q.minutes if m <= setup.touched_at]
         if not before:
             return None, "its chart is too short to confirm."
-        if q.ltp <= before[-1] and setup.risk > 0:
-            return None, "the option has not risen since price turned."
+        if not has_risen(before[-1], q.ltp):
+            return None, f"{NOT_RISEN}."
         iv = implied_volatility(setup.entry, c, now, q.ltp)
         if iv is None:
             return None, "its price does not fit the index price."
@@ -191,6 +191,14 @@ class OptionBook:
             return None, f"the stop is only {pick.risk_pct:.1f}% away; ordinary movement would hit it."
         pick.detail = greeks(setup.entry, c, now, iv)
         return pick, ""
+
+
+NOT_RISEN = "the option has not risen since price turned"
+
+
+def has_risen(at_the_turn: float, now: float) -> bool:
+    """The option must confirm the index: worth more than when price came back to the level."""
+    return now > at_the_turn
 
 
 def writers_refuse(seen: Writers | None, side: str) -> str:

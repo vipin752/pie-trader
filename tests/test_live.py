@@ -18,8 +18,7 @@ from pie_trader.live.patterns import pattern
 from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
 from pie_trader.live.options import OptionBook, OptionCandle, implied_volatility, strikes_to_try, writers
-from pie_trader.live.plays import MIN_HISTORY, Outcome, probabilities
-from pie_trader.live.selector import WAIT, advantage, select
+from pie_trader.live.plays import Outcome
 from pie_trader.live.service import Intelligence, replay
 from pie_trader.live.store import Store
 from pie_trader.live.volume import VolumeSpread
@@ -275,47 +274,7 @@ def test_the_candle_being_made_tells_which_end_came_first():
     assert now["day"] == {"open": 103, "high": 120, "low": 101, "close": 118, "first": "low"}
 
 
-# ── probability is measured or absent ──
-def history(n, hits, score=55):
-    return [(score, {p: {"r": 2.0 if i < hits else -1.0, "hit": i < hits} for p in ("3", "6", "10")}) for i in range(n)]
-
-
-def test_no_probability_without_enough_history():
-    p = probabilities(history(MIN_HISTORY - 1, 20), 55)
-    assert p["plays"] == {3: None, 6: None, 10: None}
-
-
-def test_probability_comes_from_similar_setups_when_there_are_enough():
-    p = probabilities(history(40, 10, 55) + history(40, 30, 80), 85)
-    assert p["basis"] == "past setups scoring 70+" and p["plays"][3]["probability"] == 0.75
-    assert p["plays"][3]["low"] < 0.75 < p["plays"][3]["high"]
-    assert probabilities(history(40, 10, 55) + history(5, 5, 80), 85)["basis"] == "past setups"
-
-
-def past(n, six, ten, three=0.0):
-    """n finished setups; a little scatter, so that there is a range."""
-    return [(20, {"3": {"r": three, "hit": False}, "6": {"r": six + (i % 3 - 1) * .1, "hit": False}, "10": {"r": ten + (i % 3 - 1) * .1, "hit": False}}) for i in range(n)]
-
-
-def test_a_bigger_plan_needs_proof_on_the_same_setups():
-    s = setup()                                                        # room for every plan
-    assert s.plays == [3, 6, 10]
-    assert select(s, [], False)["plan"] == select(s, past(29, 5, 9), False)["plan"] == 3, "too little history proves nothing"
-    assert select(s, past(40, .01, -.5), False)["plan"] == 3, "the range still reaches zero"
-    assert select(s, past(40, .5, .2), False)["plan"] == 6 and select(s, past(40, .5, .9), False)["plan"] == 10
-    assert advantage(past(40, .5, .9, three=.5), 6)["average"] == 0
-
-
-def test_without_room_on_expiry_day_or_with_a_refusal_the_selector_waits():
-    near = setup(far=140.0)
-    assert near.plays == [3] and select(near, past(40, .5, .9), False)["plan"] == 3, "no room for the bigger ones"
-    assert select(setup(), [], True)["plan"] == 10 and select(near, [], True)["plan"] == WAIT
-    no = select(setup(), [], False, "Option writers are not known.")
-    assert no["plan"] == WAIT and no["why"] == "Option writers are not known."
-    for plan in no["plans"].values():
-        assert plan["for"] or plan["against"]
-
-
+# ── evidence of a setup ──
 def test_every_piece_of_evidence_has_a_state_a_source_and_a_time():
     s = setup(evidence={**{k: True for k in WEIGHTS}, "volume_spread": None, "weekly_trend": False, "liquidity_sweep": False, "fii_dii": None})
     s.known = {"fii_dii": T.date() - dt.timedelta(days=9), "fii_positions": None}
@@ -417,6 +376,9 @@ class Memory:
     def fii_positions(self): return {}
     def outcomes(self, _): return []
     def replace_history(self, *_): pass
+    def option_evidence(self, _): return []
+    def replace_option_evidence(self, *_): pass
+    def option_day(self, *_): return {}
     def save_setup(self, *_, **__): pass
     def cards(self, *_): return []
     def last_setups(self, *_): return []

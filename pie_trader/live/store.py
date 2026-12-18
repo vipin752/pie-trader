@@ -139,6 +139,28 @@ class Store:
             return cur.fetchall()
         return self._run(work)
 
+    def replace_option_evidence(self, symbol: str, records: list[dict]) -> None:
+        rows = [(r["setup_id"], symbol, r["expiry"], r["strike"], r["opt"], r["lot"], r["at"], json.dumps(r)) for r in records]
+
+        def work(cur):
+            cur.execute("BEGIN")
+            try:
+                cur.execute("DELETE FROM option_outcomes WHERE symbol = %s", (symbol,))
+                if rows:
+                    execute_values(cur, "INSERT INTO option_outcomes VALUES %s", rows)
+                cur.execute("COMMIT")
+            except Exception:
+                cur.execute("ROLLBACK")
+                raise
+        self._run(work)
+
+    def option_evidence(self, symbol: str) -> list[dict]:
+        """option_outcomes.record of every bought option, oldest first."""
+        def work(cur):
+            cur.execute("SELECT data FROM option_outcomes WHERE symbol = %s ORDER BY bought_at", (symbol,))
+            return [r[0] for r in cur.fetchall()]
+        return self._run(work)
+
     def cards(self, symbol: str, day: dt.date) -> list[dict]:
         def work(cur):
             cur.execute("""SELECT id::text, side, found_at, score, detail, card, outcome FROM setups
