@@ -12,7 +12,10 @@ from live_data import minutes
 from pie_trader.auto.candles import Candle
 from pie_trader.auto.options import OptionContract, bs_price
 from pie_trader.live import past_prices
-from pie_trader.live.pastday import CHARGES, _hindsight, follow, review
+from pie_trader.live import option_outcomes
+from pie_trader.live.execution_cost import charges
+from pie_trader.live.option_outcomes import Purchase
+from pie_trader.live.pastday import _hindsight, review
 from pie_trader.live.context import session
 from pie_trader.live.options import OptionCandle
 
@@ -24,20 +27,26 @@ def chart(*rows, start=T):
     return {start + dt.timedelta(minutes=i): Candle(start + dt.timedelta(minutes=i), *r) for i, r in enumerate(rows)}
 
 
+def follow(chart, at, entry, stop, play, lot, broken):
+    return option_outcomes.follow(Purchase("x", "NIFTY", "CE", 25000, dt.date(2026, 7, 28), lot, at, entry, stop), chart, play, broken)
+
+
 def test_the_owners_example_200_with_a_20_rupee_stop():
     r = follow(chart((200, 205, 198, 204), (204, 221, 203, 220), (220, 241, 219, 240), (240, 261, 239, 260)), T, 200, 180, 3, 65, set())
     assert (r["cost"], r["risk"]) == (39000, 3900)
-    assert r["result"] == 65 * 40 + 130 * 60 - 195 * CHARGES and r["hit"]
+    assert r["gross"] == 65 * 40 + 130 * 60 and r["hit"]
+    assert r["orders"] == 3 and r["charges"] == charges(39000, 39000 + 10400, 3) and r["result"] == round(10400 - r["charges"])
+    assert r["r"] == round((10400 - r["charges"]) / 3900, 3), "the first risk is the measure"
     assert [s["price"] for s in r["steps"]] == [200, 220, 240, 260]
     assert "Sell 1 lot," in r["steps"][2]["what"] and "last 2 lots" in r["steps"][3]["what"]
 
 
 def test_losses_gaps_and_the_end_of_the_day():
-    assert follow(chart((200, 201, 179, 190)), T, 200, 180, 3, 65, set())["result"] == -195 * 21
+    assert follow(chart((200, 201, 179, 190)), T, 200, 180, 3, 65, set())["gross"] == -195 * 20
     gap = follow(chart((200, 201, 199, 200), (170, 175, 165, 168)), T, 200, 180, 3, 65, set())
-    assert gap["steps"][-1]["price"] == 170 and gap["result"] == -195 * 31          # sold where it opened, not at 180
+    assert gap["steps"][-1]["price"] == 170 and gap["gross"] == -195 * 30          # sold where it opened, not at 180
     free = follow(chart((200, 222, 199, 221), (221, 221, 200, 201)), T, 200, 180, 3, 65, set())
-    assert free["result"] == -195 and "Stop" in free["steps"][-1]["what"]
+    assert free["gross"] == 0 and free["how"] == "BUYING PRICE" and "Stop" in free["steps"][-1]["what"]
     late = follow(chart((200, 210, 199, 208)), T, 200, 180, 3, 65, set())           # no more prices: the last one is used
     assert "End of the day" in late["steps"][-1]["what"] and late["steps"][-1]["price"] == 208
 
@@ -46,7 +55,7 @@ def test_bigger_plays_use_six_lots_and_the_three_minute_trend():
     up = chart((200, 201, 199, 200), (200, 262, 200, 260), (260, 262, 250, 252))
     r = follow(up, T, 200, 180, 6, 65, {T + dt.timedelta(minutes=2)})
     assert r["lots"] == 6 and "trend broke" in r["steps"][-1]["what"] and r["steps"][-1]["price"] == 252
-    assert r["result"] == 195 * 60 + 195 * 52 - 390
+    assert r["gross"] == 195 * 60 + 195 * 52 and r["how"] == "STRUCTURE"
 
 
 def test_hindsight_never_sells_before_it_buys():

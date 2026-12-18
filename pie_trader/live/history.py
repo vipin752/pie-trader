@@ -9,17 +9,15 @@ from __future__ import annotations
 
 import datetime as dt
 
+from ..auto.options import UNDERLYINGS
 from .context import Vix
-from .execution_cost import charges
 from .finder import Bars, Finder
 from .liquidity import read_map
 from .pastday import MINUTE, WARM_UP, decide, option_charts
 from .pat import Pat
-from .plays import DAY_END, PLAYS, Outcome
+from .option_outcomes import Purchase, excursion, word
+from .plays import PLAYS, Outcome
 from .selector import select
-
-STEPS = (1, 2, 3, 5, 6, 8, 10)
-BREAK_EVEN = 0.05      # a result this close to nothing, in R, is neither a win nor a loss
 
 
 def _walk(store, symbol: str, first: dt.date, last: dt.date | None = None):
@@ -49,23 +47,6 @@ def _walk(store, symbol: str, first: dt.date, last: dt.date | None = None):
         yield day, found, broken, {k: finished[:n] for k, n in proof.items()}
 
 
-def _measure(chart: dict, at: dt.datetime, entry: float, stop: float) -> dict:
-    """How far the option went for and against the trade before its first stop or the day's end, in R."""
-    risk, best, worst, minutes, t = entry - stop, 0.0, 0.0, {}, at
-    while t.time() < DAY_END:
-        c = chart.get(t)
-        if c:
-            worst = min(worst, (c.low - entry) / risk)
-            if c.low <= stop:
-                break
-            best = max(best, (c.high - entry) / risk)
-            for n in STEPS:
-                if best >= n:
-                    minutes.setdefault(str(n), int((t - at).total_seconds() // 60))
-        t += MINUTE
-    return {"mfe": round(best, 2), "mae": round(worst, 2), "minutes_to": minutes}
-
-
 def _card(setup, proof: list, card: dict, charts: dict, expiry) -> dict:
     """What the list needs of one decision."""
     c, trade = setup.context, card.get("trade")
@@ -77,15 +58,9 @@ def _card(setup, proof: list, card: dict, charts: dict, expiry) -> dict:
     if not trade:
         return out | {"result": "REJECTED"}
     strike, opt = card["option"].split()
-    entry, risk = trade["steps"][0]["price"], trade["risk"] / trade["units"]
-    sales = [s for s in trade["steps"][1:] if "Sell" in s["what"]]
-    cost = charges(entry * trade["units"], trade["result"] + trade["units"] + entry * trade["units"], len(sales) + 1)
-    gross = trade["result"] + trade["units"]                       # `follow` takes one rupee a unit for charges
-    net = round(gross - cost)
-    r = round(net / (risk * trade["units"]), 2)
-    return out | {"result": "WIN" if r > BREAK_EVEN else "LOSS" if r < -BREAK_EVEN else "BREAK EVEN", "plan": trade["play"], "lots": trade["lots"], "units": trade["units"],
-                  "entry": entry, "stop": round(entry - risk, 2), "ended": trade["ended"], "gross": round(gross), "charges": cost, "net": net, "r": r,
-                  "exits": len(sales), **_measure(charts[float(strike), opt], setup.found_at, entry, entry - risk)}
+    p = Purchase(setup.id, setup.symbol, opt, float(strike), expiry, UNDERLYINGS[setup.symbol].lot, setup.found_at, trade["entry"], trade["stop"])
+    return out | {"result": word(trade["r"]), "plan": trade["play"], **{k: trade[k] for k in ("lots", "units", "entry", "stop", "ended", "gross", "charges", "r", "gross_r", "missing")},
+                  "net": trade["result"], "exits": trade["orders"] - 1, **excursion(p, charts[float(strike), opt])}
 
 
 def trades(store, symbol: str, first: dt.date) -> dict:

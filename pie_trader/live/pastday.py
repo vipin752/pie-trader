@@ -12,51 +12,15 @@ from ..auto.options import UNDERLYINGS, OptionContract, bs_price
 from .context import Vix, session
 from .finder import Finder
 from .options import MAX_RISK_PCT, MIN_RISK_PCT, WRITERS_MINUTES, implied_volatility, strikes_to_try, writers, writers_refuse
-from .plays import DAY_END, LOTS, PLAYS, _Leg
+from .option_outcomes import InvalidPurchase, Purchase, follow
+from .plays import PLAYS
 
 WARM_UP = dt.timedelta(days=120)
-CHARGES = 1.0    # ₹ per unit, buying and selling together: an estimate
 MINUTE = dt.timedelta(minutes=1)
 
 
-def follow(chart: dict, start: dt.datetime, entry: float, stop: float, play: int, lot: int, broken: set) -> dict:
-    """The trade minute by minute. `chart`: minute → option candle. `broken`: minutes whose close broke the 3-minute trail."""
-    leg, risk, lots = _Leg(PLAYS[play], play > 3), entry - stop, LOTS[play]
-    at = lambda r: round(entry + r * risk, 2)
-    steps, t, last = [{"at": start.isoformat(), "what": f"Buy {lots} lots", "price": entry}], start, entry
-    while True:
-        c = chart.get(t)
-        if c:
-            last = c.close
-        over = t.time() >= DAY_END
-        before, r = leg.next, lambda p: (p - entry) / risk
-        # A gap below the stop sells at the opening price, not at the stop.
-        if c and t > start and r(c.open) < leg.stop:
-            done = leg._end(r(c.open), False)
-        elif c or over:
-            low, high, close = (c.low, c.high, c.close) if c else (last, last, last)
-            done = leg.update(r(low), r(high), r(close), over, t in broken)
-        else:
-            done = None
-        for price_r, share, to in PLAYS[play][before:leg.next]:
-            sold = round(share * lots)
-            steps.append({"at": t.isoformat(), "price": at(price_r),
-                          "what": f"1:{price_r} reached. " + (f"Sell {sold} lot{'s' if sold > 1 else ''}, stop" if sold else "Stop") + " at " + ("the buying price" if to == 0 else f"1:{to}")})
-        if done:
-            left = round(leg.left * lots)
-            why = f"Target 1:{play} reached" if done["hit"] else "End of the day" if over else \
-                "The 3-minute trend broke" if leg.trails and t in broken and leg.exit > leg.stop else "Stop"
-            steps.append({"at": t.isoformat(), "what": f"{why}. Sell the last {left} lot{'s' if left > 1 else ''}" if left < lots else f"{why}. Sell all {lots} lots",
-                          "price": at(leg.exit)})
-            units = lots * lot
-            return {"play": play, "lots": lots, "units": units, "cost": round(entry * units), "risk": round(risk * units),
-                    "result": round(((leg.booked + leg.left * leg.exit) * risk - CHARGES) * units), "r": done["r"], "hit": done["hit"],
-                    "ended": (t + MINUTE).isoformat(), "steps": steps}
-        t += MINUTE
-
-
-def _buy(setup, contract: OptionContract, chart: dict) -> tuple[float, float] | str:
-    """(entry, stop), or why this strike cannot be bought."""
+def _buy(setup, contract: OptionContract, chart: dict) -> Purchase | str:
+    """The purchase, or why this strike cannot be bought."""
     c = chart.get(setup.found_at)
     if c is None:
         return "no price at that minute"
@@ -71,7 +35,10 @@ def _buy(setup, contract: OptionContract, chart: dict) -> tuple[float, float] | 
         return f"the stop risks {risk:.1f}% of its price; the most allowed is {MAX_RISK_PCT:.0f}%"
     if risk < MIN_RISK_PCT:
         return f"the stop is only {risk:.1f}% away; ordinary movement would hit it"
-    return c.open, stop
+    try:
+        return Purchase(setup.id, contract.underlying, contract.opt, contract.strike, contract.expiry, UNDERLYINGS[contract.underlying].lot, setup.found_at, c.open, stop)
+    except InvalidPurchase as e:
+        return str(e)
 
 
 def _writers(charts: dict, spot: float, at: dt.datetime):
@@ -94,7 +61,7 @@ def decide(symbol: str, setups: list, charts: dict, expiry: dt.date | None, brok
     `broken`: side → minutes of that day whose close broke the 3-minute trail."""
     contract = lambda k, side: OptionContract(symbol, expiry, k, side)
 
-    lot, expiry_day = UNDERLYINGS[symbol].lot, bool(setups) and expiry == setups[0].found_at.date()
+    expiry_day = bool(setups) and expiry == setups[0].found_at.date()
     main = 10 if expiry_day else 3
     trades, free_from, used = [], None, set()
     for s in setups:
@@ -103,7 +70,7 @@ def decide(symbol: str, setups: list, charts: dict, expiry: dt.date | None, brok
         trades.append(card)
         if strike is not None and opt == s.side and (strike, opt) in charts:
             got = _buy(s, contract(strike, opt), charts[strike, opt])
-            card["yours"] = {"reason": got} if isinstance(got, str) else follow(charts[strike, opt], s.found_at, *got, main, lot, broken[s.side])
+            card["yours"] = {"reason": got} if isinstance(got, str) else follow(got, charts[strike, opt], main, broken[s.side])
         if not charts:
             card["reason"] = "No option prices are stored for that day."
             continue
@@ -130,8 +97,8 @@ def decide(symbol: str, setups: list, charts: dict, expiry: dt.date | None, brok
                 continue
             card.pop("reason", None)
             # 1:3 for every client, 1:10 on expiry day; the bigger plays only where there was room for them.
-            card |= {"option": f"{k:g} {s.side}", "trade": follow(charts[k, s.side], s.found_at, *got, main, lot, broken[s.side]),
-                     "bigger": [follow(charts[k, s.side], s.found_at, *got, n, lot, broken[s.side]) for n in s.plays if n > 3 and n != main]}
+            card |= {"option": f"{k:g} {s.side}", "trade": follow(got, charts[k, s.side], main, broken[s.side]),
+                     "bigger": [follow(got, charts[k, s.side], n, broken[s.side]) for n in s.plays if n > 3 and n != main]}
             used.add(part)
             free_from = dt.datetime.fromisoformat(card["trade"]["ended"])
             break
@@ -211,7 +178,7 @@ def missed(store, symbol: str, now: dt.datetime) -> dict:
             continue
         trade = t.get("trade")
         if trade:
-            entry, risk = trade["steps"][0]["price"], trade["risk"] / trade["units"]
+            entry, risk = trade["entry"], trade["entry"] - trade["stop"]
             t |= {"entry": entry, "stop": round(entry - risk, 2), "targets": {str(n): round(entry + n * risk, 2) for n in t["plays"] if n >= trade["play"]},
                   # Not over yet: its last step is only the price of now.
                   "running": day == now.date() and dt.datetime.fromisoformat(trade["ended"]) > last + MINUTE * 2}

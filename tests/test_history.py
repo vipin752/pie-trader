@@ -33,7 +33,7 @@ def test_the_list_says_the_same_as_the_past_day_page(past):
             there = same[t["at"]]
             assert t["option"] == there.get("option") and t["reason"] == there.get("reason")
             if t["result"] != "REJECTED":
-                assert t["gross"] == there["trade"]["result"] + there["trade"]["units"] and t["net"] == round(t["gross"] - t["charges"])
+                assert t["net"] == there["trade"]["result"] and abs(t["net"] - (t["gross"] - t["charges"])) <= 1
                 assert t["mae"] <= 0 <= t["mfe"] and list(t["minutes_to"].values()) == sorted(t["minutes_to"].values())
         else:
             assert t["result"] != "REJECTED" or t["reason"]
