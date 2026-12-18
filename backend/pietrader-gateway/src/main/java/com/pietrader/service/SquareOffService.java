@@ -6,6 +6,7 @@ import com.pietrader.execution.PositionManager;
 import com.pietrader.execution.PositionSizingEngine;
 import com.pietrader.execution.TradeJournalFacade;
 import com.pietrader.kafka.AlertProducer;
+import com.pietrader.marketdata.LiveStrikes;
 import com.pietrader.state.TradeState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +27,7 @@ public class SquareOffService {
     private final AlertProducer        alertProducer;
     private final TradeJournalFacade   journal;
     private final PositionSizingEngine sizing;
+    private final LiveStrikes          strikes;
 
     public synchronized OrderResponse squareOff(String symbol, String reason) {
         TradeState p = positionManager.getPosition(symbol);
@@ -95,7 +97,8 @@ public class SquareOffService {
     private OrderResponse sell(TradeState p, int quantity, String reason) {
         log.warn("🚪 SELL → {} {} qty={} reason={}", p.getSymbol(), p.getStrike(), quantity, reason);
         return p.getMode() == null || "PAPER".equals(p.getMode())
-            ? paperTradeService.squareOff(p.getSymbol(), p.getStrike(), quantity, p.getCurrentPrice())
+            ? paperTradeService.squareOff(p.getSymbol(), p.getStrike(), quantity,
+                strikes.price(p.getSymbol(), p.getStrike(), p.getExpiry()).map(PaperTradeService::sellingPrice).orElse(p.getCurrentPrice()))
             : brokerOrderService.squareOff(p.getSymbol(), p.getStrike(), quantity);
     }
 

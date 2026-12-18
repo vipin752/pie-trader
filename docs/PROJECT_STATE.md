@@ -97,7 +97,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 - Only **NIFTY** is traded. The other four indices show side and setups, watch only, until each has its own past-day test.
 - Other users have no live desk, even with their own broker.
 - All roles open the same pages. Which pages Developer and QA may open is not decided.
-- PIE Intelligence explains from stored facts. The separate GenAI repository is not connected, and no real model was tried yet.
+- PIE Intelligence explains from stored facts, in words that follow the owner's profile. The separate GenAI repository is not connected, and no real model was tried yet.
 - GIFT NIFTY is not in Angel One's contract list, so there is no value for it.
 - News comes from newspaper feeds only; no Twitter, Telegram or WhatsApp.
 - No server yet: Oracle's free tier in Mumbai has no capacity. The domain is on registry hold.

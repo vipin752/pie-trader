@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { answer, byRules, unknownFigures } from '../server/ai/companion';
+import { answer, byRules, forReader, unknownFigures } from '../server/ai/companion';
 
 const facts = {
   desk: { market: { state: 'CLOSED' }, positions: [], money: { approved: 200000, lossLimit: 10000, canStillLose: 6100, trades: 1, maxTrades: 3, lots: 6 } },
@@ -43,7 +43,7 @@ test('without a model the answer comes from the facts and says so', async () => 
 });
 
 test('every topic answers, also with nothing to go on', () => {
-  for (const q of ['Why is there no trade?', 'my limits', 'results after charges', 'how will Monday open', 'positions', 'explain the liquidity']) {
+  for (const q of ['Why is there no trade?', 'my limits', 'results after charges', 'how will Monday open', 'positions', 'explain the liquidity', 'which plan and why not 1:10', 'has this worked before', 'what evidence is missing']) {
     assert.ok(byRules(q, facts).length > 10, q);
     assert.doesNotMatch(byRules(q, {}), /undefined|NaN|null/, q);
   }
@@ -62,4 +62,24 @@ test('a model may speak, but not with figures of its own', async () => {
     assert.doesNotMatch(a.text, /Buy now/);
   });
   assert.deepEqual(unknownFigures('2 of 3 checks, 0.27% and 25729', facts, ''), []);
+});
+
+test('the plan, the evidence and the past are explained from the facts', () => {
+  const card = { score: 33, card: { traded: true, selector: { plan: 3, why: 'The standard plan; no bigger plan is proven better.', plans: { 3: { fits: true, against: [] }, 6: { fits: false, against: ['No room for 1:6.', 'Not proven better.'] } } } },
+    detail: { coverage: 67, items: [{ name: 'daily_trend', state: 'CONFLICTING' }, { name: 'volume_spread', state: 'MISSING' }] } };
+  const f = { ...facts, plays: { ...facts.plays, cards: [card] }, history: { state: 'READY', sum: { taken: 14, rejected: 108, wins: 1, losses: 9, even: 4, average_r: -0.53, range_r: 0.3 } } };
+  assert.match(byRules('Why not 1:10?', f), /1:3\. The standard plan.*1:6: Not proven better.*Risk Engine decides/s);
+  assert.match(byRules('What evidence is missing?', f), /33 of 100.*67%.*daily trend.*volume spread.*not a permission/s);
+  assert.match(byRules('Has it worked before?', f), /14 trades.*lost money, by more than chance/s);
+  assert.match(byRules('Has it worked before?', { ...f, history: { state: 'READY', sum: { ...f.history.sum, average_r: 0.1 } } }), /neither a profit nor a loss/);
+});
+
+test('the profile changes the words, never the facts', async () => {
+  const text = byRules('explain the liquidity', { charts: { day: '2026-12-18', structure: { 15: 'higher highs' }, levels: [], events: [], targets: { CE: [], PE: [] } } });
+  assert.equal(forReader(text, { experience: 'advanced', aiStyle: 'brief' }), text);
+  assert.ok(forReader(text, { experience: 'beginner', aiStyle: 'brief' }).startsWith(text));
+  assert.match(forReader(text, { experience: 'beginner', aiStyle: 'brief' }), /A sweep: price goes/);
+  await withModel('Nothing more.', async () => {
+    assert.equal((await answer('my limits', facts, { experience: 'beginner', aiStyle: 'coach' })).from, 'MODEL');
+  });
 });

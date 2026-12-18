@@ -52,6 +52,7 @@ class FullPipelineTest {
     private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     private volatile String answer = "{\"allowed\":true,\"reasons\":[]}";
     private volatile int closeStatus = 200;
+    private final PaperTradeService paper = spy(new PaperTradeService());
 
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private HttpServer engine;
@@ -140,8 +141,8 @@ class FullPipelineTest {
         positions = new PositionManager(states, new PositionEventProducer(kafka, mapper), redis, mapper, stateMachine, risk);
         orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, strikes, risk);
         ReflectionTestUtils.setField(orders, "maxRiskPercent", 10.0);
-        squareOff = new SquareOffService(positions, new BrokerOrderService(broker), new PaperTradeService(), alerts,
-            journal, sizing);
+        squareOff = new SquareOffService(positions, new BrokerOrderService(broker), paper, alerts,
+            journal, sizing, strikes);
         exits = new ExitEngine(positions, squareOff, strikes, alerts);
         ReflectionTestUtils.setField(exits, "timeExit", "23:59:59");
         orchestrator = new TradingOrchestrator(mode, orders, positions, journal, stateMachine, squareOff);
@@ -485,6 +486,55 @@ class FullPipelineTest {
         assertThat(force()).contains("too wide: 4.0%");
         prices.onTick(Map.of("token", "near", "symbol", "NIFTY", "strike", 23000, "optionType", "PE", "ltp", 50, "bid", 49.5, "ask", 50.5));
         assertThat(force()).isEqualTo("PAPER");
+    }
+
+    private void quote(double ltp, double bid, double ask) {
+        prices.onTick(Map.of("token", "near", "symbol", "NIFTY", "strike", 23000, "optionType", "PE", "ltp", ltp, "bid", bid, "ask", ask));
+    }
+
+    @Test
+    void paper_buys_at_the_asking_price_and_sells_at_the_bid() {
+        quote(50, 49.8, 50.2);
+        consumer.consume(plan(3));
+        TradeState p = positions.getPosition("NIFTY");
+        assertThat(p.getEntryPrice()).isEqualTo(50.2);
+        assertThat(p.getSl()).isEqualTo(45);
+        assertThat(p.getTarget()).as("the plan's levels stay").isEqualTo(65);
+        quote(44.9, 44.7, 45.1);
+        exits.runExitChecks();
+        closedWith("STOP_LOSS", Math.round((44.7 - 50.2) * 390 * 100) / 100.0);
+    }
+
+    @Test
+    void a_refused_sale_leaves_everything_as_it_was_and_is_tried_again() {
+        var refused = com.pietrader.broker.model.OrderResponse.builder().status("FAILED").errorMessage("rejected").build();
+        price("near", 50);
+        consumer.consume(plan(3));
+        at(55);
+        doReturn(refused).when(paper).squareOff(any(), any(), anyInt(), anyDouble());
+        TradeState p = at(60);
+        assertThat(p.getQuantity()).as("1:2 not booked").isEqualTo(390);
+        assertThat(p.getBookedPnl()).isZero();
+        assertThat(p.getStepsDone()).isEqualTo(1);
+        verify(alerts).critical(eq("BOOKING_FAILED"), contains("rejected"));
+        at(49);                                                     // through the stop, and that sale is refused too
+        assertThat(positions.hasActivePosition("NIFTY")).as("still ours, so still watched").isTrue();
+        verify(alerts).critical(eq("SQUAREOFF_FAILED"), contains("rejected"));
+        verify(journal, never()).recordExit(any(), anyDouble(), any(), anyDouble());
+        doCallRealMethod().when(paper).squareOff(any(), any(), anyInt(), anyDouble());
+        at(49);
+        closedWith("STOP_AT_ENTRY", -390);
+    }
+
+    @Test
+    void the_target_and_the_chart_at_the_same_moment_sell_once() {
+        price("near", 50);
+        consumer.consume(plan(6));
+        at(65); at(75);
+        at(80);
+        exits.onStructureBreak("NIFTY", "PE");
+        closedWith("TARGET_1_TO_6", 15 * 195 + 25 * 130 + 30 * 65);
+        verify(journal, times(1)).recordExit(any(), anyDouble(), any(), anyDouble());
     }
 
     @Test

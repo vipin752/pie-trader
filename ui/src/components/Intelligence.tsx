@@ -3,7 +3,7 @@ import { pieApi, type AiAnswer } from '../services/pieApiClient';
 import { Card, Chip, Page } from './Look';
 import { usePolling } from './TradingDesk';
 
-const SUGGESTED = ['Why is there no trade now?', 'How may the next market day open?', 'Explain the liquidity map', 'How much can I still lose today?', 'What are my results after charges?'];
+const SUGGESTED = ['Why is there no trade now?', 'How may the next market day open?', 'Explain the liquidity map', 'How much can I still lose today?', 'What are my results after charges?', 'Which plan was chosen, and why not 1:10?', 'What evidence is missing?', 'Have these rules worked before?'];
 const FACTS: Record<string, string> = { desk: 'money and positions', plays: 'side and setups', charts: 'liquidity map', outlook: 'last close', journal: 'journal' };
 
 /** Asks about the owner's own figures. It explains and can do nothing. */

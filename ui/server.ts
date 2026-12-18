@@ -870,12 +870,14 @@ app.post(
       return reply?.ok ? reply.json().catch(() => null) : null;
     };
     const java = (path: string) => gateway(path, token).catch(() => null);
-    const [desk, plays, charts, outlook, journal] = await Promise.all([java('/api/desk'), python('/plays/NIFTY'), python('/charts/NIFTY'), python('/outlook/NIFTY'), java('/api/desk/journal')]);
+    const [desk, plays, charts, outlook, journal, past] = await Promise.all([java('/api/desk'), python('/plays/NIFTY'), python('/charts/NIFTY'), python('/outlook/NIFTY'), java('/api/desk/journal'), python('/history/NIFTY?days=180')]);
     // The candles are for the eye; the model gets what was read from them.
     const read = charts && { day: charts.day, price: charts.price, levels: charts.levels, events: charts.events, zones: charts.zones, range: charts.range, structure: charts.structure, targets: charts.targets, checks: charts.checks };
     const cards = plays && { view: plays.view, cards: plays.cards?.slice(0, 3), not_taken: plays.not_taken };
     const sums = journal && { summary: (journal as { summary?: unknown }).summary };
-    res.json(await answer(question, { desk, plays: cards, charts: read, outlook, journal: sums }));
+    const history = past && { state: past.state, days: 180, sum: past.sum, days_with_setups: past.days_with_setups, days_with_prices: past.days_with_prices };
+    const reader = (await authoritativeDb.getOnboarding(getAuthenticatedUserId(req).userId)).profiles.at(-1) ?? null;
+    res.json(await answer(question, { desk, plays: cards, history, charts: read, outlook, journal: sums }, reader));
   })
 );
 app.get('/api/broker/funds', handle(async (req, res) => void res.json(await gateway('/api/broker/funds', ownerToken(req)))));

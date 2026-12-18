@@ -89,7 +89,7 @@ public class OrderManager {
         if (refusal != null) return refused(req, refusal);
 
         OrderResponse resp = paper
-            ? paperTradeService.placeOrder(req.getSymbol(), req.getStrike(), req.getDirection(), quantity, entry.doubleValue())
+            ? paperTradeService.placeOrder(req.getSymbol(), req.getStrike(), req.getDirection(), quantity, PaperTradeService.buyingPrice(option))
             : brokerOrderService.placeOrder(req.getSymbol(), req.getStrike(), req.getDirection(), quantity);
         if (!"SUCCESS".equals(resp.getStatus()) && !"PAPER".equals(resp.getStatus())) {
             // The engine keeps the reservation: a failed answer does not prove the broker has no order.

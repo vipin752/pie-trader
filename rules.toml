@@ -1,9 +1,10 @@
-# PIE Trader rule set. Every number here is checked before an order is sent (Guard)
-# and replayed against your history (pie analyse).
+# Only for the old command line program (pie analyse, pie backtest). No order is checked with
+# it: the Java Risk Engine decides, with java/pie-risk-engine/src/main/resources/application.yml.
+# The numbers both have must be the same; tests/test_rules_agree.py fails when they are not.
 
 [risk]
 capital            = 200000   # trading capital, ₹
-max_daily_loss     = 20000    # 10% hard floor for the day (spec §7 risk basis)
+max_daily_loss     = 10000    # 5% of 2 lakh
 daily_profit_target = 20000   # 10% of capital — a MINIMUM, not a stop: after this,
                               # keep hunting at half size and protect the bank
 after_target_risk_frac = 0.5  # risk per trade after the target (20k banked → 10k→ risk halved)
@@ -11,7 +12,7 @@ day_giveback_frac  = 0.5      # after target, stop if the day falls to half its 
 stop_after_first_loss = false # spec §7 supersedes: two losing trades end the day instead
 max_weekly_loss    = 10000    # hit it → done until Monday
 max_loss_per_trade = 10000    # 5% of capital per trade (spec §7)
-stop_loss_pct      = 0.25     # stop at 25% of option premium
+stop_loss_pct      = 0.10     # at most 10% of the option price
 max_lots           = 10       # per position, including adds
 min_lots           = 6        # spec §7: reject the trade if 6 lots can't fit the risk budget
 
@@ -24,7 +25,7 @@ no_expiry_day_entries  = true # no new positions in a contract on its expiry day
 no_averaging_down      = true
 
 [session]
-flat_by           = "15:15"   # short-dated options closed by this time
+flat_by           = "15:10"   # short-dated options closed by this time
 overnight_min_dte = 4         # only hold overnight with ≥4 days to expiry
 
 [lot_sizes]
@@ -41,9 +42,9 @@ BANKEX = 30
 underlying        = "NIFTY"
 timeframe         = 5           # execution chart, minutes
 htf               = 15          # bias chart, minutes
-windows           = [["09:20","10:45"],["11:30","12:45"],["13:45","14:45"]]  # the three sessions
+windows           = [["09:20","10:30"],["11:30","13:00"],["13:30","15:00"]]  # the three sessions
 max_trades_per_window = 1     # one good trade per session
-eod_exit          = "15:15"
+eod_exit          = "15:10"
 setups            = ["sweep_bos","trend_bos","pdhl_break","ob_mitigation","or_fib"]
 pd_filter         = true        # SMC: retracement longs only in discount, shorts only in premium
 ote_filter        = false       # stricter 62–79% OTE pocket (research)
