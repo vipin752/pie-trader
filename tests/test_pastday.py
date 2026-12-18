@@ -13,7 +13,7 @@ from pie_trader.auto.candles import Candle
 from pie_trader.auto.options import OptionContract, bs_price
 from pie_trader.live import past_prices
 from pie_trader.live.pastday import CHARGES, _hindsight, follow, review
-from pie_trader.live.context import Flow, session
+from pie_trader.live.context import session
 from pie_trader.live.options import OptionCandle
 
 T = dt.datetime(2026, 7, 24, 9, 25)
@@ -89,16 +89,9 @@ class Memory:
 
 @pytest.fixture(scope="module")
 def checked():
-    """Random prices rarely move one way by day, week and month. Here the majority decides, so that there are trades
-    to check the other rules with; test_live.py checks that all three must agree."""
-    def majority(self, side):
-        votes = sum(1 if b == side else -1 for b in self.bias.values() if b)
-        return None if votes == 0 else votes > 0
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(Flow, "supports", majority)
-        cs = minutes(90, 4)
-        days = sorted({c.ts.date() for c in cs})[45:]
-        yield cs, {d: review(Memory(cs), "NIFTY", d) for d in days}
+    cs = minutes(90, 4)
+    days = sorted({c.ts.date() for c in cs})[45:]
+    return cs, {d: review(Memory(cs), "NIFTY", d) for d in days}
 
 
 def test_every_past_trade_follows_the_rules(checked):
@@ -107,7 +100,7 @@ def test_every_past_trade_follows_the_rules(checked):
     assert len(taken) >= 5
     for d, r, t in taken:
         strike, side = t["option"].split()
-        assert side == t["side"] == r["side"] and t["at"][11:16] >= "09:20"
+        assert side == t["side"] and t["at"][11:16] >= "09:20"
         x = t["trade"]
         assert 0.0599 * x["cost"] - 1 <= x["risk"] <= 0.1001 * x["cost"] + 1 and x["ended"][:10] == d.isoformat() and x["lots"] == 3
         assert [s["at"] for s in x["steps"]] == sorted(s["at"] for s in x["steps"])

@@ -63,7 +63,7 @@ export const Result: React.FC<{ d: Day }> = ({ d }) => {
         <p className="text-base font-semibold">
           {taken.length ? <>{taken.length} trade{taken.length > 1 ? 's' : ''}, result <span className={tone(d.result)}>{money(d.result)}</span> with {taken[0].trade!.lots} lots</> : 'No trade on this day'}
         </p>
-        <p>The day’s direction: <strong>{d.side ? SIDE[d.side] : 'not clear, so no trade'}</strong>.</p>
+        <p>The five charts at the close: <strong>{d.side ? SIDE[d.side] : 'not agreed'}</strong>. During the day the side can change.</p>
         <p>NIFTY opened at {price(d.open)}, high {price(d.high)}, low {price(d.low)}, closed at {price(d.close)}.{d.yesterday && ` The day before: high ${price(d.yesterday[0])}, low ${price(d.yesterday[1])}.`}</p>
         {d.expiry_day && <p>This was an expiry day: only a 1:10 trade with 10 lots is allowed, and it needs ₹2 lakh approved.</p>}
         {d.higher_high != null && d.lower_low != null && <p>Earlier 15-minute higher high {price(d.higher_high)}, lower low {price(d.lower_low)}.</p>}

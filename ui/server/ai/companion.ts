@@ -81,8 +81,8 @@ const TOPICS: Topic[] = [
   { words: /./, say: (f) => {
     const v = f.plays?.view, card = f.plays?.cards?.[0], live = f.desk?.market?.state === 'LIVE';
     const day = !v?.day ? 'No prices are loaded yet, so there is no direction.'
-      : v.side ? `On ${v.day} day, week and month all point ${WAY[v.side]}, so only ${v.side === 'CE' ? 'calls' : 'puts'} are looked at.`
-        : `On ${v.day} there is no side: ${v.agree ? 'day, week and month do not all agree' : 'the opening went against the larger trend'}.`;
+      : v.side ? `On ${v.day} ${v.confidence ? `${v.confidence.charts} of ${v.confidence.of}` : 'the'} charts point ${WAY[v.side]}, so only ${v.side === 'CE' ? 'calls' : 'puts'} are looked at.`
+        : `On ${v.day} there is no side: four of the five charts must point one way, and they do not.`;
     const last = !card ? ' No setup met every rule on this day.' : card.card?.traded ? ` The newest setup is ${card.card.option}, entry ${card.card.entry}, stop ${card.card.stop}.` : ` The newest setup was refused: ${card.card?.reason}`;
     return `${live ? '' : 'The market is not live, so this is a review. '}${day}${last}`;
   } },

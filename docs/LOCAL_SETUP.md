@@ -285,10 +285,10 @@ It creates its own tables in the `intelligence` schema.
 
 1. Each Angel One login sends 180 days of one-minute NIFTY candles to Python,
    then live prices.
-2. `pie_trader/live/dayplan.py` decides the day's side. The day, week and month
-   bias must agree with the opening: above the last 15-minute higher high or
-   yesterday's high is for calls, below the lower low or yesterday's low is for
-   puts. If they disagree, there is no trade that day.
+2. `pie_trader/live/dayplan.py` decides the side. Four of the five charts (1, 3, 5,
+   15 and 30 minutes) must point one way. The side can change during the day.
+   The day, week and month candles and the opening are shown as confidence and
+   never stop a trade.
 3. `pie_trader/live/finder.py` looks for an entry on that side from 9:20. Either
    price pulled back and a 5-minute candle turned it, by a break of structure or
    a candlestick pattern (`patterns.py`), with the 3 and 1-minute charts

@@ -94,7 +94,7 @@ export interface PlayCard {
   found_at: string;
   score: number;
   detail: { plays: number[]; evidence: Record<string, boolean | null>; coverage?: number;
-    context?: { bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>; session: number | null; vix: number | null; mood: string | null } | null;
+    context?: { bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>; confidence?: Confidence; session: number | null; vix: number | null; mood: string | null } | null;
   };
   card: {
     traded: boolean;
@@ -116,13 +116,18 @@ export interface PlayCard {
   };
   outcome: Record<string, { r: number; hit: boolean }> | null;
 }
-/** Today's side and its reasons, from pie_trader/live/dayplan.py. */
+/** What speaks for a side: counted, not a chance of winning. */
+export interface Confidence { charts: number; of: number; larger: number; larger_against: number; opening: boolean | null }
+/** The side now and its reasons, from pie_trader/live/dayplan.py. */
 export interface MarketView {
   day: string | null;
   side: 'CE' | 'PE' | null;
   bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>;
   opening: 'CE' | 'PE' | null;
-  agree: boolean;
+  /** Missing while an older Python runs. */
+  charts?: { minutes: number; way: 'CE' | 'PE' | null; up_above: number | null; down_below: number | null }[];
+  confidence?: Confidence | null;
+  candles?: Partial<Record<'day' | 'week' | 'month', { open: number; high: number; low: number; close: number; first: 'low' | 'high' | null }>>;
   level: number | null;
   yesterday: { high: number; low: number } | null;
   today: { open: number; high: number; low: number } | null;

@@ -40,7 +40,7 @@ option prices older than 10 seconds refused, spread above 3% refused.
 
 | Question | Before | Decided | Built in |
 |---|---|---|---|
-| Day, week and month bias | The majority decides | All three must agree | Done |
+| Day, week and month bias | All three must agree | Confidence only. Four of the five charts (1, 3, 5, 15, 30 minutes) give the side | Done |
 | Open contracts of option writers not known | Refused only on expiry day | No trade on any day, and the reason is shown | Done |
 | 1:3 plan | 2 lots at 1:2, 1 at 1:3 | 1 lot at 1:2, 2 at 1:3 | Done |
 | Pages for Developer and QA | Same as every user | A user's pages and system health; never the owner's money, positions or live prices | Step 13 |
@@ -52,12 +52,29 @@ answer, no trade, is the stricter one and holds.
 **Not approved by anyone yet:** the weights of the score, its bands, and the least score for a trade. They
 are measured in step 12 and then decided by the owner. Until then the score only ranks.
 
-**Seen while doing step 3:** over five years of past prices, "all three must agree" leaves 47 trades; the majority rule
-gave 159. That is about ten a year. The average stays about nothing in both cases. The owner should know this before
-changing anything else.
+**Measured for the new side,** NIFTY, November 2021 to December 2026, normal days, 1:3 plan, real option prices, before charges.
+Average in R, the amount risked in a trade.
+
+| Who gives the side | Trades | 2021 to 2023 | 2024 to 2026 |
+|---|---|---|---|
+| Day, week and month all agree, opening fits | 41 | +0.08 | +0.09 |
+| **Four of five charts (built)** | 217 | +0.04 | -0.03 |
+| 15-minute chart alone | 210 | 0.00 | -0.04 |
+| 15 and 30-minute charts | 198 | -0.03 | -0.06 |
+| Liquidity sweep, then a 5-minute turn | 7 | -0.86 | -1.05 |
+
+No row is different from zero beyond chance. With the built rule 29% of the trades win; a win is 1.95 R and a loss 0.80 R on average, so
+29% is also the break-even. The score, the larger trend and the opening did not separate good trades from bad ones.
+With 3 lots on 2 lakh and the daily and weekly limits: worst month -17,562 rupees, deepest fall over several months -64,375 rupees.
 
 The weekly loss limit is 5% of the approved amount, as `rules.toml` had it, and never below one day's limit. With ₹2 lakh one full
-losing day ends the week. The owner can change it: `weekly-loss-pct` in the Risk Engine's `application.yml`.
+losing day ends the week. The owner confirmed it on 19 December 2026. To change it: `weekly-loss-pct` in the Risk Engine's `application.yml`.
 
 **Next opening after an up or a down close,** 1,368 NIFTY days from June 2021 to December 2026: after an up close the next day opened
 higher 66% of the time, after a down close 56%. From its opening it rose 47% and 50% of the time. It is shown and never used for a trade.
+
+**A small open above the last close** (0.05 to 0.20%, as GIFT NIFTY pointed to for 21 December 2026): of 243 such days, 46% closed above their opening; after a
+weekend 55% of 51. Too close to half to choose calls by it. It is confidence, never a side.
+
+**Premium decay,** strike about 100 points in the money, NIFTY moving at most 10 points in the hour, median change of the option price in that hour:
+expiry day -2.5%, one day before -1.7%, two days -1.4%, three to five days about -1.2%, six days -1.0%.

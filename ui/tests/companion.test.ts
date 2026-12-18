@@ -5,7 +5,7 @@ import { answer, byRules, unknownFigures } from '../server/ai/companion';
 
 const facts = {
   desk: { market: { state: 'CLOSED' }, positions: [], money: { approved: 200000, lossLimit: 10000, canStillLose: 6100, trades: 1, maxTrades: 3, lots: 6 } },
-  plays: { view: { day: '2026-12-18', side: 'CE', agree: true }, cards: [] },
+  plays: { view: { day: '2026-12-18', side: 'CE', confidence: { charts: 4, of: 5, larger: 2, larger_against: 1, opening: null } }, cards: [] },
   outlook: { day: '2026-12-18', close: 25728.55, change_pct: 0.27, kind: 'UP', measured: { days: 707, period: 'June 2021 to December 2026', opens_higher: 66, rises_after_open: 47 } },
   journal: null, charts: null,
 };

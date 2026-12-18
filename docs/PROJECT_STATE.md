@@ -27,7 +27,9 @@ of structure, liquidity sweeps, volume spread). Python decides, Java executes, G
 users. `docs/WHO_DOES_WHAT.md` has the split.
 
 **When to trade**
-- Direction first: day, week and month bias must all three agree (owner, 19 December 2026), and the opening must not disagree with it, against the last 15-minute higher high or lower low, or the day before's high or low.
+- Direction first, as a scalper: four of the five charts (1, 3, 5, 15 and 30 minutes) must point one way. The side can change during the day.
+- The day, week and month candles and the opening are confidence only and never stop a trade (owner, 19 December 2026; this replaces "all three must agree" of the same day).
+- Price must have cleared the last 15-minute higher high (puts: lower low) of the earlier days.
 - Nothing in the first 5 minutes; from 9:20.
 - A pullback, then a turn on the 5-minute chart, confirmed on the 3 and 1-minute charts.
 - Sessions 9:15 to 10:30, 11:30 to 1:00, 1:30 to 3:00. One trade for each index in a session, also by hand; the Risk Engine checks it.

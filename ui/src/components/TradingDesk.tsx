@@ -145,24 +145,22 @@ export const Prices: React.FC<{ live: LivePrices | null; error: string; source?:
   </section>
 );
 
-const NAME = { CE: 'up', PE: 'down' } as const;
 const SESSIONS = ['9:15 to 10:30', '11:30 to 1:00', '1:30 to 3:00'];
 
-/** What the day looks like. A direction is never an order, so the words never sound like one. */
+/** What the five charts say now. A direction is never an order, so the words never sound like one. */
 function sideInWords(view: MarketView): { title: string; why: string } {
-  const bias = Object.values(view.bias);
-  if (view.side) {
-    const opened = view.opening ? `, and the market opened ${view.side === 'CE' ? 'above' : 'below'} the old level` : '';
+  const k = view.confidence;
+  if (view.side && k) {
     return {
       title: view.side === 'CE' ? 'Bullish: only calls are looked at' : 'Bearish: only puts are looked at',
-      why: `Day, week and month all point ${NAME[view.side]}${opened}. This is a direction, not a trade: a trade also needs a setup that meets every rule.`,
+      why: `${k.charts} of ${k.of} charts point ${view.side === 'CE' ? 'up' : 'down'}. This is a direction, not a trade: a trade also needs a setup that meets every rule.`,
     };
   }
-  if (!view.agree) return { title: 'Wait: the opening disagrees', why: 'Day, week and month point one way, but the market opened the other way. No trade today.' };
-  return bias.some((b) => !b)
-    ? { title: 'Wait: no clear direction', why: 'Day, week and month must all point the same way, and at least one of them is not clear. No trade today.' }
-    : { title: 'Wait: the trends disagree', why: 'Day, week and month must all point the same way. No trade today.' };
+  const count = (way: string) => view.charts?.filter((c) => c.way === way).length ?? 0;
+  return { title: 'Wait: the charts do not agree', why: `${count('CE')} charts point up and ${count('PE')} down. Four of the five must point one way. This can change with the next candles.` };
 }
+
+const ORDER = { low: 'low first, then high', high: 'high first, then low' } as const;
 
 /** Why there is no side and no setup yet. */
 export function noCandles(desk: Desk | null): string {
@@ -192,10 +190,34 @@ export const Side: React.FC<{ today: TodaysPlays | null; waiting: string }> = ({
             {old && <p className="mt-1 font-medium">On that day: {words.title}</p>}
             <p className="mt-1">{words.why}</p>
           </div>
+          {view.charts && (
+            <table className="w-full text-left">
+              <caption className="pb-2 text-left font-semibold">The five charts</caption>
+              <thead className="text-xs text-soft"><tr>{['Chart', 'Now', 'Up again above', 'Down again below'].map((h) => <th key={h} className="py-1 pr-3 font-medium">{h}</th>)}</tr></thead>
+              <tbody>
+                {view.charts.map((c) => (
+                  <tr key={c.minutes} className="border-t border-line">
+                    <td className="py-2 pr-3">{c.minutes} min</td>
+                    <td className={`pr-3 font-semibold ${c.way === 'CE' ? 'text-up' : c.way === 'PE' ? 'text-down' : ''}`}>{c.way === 'CE' ? '▲ Up' : c.way === 'PE' ? '▼ Down' : 'Not clear'}</td>
+                    <td className="num pr-3">{c.up_above === null ? 'None open' : num(c.up_above)}</td><td className="num">{c.down_below === null ? 'None open' : num(c.down_below)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {view.candles && (
+            <div className="space-y-2 border-t border-line pt-4">
+              <h3 className="font-semibold">The larger picture</h3>
+              <p className="text-xs text-soft">For confidence only; it never stops a trade.{view.confidence && ` ${view.confidence.larger} of 3 finished candles point the same way as the charts, ${view.confidence.larger_against} the other way.${view.confidence.opening === null ? '' : view.confidence.opening ? ' The opening fits.' : ' The opening was the other way.'}`}</p>
+              <ul className="space-y-1.5">
+                {(['day', 'week', 'month'] as const).map((k) => {
+                  const c = view.candles?.[k];
+                  return c && <li key={k} className="well p-3"><span className="font-semibold">{k[0].toUpperCase() + k.slice(1)}</span>, {c.first ? ORDER[c.first] : 'just started'} <span className="text-soft">(last finished: {view.bias[k] === 'CE' ? 'up' : view.bias[k] === 'PE' ? 'down' : 'not clear'})</span><span className="num block">Open {num(c.open)}, high {num(c.high)}, low {num(c.low)}, {old ? 'last' : 'now'} {num(c.close)}</span></li>;
+                })}
+              </ul>
+            </div>
+          )}
           <dl className="grid grid-cols-2 gap-x-5 gap-y-4 border-t border-line pt-4 sm:grid-cols-3">
-            {(['day', 'week', 'month'] as const).map((k) => (
-              <Stat key={k} label={`${k[0].toUpperCase()}${k.slice(1)} trend`} tone={view.bias[k] === 'CE' ? 'text-up' : view.bias[k] === 'PE' ? 'text-down' : ''}>{view.bias[k] ? (view.bias[k] === 'CE' ? '▲ Up' : '▼ Down') : 'Not clear'}</Stat>
-            ))}
             {view.yesterday && <Stat label="Day before, high and low">{num(view.yesterday.high)}<br />{num(view.yesterday.low)}</Stat>}
             {view.today && <Stat label="Opened at">{num(view.today.open)}</Stat>}
             {view.level !== null && <Stat label="Strike from" note={`last 15-minute ${view.side === 'CE' ? 'higher high' : 'lower low'}`}>{num(view.level)}</Stat>}

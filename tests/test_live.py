@@ -13,7 +13,7 @@ from pie_trader.auto.smc import SMC
 from pie_trader.auto.structure import Structure, Swing
 from pie_trader.auto.options import OptionContract, bs_price
 from pie_trader.live import backtest
-from pie_trader.live.dayplan import DayPlan
+from pie_trader.live.dayplan import CHARTS, DayPlan
 from pie_trader.live.patterns import pattern
 from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
@@ -243,19 +243,35 @@ def test_live_vix_is_kept_by_the_minute():
     assert svc.finder.vix.at(clock[0]) == 15.2 and [c.close for c in store.saved] == [15.2, 100]
 
 
-def test_the_dashboard_gets_todays_side_with_its_reasons():
-    plan = DayPlan(Flow(), Structure())
-    assert plan.view()["side"] is None and plan.view()["day"] is None and plan.view()["yesterday"] is None
-    plan.flow.bias = dict.fromkeys(("day", "week", "month"), "CE")
+def charts_going(*ways):
+    """The 1, 3, 5, 15 and 30-minute charts, each with its way."""
+    out = {tf: Structure(2, 2) for tf in CHARTS}
+    for chart, way in zip(out.values(), ways):
+        chart.trend = way
+    return out
+
+
+def test_the_dashboard_gets_the_side_now_with_its_reasons():
+    plan = DayPlan(Flow(), charts_going(*["none"] * 5))
+    assert plan.view()["side"] is None and plan.view()["day"] is None and plan.view()["yesterday"] is None and plan.view()["confidence"] is None
+    plan.charts = charts_going("down", "up", "up", "up", "up")
+    plan.charts[5].highs, plan.charts[5].lows = [Swing(3, 114, "H")], [Swing(5, 111, "L")]
     plan.day, plan.before, plan.box, plan.open, plan.higher_high = T.date(), (110, 100), (115, 111), 112, 108
+    plan.flow.bias = {"day": "PE", "week": "CE", "month": "CE"}
     up = plan.view()
-    assert (up["side"], up["opening"], up["agree"], up["level"]) == ("CE", "CE", True, 108) and up["today"]["high"] == 115
-    plan.flow.bias = dict.fromkeys(("day", "week", "month"), "PE")
-    against = plan.view()
-    assert against["side"] is None and not against["agree"], "bias and opening disagree: no trade today"
-    plan.flow.bias = {"day": "CE", "week": "CE", "month": "PE"}
-    mixed = plan.view()
-    assert mixed["side"] is None and mixed["agree"], "two of three is not enough"
+    assert (up["side"], up["opening"], up["level"]) == ("CE", "CE", 108) and up["today"]["high"] == 115
+    assert up["confidence"] == {"charts": 4, "of": 5, "larger": 2, "larger_against": 1, "opening": True}
+    assert [c["way"] for c in up["charts"]] == ["PE", "CE", "CE", "CE", "CE"]
+    assert up["charts"][2] == {"minutes": 5, "way": "CE", "up_above": 114, "down_below": 111}
+
+
+def test_the_candle_being_made_tells_which_end_came_first():
+    flow, day = Flow(), lambda n, o, h, l, c: [Candle(T.replace(day=1) + dt.timedelta(days=n, minutes=i), *p) for i, p in enumerate([(o, o, o, o), (l, l, l, l), (h, h, h, h), (c, c, c, c)])]
+    for c in day(0, 100, 104, 90, 103) + day(1, 103, 120, 101, 118):
+        flow.update(c)
+    now = flow.running()
+    assert now["month"] == {"open": 100, "high": 120, "low": 90, "close": 118, "first": "low"}
+    assert now["day"] == {"open": 103, "high": 120, "low": 101, "close": 118, "first": "low"}
 
 
 # ── probability is measured or absent ──
@@ -298,7 +314,6 @@ def test_every_setup_follows_the_plan(year):
         assert (s.stop < s.zone[0] < s.entry + .01) if up else (s.stop > s.zone[1] > s.entry - .01)  # stop beyond the block or pullback
         assert abs(s.first_level[1] - s.entry) >= 3 * s.risk                                  # room for 1:3
         assert dt.time(9, 20) <= s.found_at.time() <= dt.time(14, 45)
-        assert s.kind == "pullback" or s.evidence["daily_trend"] is not False
         assert s.kind == "order_block" or s.timeframe == 5 and session(s.found_at.time())
         assert s.evidence["fii_dii"] is (s.side == "CE")
         touched = [c for c in cs if s.touched_at <= c.ts < s.found_at]
@@ -316,10 +331,8 @@ def test_setups_do_not_depend_on_later_candles():
     assert ids(cs) == ids(changed)
 
 
-def test_volume_is_evidence_only_when_it_is_known(year, monkeypatch):
+def test_volume_is_evidence_only_when_it_is_known(year):
     assert all(s.evidence["volume_spread"] is None and s.volume is None for s, _ in year)
-    # The majority decides here, so that random prices give enough setups of every kind.
-    monkeypatch.setattr(Flow, "supports", lambda self, side: next((v > 0 for v in [sum(1 if b == side else -1 for b in self.bias.values() if b)] if v), None))
     rnd, seen = random.Random(1), []
     for seed in range(1, 6):
         f = Finder("NIFTY")
@@ -328,7 +341,7 @@ def test_volume_is_evidence_only_when_it_is_known(year, monkeypatch):
     assert {s.evidence["volume_spread"] for s in seen} == {True, False} and all(s.volume["relative"] > 0 for s in seen)
     assert {s.evidence["fair_value_gap"] for s in seen if s.kind == "order_block"} == {True, False}
     assert all(s.context["vix"] is None and set(s.context["bias"]) == {"day", "week", "month"} for s in seen)
-    assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} <= {True, None}
+    assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} <= {True, False, None}
     s = setup(evidence={k: None if k == "volume_spread" else True for k in WEIGHTS})
     assert (s.score, s.coverage) == (81, 81), "missing gives no points, and its weight goes to nobody"
     assert setup(evidence={k: True for k in WEIGHTS}).score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 81  # 85 of 105
@@ -705,39 +718,38 @@ def test_candlestick_patterns(rows, expected):
     assert pattern(bars(*rows)) == expected
 
 
-class Bias:
-    def __init__(self, side): self.side = side
-    def supports(self, side): return None if self.side is None else self.side == side
-
-
-def day_plan(bias, opens, levels=((25900, 25950), (25700, 25750))):
+def day_plan(ways, opens, levels=((25900, 25950), (25700, 25750))):
     """Yesterday: high 26000, low 25600. 15-minute highs and lows as given, oldest first."""
-    chart = Structure(2, 2)
+    charts = charts_going(*ways)
+    chart = charts[15]
     chart.highs = [Swing(i, p, "H") for i, p in enumerate(levels[0])]
     chart.lows = [Swing(i, p, "L") for i, p in enumerate(levels[1])]
-    p = DayPlan(Bias(bias), chart)
+    p = DayPlan(Flow(), charts)
     p.update(Candle(T - dt.timedelta(days=1), 25800, 26000, 25600, 25800))
     p.update(Candle(T.replace(hour=9, minute=15), opens, opens + 5, opens - 5, opens))
     return p
 
 
-@pytest.mark.parametrize("bias,opens,side", [
-    ("CE", 25960, "CE"), (None, 25960, None), ("PE", 25960, None),       # opened above the 15-minute higher high
-    ("CE", 25800, "CE"), ("PE", 25800, "PE"), (None, 25800, None),       # opened inside: the bias alone
-    ("PE", 25590, "PE"), (None, 25590, None), ("CE", 25590, None)])      # opened below yesterday's low
-def test_the_days_side_needs_bias_and_opening_to_agree(bias, opens, side):
-    assert day_plan(bias, opens).side() == side
+@pytest.mark.parametrize("ways,side", [
+    (["up"] * 5, "CE"), (["down"] * 5, "PE"), (["none", "up", "up", "up", "up"], "CE"), (["down", "down", "up", "down", "down"], "PE"),
+    (["up", "up", "up", "down", "down"], None), (["up", "up", "up", "none", "none"], None), (["none"] * 5, None)])
+@pytest.mark.parametrize("opens", [25960, 25800, 25590])     # above the old level, between, below
+@pytest.mark.parametrize("larger", ["CE", "PE", None])
+def test_four_of_five_charts_give_the_side_and_nothing_larger_stops_it(ways, side, opens, larger):
+    p = day_plan(ways, opens)
+    p.flow.bias = dict.fromkeys(("day", "week", "month"), larger)
+    assert p.side() == side
 
 
 def test_the_strike_level_is_the_last_higher_high_and_lower_low():
-    p = day_plan("CE", 25960, ((25900, 25950, 25920), (25750, 25700, 25720)))
+    p = day_plan(["up"] * 5, 25960, ((25900, 25950, 25920), (25750, 25700, 25720)))
     assert p.strike_level("CE") == 25950 and p.strike_level("PE") == 25700
     assert not p.yesterday_taken("CE")
     p.update(Candle(T, 25990, 26001, 25980, 25985))
     assert p.yesterday_taken("CE") and not p.yesterday_taken("PE")
 
 
-def test_only_the_days_side_is_traded_and_never_in_the_first_five_minutes():
+def test_only_the_side_of_the_charts_is_traded_and_never_in_the_first_five_minutes():
     for seed in (1, 2):
         f = Finder("N")
         for c in minutes(120, seed):

@@ -38,14 +38,29 @@ class Flow:
         self._bars = {"day": PeriodAggregator(daily_key), "week": PeriodAggregator(weekly_key), "month": PeriodAggregator(monthly_key)}
         self._last: dict[str, Candle] = {}
         self.bias: dict[str, str | None] = dict.fromkeys(self._bars)
+        self._keys = {"day": daily_key, "week": weekly_key, "month": monthly_key}
+        self._open: dict[str, tuple] = {}         # the candle being made: key, open, (high, when), (low, when), close
 
     def update(self, c: Candle) -> None:
+        for name, key in self._keys.items():
+            k, old = key(c), self._open.get(name)
+            if old is None or old[0] != k:
+                self._open[name] = k, c.open, (c.high, c.ts), (c.low, c.ts), c.close
+            else:
+                _, start, high, low, _ = old
+                self._open[name] = k, start, (c.high, c.ts) if c.high > high[0] else high, (c.low, c.ts) if c.low < low[0] else low, c.close
         for name, bars in self._bars.items():
             done = bars.update(c)
             if done:
                 if name in self._last:
                     self.bias[name] = candle_bias(self._last[name], done)
                 self._last[name] = done
+
+    def running(self) -> dict:
+        """The day, week and month candles as they stand, and which end came first: open-low-high-close or open-high-low-close."""
+        return {name: {"open": start, "high": high[0], "low": low[0], "close": close,
+                       "first": None if high[1] == low[1] else "low" if low[1] < high[1] else "high"}
+                for name, (_, start, high, low, close) in self._open.items()}
 
     def supports(self, side: str) -> bool | None:
         """Only when all three agree. None: one of them has no clear direction yet."""

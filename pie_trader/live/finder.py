@@ -1,8 +1,8 @@
 """Finds trades on the index chart.
 
-Only the day's side is traded (dayplan.py): no clear direction, no trade. There
-are two ways in. After a pullback: a 5-minute candle turns price back to the
-day's side by a break of structure or a candlestick pattern, the 3 and 1-minute
+Only the side of the charts is traded (dayplan.py): four of the five charts must
+agree, or there is no trade. There are two ways in. After a pullback: a 5-minute
+candle turns price back to that side by a break of structure or a candlestick pattern, the 3 and 1-minute
 charts agree, and the stop is beyond the pullback. Or from an order block:
 
 1. A 15-minute order block: the last opposite candle before a 15-minute break
@@ -53,9 +53,9 @@ class FinderConfig:
     max_stop_pct: float = 0.006
     refined_stop: bool = False       # True: stop beyond the low (high) made inside the block, not beyond the whole block
     major_levels_only: bool = False  # True: ignore 15-minute swings when measuring room to the target
-    clear_direction: bool = True     # only the day's side (DayPlan), and a 5-minute entry needs the 3 and 1-minute charts with it
+    clear_direction: bool = True     # only the side of the charts (DayPlan), and a 5-minute entry needs the 3 and 1-minute charts with it
     order_blocks: bool = True        # entries from a 15-minute order block
-    pullbacks: bool = True           # entries after a pullback on the 5-minute chart, the day's side only
+    pullbacks: bool = True           # entries after a pullback on the 5-minute chart, the side of the charts only
 
 
 @dataclass
@@ -227,11 +227,11 @@ class Finder:
         self.symbol, self.cfg = symbol, cfg or FinderConfig()
         self.fii_dii = fii_dii if fii_dii is not None else {}
         self.fii_positions = fii_positions if fii_positions is not None else {}
-        self.bars = {tf: Bars(tf) for tf in (3, 5, 15)}
-        self.chart = {tf: Structure(2, 2) for tf in (1, 3, 5, 15)}
+        self.bars = {tf: Bars(tf) for tf in (3, 5, 15, 30)}
+        self.chart = {tf: Structure(2, 2) for tf in (1, 3, 5, 15, 30)}
         self.smc = SMC(self.chart[15], gap_required=True)
         self.flow, self.today, self.vix = Flow(), Today(), vix or Vix()
-        self.plan = DayPlan(self.flow, self.chart[15])
+        self.plan = DayPlan(self.flow, self.chart)
         self.direction = MarketDirectionEngine(timeframes=("D", "W"))
         self.vsa = {tf: VolumeSpread() for tf in (3, 5)}
         self.trails = (Trail("CE"), Trail("PE"))
@@ -255,6 +255,8 @@ class Finder:
             self.sweeps.append((end, "PE" if lv.top else "CE", f"{lv.name} swept"))
         self._track_blocks(c)
 
+        for bar in self.bars[30].add(c):
+            self.chart[30].update(bar)
         for bar in self.bars[15].add(c):
             events = self.chart[15].update(bar)
             self.smc.update(bar, events)
@@ -331,9 +333,6 @@ class Finder:
         if risk > entry * cfg.max_stop_pct:
             return self._no("stop too far")
 
-        daily, weekly = (self._trend(tf_) for tf_ in ("D", "W"))
-        if daily not in (None, side):
-            return self._no("against the daily trend")
         ahead = self._ahead(side, entry)
         if not ahead:
             return self._no("no level ahead to aim at")
@@ -363,7 +362,7 @@ class Finder:
             "fii_positions": self._positions(side, now.date()),
         }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength},
             kind=kind, strike_level=self.plan.strike_level(side), quiet=self.plan.quiet,
-            context={"bias": dict(self.flow.bias), "session": session(now.time()), "vix": vix, "mood": mood(vix), **extra})
+            context={"bias": dict(self.flow.bias), "confidence": self.plan.confidence(side), "charts": self.plan.ways(), "session": session(now.time()), "vix": vix, "mood": mood(vix), **extra})
 
     def _ahead(self, side: str, entry: float) -> list[tuple[str, float]]:
         """Liquidity not taken yet, nearest first."""
@@ -378,7 +377,7 @@ class Finder:
             self._no("between the sessions")
             return False
         if self.plan.side() != side:
-            self._no("no clear direction" if self.plan.side() is None else "against the day's direction")
+            self._no("fewer than four charts agree" if self.plan.side() is None else "against the charts")
             return False
         level = self.plan.strike_level(side)
         if level is None or (entry - level) * (1 if side == "CE" else -1) <= 0:
@@ -391,7 +390,7 @@ class Finder:
         return True
 
     def _pullback(self, bar: Candle, events, now: dt.datetime, volume: Reading | None) -> Setup | None:
-        """With the day's side: price pulled back, then a 5-minute candle turned it, by a break of structure or a pattern."""
+        """With the side of the charts: price pulled back, then a 5-minute candle turned it, by a break of structure or a pattern."""
         side, chart, cfg = self.plan.side(), self.chart[5], self.cfg
         if side is None:
             return None

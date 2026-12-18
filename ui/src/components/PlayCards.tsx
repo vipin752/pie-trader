@@ -9,7 +9,7 @@ const EVIDENCE: [string, string][] = [
   ['confirmation', 'Break of structure'],
   ['volume_spread', 'Volume agrees'],
   ['liquidity_sweep', 'Liquidity sweep'],
-  ['bias', 'Day, week and month bias'],
+  ['bias', 'Day, week and month all this way'],
   ['session_flow', 'Session flow'],
   ['daily_trend', 'Daily trend'],
   ['weekly_trend', 'Weekly trend'],
@@ -159,7 +159,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
       </div>
       {detail.context && (
         <p className="text-xs">
-          {detail.context.session ? `Session ${detail.context.session}` : 'Between sessions'} · Bias:{' '}
+          {detail.context.session ? `Session ${detail.context.session}` : 'Between sessions'} ·{detail.context.confidence && ` ${detail.context.confidence.charts} of ${detail.context.confidence.of} charts this way ·`} Last finished:{' '}
           {(['day', 'week', 'month'] as const).map((k) => `${k} ${BIAS[detail.context?.bias[k] ?? ''] ?? 'not clear'}`).join(', ')} · India VIX{' '}
           {detail.context.vix == null ? 'not known' : `${detail.context.vix.toFixed(2)} (${detail.context.mood})`}
         </p>

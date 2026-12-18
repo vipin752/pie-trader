@@ -26,7 +26,7 @@ export const MissedTrades: React.FC<{ ready: boolean }> = ({ ready }) => {
       {value?.error && <p>{value.error}</p>}
       {value && !value.error && value.trades.length === 0 && (
         <>
-          <p>No trade card was missed. No setup met every rule{value.side ? '' : ', and the day had no clear direction'}.</p>
+          <p>No trade card was missed. No setup met every rule.</p>
           {why.length > 0 && <div><p className="font-semibold">Why possible entries were refused</p><ul className="list-disc pl-5">{why.map(([reason, n]) => <li key={reason}>{reason} ({n} times)</li>)}</ul></div>}
         </>
       )}
