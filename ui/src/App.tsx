@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PrimaryWorkspaceTab, UserSession } from './types/pie';
 import { pieApi, type SessionInfo } from './services/pieApiClient';
+import { checkSessionSoon, useSessionWatch, type SignedOut } from './services/sessionWatch';
 import { AngelOnePanel } from './components/AngelOnePanel';
 import { BrokerConnections } from './components/BrokerConnections';
 import { GlobalTooltip } from './components/GlobalTooltip';
@@ -30,7 +31,7 @@ export default function App() {
   const [session, setSession] = useState<UserSession | null>(null);
   const [access, setAccess] = useState<Omit<SessionInfo, 'session'> | null>(null);
   const [askSetup, setAskSetup] = useState(false);
-  const [serverProblem, setServerProblem] = useState('');
+  const [signedOut, setSignedOut] = useState<SignedOut | null>(null);
   const [problem, setProblem] = useState('');
   const [restoringSession, setRestoringSession] = useState(true);
   const [activeTab, setActiveTab] = useState<PrimaryWorkspaceTab>(() =>
@@ -46,11 +47,9 @@ export default function App() {
       setAccess(info);
       // The owner's desk asks by itself, because only it knows that their broker is connected.
       setAskSetup(!info.isOwner && info.hasFullAccess && !info.hasProfile && info.brokerStepDone);
-      setServerProblem('');
       rememberAccount();
-    } catch (err) {
-      const status = (err as Error & { status?: number })?.status;
-      setServerProblem(status === 401 ? '' : err instanceof Error ? err.message : 'PIE Trader is not reachable.');
+    } catch {
+      // Not signed in, or no server: the login page is right for both, and says which.
       setSession(null);
       setAccess(null);
     }
@@ -74,6 +73,13 @@ export default function App() {
     }
   }, [isDark]);
 
+  useSessionWatch(session !== null, (why) => {
+    setSignedOut(why);
+    setAskSetup(false);
+    setSession(null);
+    setAccess(null);
+  });
+
   const handleLogout = async () => {
     try {
       await pieApi.logout();
@@ -82,6 +88,7 @@ export default function App() {
       return;
     }
     setProblem('');
+    setSignedOut(null);
     setActiveTab('dashboard');
     setSession(null);
     setAccess(null);
@@ -95,21 +102,6 @@ export default function App() {
     );
   }
 
-  if (serverProblem) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50 dark:bg-[#0B1120] text-slate-700 dark:text-slate-200 p-6 text-center">
-        <p role="alert">{serverProblem}</p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="min-h-[44px] px-5 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
-        >
-          Try again
-        </button>
-      </div>
-    );
-  }
-
   if (!session || !access) {
     return (
       <>
@@ -117,6 +109,8 @@ export default function App() {
         <LoginView
           isDark={isDark}
           onToggleTheme={() => setIsDark((d) => !d)}
+          signedOut={signedOut}
+          onServerBack={loadAccess}
         />
       </>
     );
@@ -169,7 +163,7 @@ export default function App() {
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => { setActiveTab(tab); checkSessionSoon(); }}
         homeTab={owner || access.hasFullAccess ? 'dashboard' : 'brokers'}
       >
         {problem && <p role="alert" className="mb-4 text-sm text-rose-700 dark:text-rose-300">{problem}</p>}

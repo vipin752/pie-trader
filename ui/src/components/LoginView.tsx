@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { pieApi, type VerificationState } from '../services/pieApiClient';
+import type { SignedOut } from '../services/sessionWatch';
 import { RegisterForm } from './RegisterForm';
 import { Dialog } from './Dialog';
 import { VerifyEmail } from './VerifyEmail';
@@ -8,7 +9,13 @@ import { VerifyEmail } from './VerifyEmail';
 interface LoginViewProps {
   isDark: boolean;
   onToggleTheme: () => void;
+  /** Why someone who was signed in is here again. */
+  signedOut?: SignedOut | null;
+  /** The server answers again. A login that survived goes straight back to its page. */
+  onServerBack: () => void;
 }
+
+const RETRY_MS = 3_000;
 
 /** Set by the server when a sign-in does not finish. */
 const SIGN_IN_PROBLEMS: Record<string, string> = {
@@ -37,8 +44,12 @@ function isReturning(): boolean {
   }
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) => {
-  const [problem] = useState(() => SIGN_IN_PROBLEMS[new URLSearchParams(window.location.search).get('signin') ?? ''] ?? '');
+export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, signedOut = null, onServerBack }) => {
+  const [problem] = useState(
+    () =>
+      SIGN_IN_PROBLEMS[new URLSearchParams(window.location.search).get('signin') ?? ''] ??
+      (signedOut === 'ended' ? 'Your session has ended. Please sign in again.' : signedOut === 'down' ? 'PIE Trader was restarted. Please sign in again.' : '')
+  );
   const [mode, setMode] = useState<'register' | 'signin'>(() => (problem || isReturning() ? 'signin' : 'register'));
   const [options, setOptions] = useState<{ signInReady: boolean; registrationReady: boolean } | null>(null);
   const [offline, setOffline] = useState(false);
@@ -56,12 +67,27 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
         .then((value) => active && setVerification(value))
         .catch(() => undefined); // Nothing to verify: the normal page is right.
     }
-    pieApi
-      .getAuthOptions()
-      .then((value) => active && setOptions(value))
-      .catch(() => active && setOffline(true));
+    let timer = 0;
+    let wasDown = signedOut === 'down';
+    const load = () =>
+      pieApi.getAuthOptions().then(
+        (value) => {
+          if (!active) return;
+          setOptions(value);
+          setOffline(false);
+          if (wasDown) onServerBack();
+        },
+        () => {
+          if (!active) return;
+          wasDown = true;
+          setOffline(true);
+          timer = window.setTimeout(load, RETRY_MS);
+        }
+      );
+    void load();
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -131,14 +157,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme }) =
                 />
               </Dialog>
             )}
-            {problem && mode === 'signin' && (
+            {problem && !offline && mode === 'signin' && (
               <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
                 {problem}
               </p>
             )}
             {offline && (
               <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
-                PIE Trader's server is not reachable. Reload the page to try again.
+                PIE Trader is not reachable right now. You can sign in here as soon as it is back; this page checks by itself.
               </p>
             )}
             {options && !ready && !verification && (

@@ -21,6 +21,8 @@ import {
   UserSession,
 } from '../types/pie';
 
+import { checkSessionSoon, isServerDown } from './sessionWatch';
+
 export interface AiTelemetrySnapshot {
   storageEngine: string;
   multiUserTenantCount: number;
@@ -33,7 +35,14 @@ export interface AiTelemetrySnapshot {
 async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   // The session is an HttpOnly cookie, which the browser adds by itself.
   const headers = { 'Content-Type': 'application/json', ...(options.headers as Record<string, string> | undefined) };
-  const resp = await fetch(url, { ...options, headers });
+  let resp: Response;
+  try {
+    resp = await fetch(url, { ...options, headers });
+  } catch {
+    checkSessionSoon();
+    throw new Error('PIE Trader is not reachable right now.');
+  }
+  if (resp.status === 401 || isServerDown(resp)) checkSessionSoon();
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const err = new Error(data.error || `Request failed (${resp.status})`) as Error & {
