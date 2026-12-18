@@ -8,10 +8,15 @@ const time = (iso: string) => iso.slice(11, 16);
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const WAY = { CE: '▲ up', PE: '▼ down' } as const;
 const W = 420, H = 260, RIGHT = 68, TOP = 10, BOTTOM = 22, TEXT = 12;
+/** Something that happened, drawn at its candle. */
+export interface Mark { at: string; price: number; text: string; tone: Line['tone']; below?: boolean }
 export interface Line { name: string; price: number; tone: 'up' | 'down' | 'warn' | 'accent' }
 
 /** Five-minute candles with price lines. Lines far from the candles are left out, so that the candles stay readable. */
-export const Candles: React.FC<{ title: string; bars: Bar[]; lines?: Line[]; band?: { top: number; bottom: number; side: 'CE' | 'PE' } | null }> = ({ title, bars, lines = [], band }) => {
+export const Candles: React.FC<{
+  title: string; bars: Bar[]; lines?: Line[]; band?: { top: number; bottom: number; side: 'CE' | 'PE' } | null;
+  marks?: Mark[]; pointed?: string | null; onPoint?: (at: string | null) => void;
+}> = ({ title, bars, lines = [], band, marks = [], pointed, onPoint }) => {
   if (!bars.length) return <p className="well flex min-h-40 items-center justify-center p-4 text-center text-soft">No prices to draw.</p>;
   let low = Math.min(...bars.map((b) => b[3])), high = Math.max(...bars.map((b) => b[2]));
   const room = Math.max(high - low, high * 0.0005);
@@ -22,8 +27,17 @@ export const Candles: React.FC<{ title: string; bars: Bar[]; lines?: Line[]; ban
   const slots = Math.max(bars.length, 30), step = (W - RIGHT) / slots;
   const ticks = Array.from({ length: 5 }, (_, i) => low + ((high - low) * (i + 0.5)) / 5);
   const last = bars[bars.length - 1];
+  const place = (at: string) => bars.filter((b) => b[0] <= at).length - 1;
+  const point = pointed ? place(pointed) : -1;
+  const follow = (e: React.PointerEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect(), i = Math.floor((((e.clientX - box.left) / box.width) * W) / step);
+    onPoint?.(bars[i]?.[0] ?? null);
+  };
+  const read = bars[point >= 0 ? point : bars.length - 1];
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}: from ${num(bars[0][1])} at ${time(bars[0][0])} to ${num(last[4])} at ${time(last[0])}`} className="num block w-full">
+    <>
+    {onPoint && <p className="num text-xs text-soft">{time(read[0])} · open {num(read[1])} · high {num(read[2])} · low {num(read[3])} · close {num(read[4])}</p>}
+    <svg viewBox={`0 0 ${W} ${H}`} onPointerMove={onPoint && follow} onPointerLeave={onPoint && (() => onPoint(null))} role="img" aria-label={`${title}: from ${num(bars[0][1])} at ${time(bars[0][0])} to ${num(last[4])} at ${time(last[0])}`} className="num block w-full">
       {ticks.map((t) => <g key={t}><line x1={0} x2={W - RIGHT} y1={y(t)} y2={y(t)} stroke="var(--pie-line)" strokeWidth={0.7} /><text x={W - RIGHT + 5} y={y(t) + 3.5} fontSize={TEXT} fill="var(--pie-soft)">{num(t)}</text></g>)}
       {band && band.top > low && band.bottom < high && <rect x={0} width={W - RIGHT} y={y(Math.min(high, band.top))} height={Math.max(2, y(Math.max(low, band.bottom)) - y(Math.min(high, band.top)))} fill={band.side === 'CE' ? 'var(--pie-up)' : 'var(--pie-down)'} opacity={0.13} />}
       {bars.map((b, i) => {
@@ -33,10 +47,17 @@ export const Candles: React.FC<{ title: string; bars: Bar[]; lines?: Line[]; ban
             <title>{`${time(b[0])}: open ${num(b[1])}, high ${num(b[2])}, low ${num(b[3])}, close ${num(b[4])}`}</title>
             <line x1={x} x2={x} y1={y(b[2])} y2={y(b[3])} stroke={color} strokeWidth={1} />
             <rect x={x - step * 0.34} width={step * 0.68} y={y(Math.max(b[1], b[4]))} height={Math.max(1, Math.abs(y(b[1]) - y(b[4])))} fill={color} fillOpacity={up ? 0.25 : 1} stroke={color} strokeWidth={0.8} />
-            {i % Math.ceil(slots / 5) === 0 && <text x={x} y={H - 6} fontSize={TEXT} textAnchor="middle" fill="var(--pie-soft)">{time(b[0])}</text>}
+            {i % Math.ceil(slots / 5) === 0 && <text x={x} y={H - 6} fontSize={TEXT} textAnchor={i ? 'middle' : 'start'} fill="var(--pie-soft)">{time(b[0])}</text>}
           </g>
         );
       })}
+      {marks.map((m, i) => {
+        const at = place(m.at);
+        if (at < 0 || m.at < bars[0][0]) return null;
+        const x = at * step + step / 2, edge = m.below ? Math.min(H - BOTTOM - 4, y(bars[at][3]) + 13) : Math.max(TOP + 9, y(bars[at][2]) - 6);
+        return <text key={i} x={Math.min(W - RIGHT - 12, Math.max(12, x))} y={edge} textAnchor="middle" fontSize={10.5} fontWeight={700} fill={`var(--pie-${m.tone})`} stroke="var(--pie-panel)" strokeWidth={3} paintOrder="stroke">{m.text}</text>;
+      })}
+      {point >= 0 && <line x1={point * step + step / 2} x2={point * step + step / 2} y1={TOP} y2={H - BOTTOM} stroke="var(--pie-ink)" strokeWidth={0.7} strokeDasharray="3 3" />}
       {near.map((l, i) => (
         <g key={l.name + l.price}>
           <line x1={0} x2={W - RIGHT} y1={y(l.price)} y2={y(l.price)} stroke={`var(--pie-${l.tone})`} strokeWidth={1} strokeDasharray="5 4" />
@@ -44,6 +65,7 @@ export const Candles: React.FC<{ title: string; bars: Bar[]; lines?: Line[]; ban
         </g>
       ))}
     </svg>
+    </>
   );
 };
 

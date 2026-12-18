@@ -8,6 +8,7 @@ import { MarketNews } from './MarketNews';
 import { PastDay } from './PastDay';
 import { PastSetups } from './PlayCards';
 import { Money, noCandles, Side, usePolling } from './TradingDesk';
+import { TradeHistory } from './TradeHistory';
 import { TradingSetupDialog } from './TradingSetup';
 
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
@@ -61,6 +62,7 @@ export const Research: React.FC = () => {
   const plays = usePolling(pieApi.getTodaysPlays, true, 60_000);
   return (
     <Page title="Research and replay">
+      <TradeHistory />
       <PastDay />
       <PastSetups today={plays.value} error={plays.error} />
     </Page>

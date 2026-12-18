@@ -807,6 +807,42 @@ app.get(
     await fromAnalytics(res, `/charts/${symbol}?${new URLSearchParams({ ...(option && { option }), ...(expiry && { expiry }), ...(until && { until }) })}`, 15_000);
   })
 );
+app.get(
+  '/api/broker/history',
+  handle(async (req, res) => {
+    const days = Number(req.query.days ?? 180);
+    if (![30, 180, 365, 2200].includes(days)) {
+      res.status(400).json({ error: 'Choose 1 month, 6 months, 1 year or everything.' });
+      return;
+    }
+    await fromAnalytics(res, `/history/NIFTY?days=${days}`, 30_000);
+  })
+);
+app.get(
+  '/api/broker/replay',
+  handle(async (req, res) => {
+    const at = String(req.query.at ?? '');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:00)?$/.test(at)) {
+      res.status(400).json({ error: 'Choose a trade from the list.' });
+      return;
+    }
+    const answer = await analytics(`/replay/NIFTY?${new URLSearchParams({ at })}`, 60_000);
+    if (answer?.ok) res.json(await answer.json());
+    else if (answer?.status === 404) res.status(404).json({ error: 'No setup was found at that minute.' });
+    else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+  })
+);
+app.get(
+  '/api/broker/card',
+  handle(async (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    if (!/^[A-Z]{3,12}$/.test(q.symbol ?? '') || !/^\d{3,6} (CE|PE)$/.test(q.option ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(q.expiry ?? '') || !(Number(q.entry) > 0) || !(Number(q.stop) > 0) || !['3', '6', '10'].includes(q.play ?? '')) {
+      res.status(400).json({ error: 'This card has no option to check.' });
+      return;
+    }
+    res.json(await gateway(`/api/desk/card?${new URLSearchParams({ symbol: q.symbol!, option: q.option!, expiry: q.expiry!, entry: q.entry!, stop: q.stop!, play: q.play! })}`, ownerToken(req)));
+  })
+);
 app.get('/api/broker/outlook', handle(async (_req, res) => fromAnalytics(res, '/outlook/NIFTY')));
 app.get('/api/broker/watched', handle(async (_req, res) => fromAnalytics(res, '/watched')));
 app.get('/api/broker/wide', handle(async (req, res) => void res.json(await gateway('/api/market/wide', ownerToken(req), {}, 12_000))));

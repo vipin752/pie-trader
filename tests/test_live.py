@@ -18,7 +18,8 @@ from pie_trader.live.patterns import pattern
 from pie_trader.live.context import Flow, Today, Vix, candle_bias, mood, session
 from pie_trader.live.finder import WEIGHTS, Bars, Finder, Levels, Setup, Trail
 from pie_trader.live.options import OptionBook, OptionCandle, implied_volatility, strikes_to_try, writers
-from pie_trader.live.plays import MIN_HISTORY, Outcome, choose_play, probabilities
+from pie_trader.live.plays import MIN_HISTORY, Outcome, probabilities
+from pie_trader.live.selector import WAIT, advantage, select
 from pie_trader.live.service import Intelligence, replay
 from pie_trader.live.store import Store
 from pie_trader.live.volume import VolumeSpread
@@ -262,7 +263,7 @@ def test_the_dashboard_gets_the_side_now_with_its_reasons():
     assert (up["side"], up["opening"], up["level"]) == ("CE", "CE", 108) and up["today"]["high"] == 115
     assert up["confidence"] == {"charts": 4, "of": 5, "larger": 2, "larger_against": 1, "opening": True}
     assert [c["way"] for c in up["charts"]] == ["PE", "CE", "CE", "CE", "CE"]
-    assert up["charts"][2] == {"minutes": 5, "way": "CE", "up_above": 114, "down_below": 111}
+    assert up["charts"][2] == {"minutes": 5, "way": "CE", "behind": False, "up_above": 114, "down_below": 111}
 
 
 def test_the_candle_being_made_tells_which_end_came_first():
@@ -281,7 +282,7 @@ def history(n, hits, score=55):
 
 def test_no_probability_without_enough_history():
     p = probabilities(history(MIN_HISTORY - 1, 20), 55)
-    assert p["plays"] == {3: None, 6: None, 10: None} and choose_play([3, 6, 10], p) == 3
+    assert p["plays"] == {3: None, 6: None, 10: None}
 
 
 def test_probability_comes_from_similar_setups_when_there_are_enough():
@@ -291,9 +292,62 @@ def test_probability_comes_from_similar_setups_when_there_are_enough():
     assert probabilities(history(40, 10, 55) + history(5, 5, 80), 85)["basis"] == "past setups"
 
 
-def test_the_play_that_earned_most_is_chosen_only_if_it_is_on_offer():
-    h = [(55, {"3": {"r": .2, "hit": False}, "6": {"r": .9, "hit": True}, "10": {"r": 2, "hit": True}})] * 30
-    assert choose_play([3, 6], probabilities(h, 55)) == 6
+def past(n, six, ten, three=0.0):
+    """n finished setups; a little scatter, so that there is a range."""
+    return [(20, {"3": {"r": three, "hit": False}, "6": {"r": six + (i % 3 - 1) * .1, "hit": False}, "10": {"r": ten + (i % 3 - 1) * .1, "hit": False}}) for i in range(n)]
+
+
+def test_a_bigger_plan_needs_proof_on_the_same_setups():
+    s = setup()                                                        # room for every plan
+    assert s.plays == [3, 6, 10]
+    assert select(s, [], False)["plan"] == select(s, past(29, 5, 9), False)["plan"] == 3, "too little history proves nothing"
+    assert select(s, past(40, .01, -.5), False)["plan"] == 3, "the range still reaches zero"
+    assert select(s, past(40, .5, .2), False)["plan"] == 6 and select(s, past(40, .5, .9), False)["plan"] == 10
+    assert advantage(past(40, .5, .9, three=.5), 6)["average"] == 0
+
+
+def test_without_room_on_expiry_day_or_with_a_refusal_the_selector_waits():
+    near = setup(far=140.0)
+    assert near.plays == [3] and select(near, past(40, .5, .9), False)["plan"] == 3, "no room for the bigger ones"
+    assert select(setup(), [], True)["plan"] == 10 and select(near, [], True)["plan"] == WAIT
+    no = select(setup(), [], False, "Option writers are not known.")
+    assert no["plan"] == WAIT and no["why"] == "Option writers are not known."
+    for plan in no["plans"].values():
+        assert plan["for"] or plan["against"]
+
+
+def test_every_piece_of_evidence_has_a_state_a_source_and_a_time():
+    s = setup(evidence={**{k: True for k in WEIGHTS}, "volume_spread": None, "weekly_trend": False, "liquidity_sweep": False, "fii_dii": None})
+    s.known = {"fii_dii": T.date() - dt.timedelta(days=9), "fii_positions": None}
+    state = {i["name"]: i["state"] for i in s.items()}
+    assert set(state) == set(WEIGHTS) and all(i["source"] and i["timeframe"] for i in s.items())
+    assert (state["volume_spread"], state["weekly_trend"], state["liquidity_sweep"], state["fii_dii"]) == ("MISSING", "CONFLICTING", "AVAILABLE", "STALE")
+    s.kind = "pullback"
+    assert {i["name"]: i["state"] for i in s.items()}["order_block_15m"] == "NOT APPLICABLE"
+    json.dumps(s.items())
+
+
+def test_all_five_charts_take_part_and_one_with_missing_candles_has_no_say():
+    f = Finder("N")
+    cs = minutes(12, 3)
+    for c in cs:
+        f.on_candle(c)
+    assert not any(f.plan.behind(tf) for tf in CHARTS) and set(f.plan.ways()) == {1, 3, 5, 15, 30}
+    for tf in CHARTS:
+        assert len(f.chart[tf].candles) == 12 * -(-375 // tf) - (375 % tf > 0)      # a half candle at 3:30 closes with the next morning
+        f.chart[tf].trend = "up"
+    assert f.plan.side() == "CE"
+    f.chart[5].trend = "down"
+    assert f.plan.side() == "CE"
+    f.chart[30].trend = "down"
+    assert f.plan.side() is None, "three of five are not enough"
+    # An hour without prices in the middle of the next day.
+    f, day = Finder("N"), [c for c in minutes(12, 3) if not (c.ts.date() == cs[-1].ts.date() and dt.time(10, 0) <= c.ts.time() < dt.time(11, 0))]
+    for c in day:
+        f.on_candle(c)
+        if c.ts.date() == cs[-1].ts.date() and c.ts.time() == dt.time(11, 0):
+            break
+    assert f.plan.behind(5) and f.plan.ways()[5] is None
 
 
 # ── the finder ──

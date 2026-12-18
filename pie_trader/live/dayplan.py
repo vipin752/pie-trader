@@ -29,7 +29,7 @@ QUIET = 0.7                # today's range against the usual range at this time
 class DayPlan:
     def __init__(self, flow: Flow, charts: dict[int, Structure]):
         self.flow, self.charts = flow, charts
-        self.day = None
+        self.day = self.now = None
         self.before = self.box = None                 # yesterday's and today's (high, low)
         self.higher_high = self.lower_low = None      # last of the earlier days, on the 15-minute chart
         self.open = 0.0
@@ -38,6 +38,7 @@ class DayPlan:
 
     def update(self, c: Candle) -> None:
         """Before the charts see this candle."""
+        self.now = c.ts + dt.timedelta(minutes=1)
         if c.ts.date() != self.day:
             self.day, self.before, self.box, self.open = c.ts.date(), self.box, (c.high, c.low), c.open
             self.higher_high, self.lower_low = self._last(self.charts[15].highs, 1), self._last(self.charts[15].lows, -1)
@@ -66,8 +67,17 @@ class DayPlan:
         return None
 
     def ways(self) -> dict[int, str | None]:
-        """Each chart's way."""
-        return {tf: {"up": "CE", "down": "PE"}.get(self.charts[tf].trend) for tf in CHARTS}
+        """Each chart's way. A chart that has missed candles has none: an old chart has no say."""
+        return {tf: None if self.behind(tf) else {"up": "CE", "down": "PE"}.get(self.charts[tf].trend) for tf in CHARTS}
+
+    def behind(self, tf: int) -> bool:
+        """More than one candle is missing at the end of this chart. One may still be on its way: all charts close in turn."""
+        bars = self.charts[tf].candles
+        if not bars or self.now is None:
+            return False
+        minute = lambda t: t.hour * 60 + t.minute - 555
+        due = minute(self.now) // tf - 2                       # the candle before the last one that has closed by now
+        return due >= 0 and (bars[-1].ts.date() != self.now.date() or minute(bars[-1].ts) // tf < due)
 
     def side(self) -> str | None:
         """CE, PE, or None: the charts do not agree, so no trade now."""
@@ -86,7 +96,7 @@ class DayPlan:
         ways = self.ways()
         price = lambda swing: swing and swing.price
         return {"day": self.day.isoformat() if self.day else None, "side": side, "bias": dict(self.flow.bias), "opening": opening,
-                "charts": [{"minutes": tf, "way": ways[tf], "up_above": price(self.charts[tf].last_high()), "down_below": price(self.charts[tf].last_low())} for tf in CHARTS],
+                "charts": [{"minutes": tf, "way": ways[tf], "behind": self.behind(tf), "up_above": price(self.charts[tf].last_high()), "down_below": price(self.charts[tf].last_low())} for tf in CHARTS],
                 "confidence": self.confidence(side) if side else None, "candles": self.flow.running(),
                 "level": self.strike_level(side) if side else None, "higher_high": self.higher_high, "lower_low": self.lower_low,
                 "yesterday": {"high": self.before[0], "low": self.before[1]} if self.before else None,

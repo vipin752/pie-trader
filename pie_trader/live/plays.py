@@ -98,8 +98,3 @@ def probabilities(outcomes: list[tuple[int, dict]], score: int) -> dict:
                               "average_r": round(sum(o[str(play)]["r"] for o in used) / n, 2)}
     return out
 
-
-def choose_play(available: list[int], prob: dict) -> int:
-    """The play that earned most per trade so far; 1:3 until there is history."""
-    measured = {n: prob["plays"][n]["average_r"] for n in available if prob["plays"][n]}
-    return max(measured, key=measured.get) if measured else 3

@@ -1,23 +1,10 @@
 import React, { useState } from 'react';
 import { pieApi, type Desk, type PlayCard, type TodaysPlays } from '../services/pieApiClient';
 import { TwoCharts, type Line } from './Charts';
+import { Evidence, InRupees, itemsOf, PlanChoice } from './Decision';
 import { Card as Box, Chip, Stat } from './Look';
 import { usePolling } from './TradingDesk';
 
-const EVIDENCE: [string, string][] = [
-  ['order_block_15m', '15-minute order block'],
-  ['confirmation', 'Break of structure'],
-  ['volume_spread', 'Volume agrees'],
-  ['liquidity_sweep', 'Liquidity sweep'],
-  ['bias', 'Day, week and month all this way'],
-  ['session_flow', 'Session flow'],
-  ['daily_trend', 'Daily trend'],
-  ['weekly_trend', 'Weekly trend'],
-  ['discount_or_premium', 'Good side of the range'],
-  ['fair_value_gap', 'Unfilled fair value gap'],
-  ['fii_dii', 'FII and DII'],
-  ['fii_positions', 'FII index futures'],
-];
 const BIAS: Record<string, string> = { CE: 'up', PE: 'down' };
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const time = (iso: string) => iso.slice(11, 16);
@@ -103,7 +90,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
   const [charts, setCharts] = useState(false);
   const { card, detail } = c;
   const past = card.probability;
-  const known = EVIDENCE.filter(([key]) => detail.evidence[key] != null).length;
+  const known = Object.values(detail.evidence).filter((v) => v != null).length;
   const over = new Date(card.valid_until).getTime() < Date.now();
   return (
     <article className="card space-y-4 p-4 sm:p-5">
@@ -117,15 +104,17 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
           <h3 className="text-lg font-bold">{card.option ? `${symbol} ${card.option}` : `${symbol} ${c.side === 'CE' ? 'call' : 'put'} setup`}</h3>
           <p className="text-xs text-soft">Found at {time(c.found_at)}</p>
         </div>
-        <dl className="sm:text-right"><Stat label="Evidence score" note={detail.coverage != null ? `${detail.coverage}% of the evidence known` : `${known} of ${EVIDENCE.length} checks known`}>{c.score}/100</Stat></dl>
+        <dl className="sm:text-right"><Stat label="Evidence score" note={detail.coverage != null ? `${detail.coverage}% of the evidence known` : `${known} of 12 checks known`}>{c.score}/100</Stat></dl>
       </div>
       {!card.traded && <p>Why not: {card.reason}</p>}
+      {card.selector && <PlanChoice s={card.selector} />}
       {card.entry && card.stop && (
         <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 sm:grid-cols-5">
           <Stat label="Entry">{rupees(card.entry)}</Stat><Stat label="Stop" tone="text-down" note={`${(((card.entry - card.stop) / card.entry) * 100).toFixed(1)}%, ${rupees(card.entry - card.stop)} a unit`}>{rupees(card.stop)}</Stat>
           {Object.entries(card.targets ?? {}).map(([n, at]) => <Stat key={n} label={`Target 1:${n}`} tone="text-up">{rupees(at)}</Stat>)}
         </dl>
       )}
+      {card.option && card.entry && card.stop && card.play && !over && <InRupees symbol={symbol} card={card} />}
       {card.option_detail?.delta != null && (
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5">
           <Stat label="Delta">{card.option_detail.delta}</Stat><Stat label="Gamma">{card.option_detail.gamma ?? '–'}</Stat>
@@ -166,12 +155,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
       )}
       <button type="button" aria-expanded={charts} onClick={() => setCharts((v) => !v)} className="min-h-[44px] rounded-lg border border-edge px-4 font-semibold cursor-pointer hover:bg-raised">{charts ? 'Hide the charts' : 'Show both charts of this moment'}</button>
       {charts && <TwoCharts symbol={symbol} option={card.option} expiry={card.expiry} until={c.found_at.slice(0, 19)} plan={planLines(card)} />}
-      <ul className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
-        {EVIDENCE.map(([key, label]) => {
-          const v = detail.evidence[key];
-          return <li key={key}><span className={`mr-1.5 font-bold ${v === true ? 'text-up' : v === false ? 'text-down' : 'text-soft'}`}>{v === true ? '✓' : v === false ? '✗' : '–'}</span>{label}{v == null ? ' (not known)' : ''}</li>;
-        })}
-      </ul>
+      <Evidence items={itemsOf(detail)} />
     </article>
   );
 };

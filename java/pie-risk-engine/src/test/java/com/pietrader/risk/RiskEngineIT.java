@@ -111,6 +111,20 @@ class RiskEngineIT {
     }
 
     @Test
+    void a_preview_gives_the_same_answer_and_reserves_nothing() {
+        String id = client(200_000);
+        long before = decisions.count();
+        var c = good(id, TEN);
+        assertThat(engine.preview(c).allowed()).isTrue();
+        assertThat(engine.preview(c).allowed()).isTrue();
+        assertThat(decisions.count()).isEqualTo(before);
+        assertThat(engine.today(id, TEN).orElseThrow().trades()).isZero();
+        assertThat(engine.approve(c).allowed()).isTrue();
+        assertThat(engine.preview(good(id, TEN.plusMinutes(5))).reasons()).anyMatch(r -> r.contains("This session already had"));
+        assertThat(engine.preview(good("nobody@example.com", TEN)).reasons()).anyMatch(r -> r.contains("has not approved"));
+    }
+
+    @Test
     void below_one_to_three_there_is_no_trade() {
         refused(trade(client(200_000), 6, 5, 14.95, TEN), "below 1:3");
         assertThat(engine.approve(trade(client(200_000), 6, 5, 15, TEN)).allowed()).isTrue();

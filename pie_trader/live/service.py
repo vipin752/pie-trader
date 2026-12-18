@@ -10,7 +10,8 @@ from ..auto.candles import Candle
 from .context import Vix, mood, session
 from .finder import Finder, Setup
 from .options import OptionBook
-from .plays import Outcome, choose_play, probabilities
+from .plays import Outcome, probabilities
+from .selector import select
 
 log = logging.getLogger(__name__)
 INDIA = ZoneInfo("Asia/Kolkata")
@@ -163,8 +164,9 @@ class Intelligence:
         pick, reason = (None, "This session already had its trade.") if part in self.traded_in else self.book.pick(s, now)
         card = {"probability": prob, "plays": s.plays, "traded": False, "reason": reason,
                 "valid_until": (s.found_at + VALID_FOR).isoformat()}
+        card["selector"] = select(s, self.outcomes, bool(pick and pick.expiry_day), "" if pick else reason)
         if pick:
-            play = 10 if pick.expiry_day else choose_play(s.plays, prob)
+            play = card["selector"]["plan"]
             risk = pick.entry - pick.stop
             card |= {"traded": self.trades, "reason": "" if self.trades else WATCH_ONLY, "option": f"{pick.contract.strike:g} {pick.contract.opt}", "expiry": pick.contract.expiry.isoformat(),
                      "entry": pick.entry, "stop": pick.stop, "play": play, "expiry_day": pick.expiry_day, "option_detail": pick.detail,

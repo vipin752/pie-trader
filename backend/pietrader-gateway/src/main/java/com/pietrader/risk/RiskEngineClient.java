@@ -55,7 +55,7 @@ public class RiskEngineClient {
     public record Order(String tradeId, String underlying, String strike, int quantity, int lotSize,
                         BigDecimal entry, BigDecimal stop, BigDecimal target, LocalDate expiry, boolean manual, String approvalId) {}
 
-    private record Decision(boolean allowed, List<String> reasons) {}
+    public record Decision(boolean allowed, List<String> reasons) {}
 
     /** @return why the order is refused, or null if it may go ahead. */
     public String refusal(Order o) {
@@ -71,14 +71,7 @@ public class RiskEngineClient {
             return "Cannot check for unreported trade results.";
         }
         try {
-            Decision d = http.post().uri("/api/risk/decision").body(Map.ofEntries(
-                Map.entry("tradeId", o.tradeId()), Map.entry("clientId", clientId),
-                Map.entry("underlying", o.underlying()), Map.entry("symbol", o.strike()),
-                Map.entry("qty", o.quantity()), Map.entry("lotSize", o.lotSize()),
-                Map.entry("entryPremium", o.entry()), Map.entry("stopPremium", o.stop()), Map.entry("targetPremium", o.target()),
-                Map.entry("expiry", o.expiry().toString()), Map.entry("now", LocalDateTime.now(clock).toString()),
-                Map.entry("manual", o.manual()), Map.entry("approvalId", o.approvalId() == null ? "" : o.approvalId())
-            )).retrieve().body(Decision.class);
+            Decision d = http.post().uri("/api/risk/decision").body(body(o)).retrieve().body(Decision.class);
             if (d != null && d.allowed()) return null;
             return d == null ? "The Risk Engine gave no answer." : String.join(" ", d.reasons());
         } catch (Exception e) {
@@ -86,6 +79,28 @@ public class RiskEngineClient {
             // It may have approved before the answer was lost. No order follows, so free what it reserved.
             reportClose(o.tradeId(), 0);
             return "The Risk Engine could not be reached, so no trade.";
+        }
+    }
+
+    private Map<String, Object> body(Order o) {
+        return Map.ofEntries(
+            Map.entry("tradeId", o.tradeId()), Map.entry("clientId", clientId),
+            Map.entry("underlying", o.underlying()), Map.entry("symbol", o.strike()),
+            Map.entry("qty", o.quantity()), Map.entry("lotSize", o.lotSize()),
+            Map.entry("entryPremium", o.entry()), Map.entry("stopPremium", o.stop()), Map.entry("targetPremium", o.target()),
+            Map.entry("expiry", o.expiry().toString()), Map.entry("now", LocalDateTime.now(clock).toString()),
+            Map.entry("manual", o.manual()), Map.entry("approvalId", o.approvalId() == null ? "" : o.approvalId()));
+    }
+
+    /** What the engine would say to this order now. Nothing is reserved; the order itself asks again. Never throws. */
+    public Decision preview(Order o) {
+        if (!configured) return new Decision(false, List.of("The Risk Engine is not set up."));
+        try {
+            Decision d = http.post().uri("/api/risk/preview").body(body(o)).retrieve().body(Decision.class);
+            return d == null ? new Decision(false, List.of("The Risk Engine gave no answer.")) : d;
+        } catch (Exception e) {
+            log.warn("⚠️ No preview from the Risk Engine: {}", e.getMessage());
+            return new Decision(false, List.of("The Risk Engine could not be reached, so no trade is possible."));
         }
     }
 

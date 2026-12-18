@@ -65,9 +65,7 @@ public class OrderManager {
         LocalDate expiry = plan == null ? null : plan.expiry();
         LiveOption option = strikes.waitForPrice(req.getSymbol(), req.getStrike(), expiry).orElse(null);
         if (option == null) return refused(req, strikes.whyNoPrice(req.getSymbol(), req.getStrike(), expiry));
-        if (option.spreadPercent() > MAX_SPREAD_PERCENT) {
-            return refused(req, "The gap between buy and sell price is too wide: " + Math.round(option.spreadPercent() * 10) / 10.0 + "%.");
-        }
+        if (spreadRefusal(option) != null) return refused(req, spreadRefusal(option));
 
         int lotSize  = sizing.lotSize(req.getSymbol());
         var size     = riskEngine.size(play, !option.expiry().isAfter(LocalDate.now(INDIA)));
@@ -80,9 +78,7 @@ public class OrderManager {
             ? entry.multiply(BigDecimal.valueOf(1 - maxRiskPercent / 100)).setScale(2, RoundingMode.HALF_UP)
             : BigDecimal.valueOf(plan.stop()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal risk   = entry.subtract(stop);
-        if (plan != null && Math.abs(entry.doubleValue() - plan.entry()) > DRIFT * (plan.entry() - plan.stop())) {
-            return refused(req, "The price has already moved away from the plan.");
-        }
+        if (plan != null && movedAway(entry.doubleValue(), plan.entry(), plan.stop())) return refused(req, MOVED);
         if (risk.doubleValue() > entry.doubleValue() * maxRiskPercent / 100 + 0.005) {
             return refused(req, "The stop risks more than " + Math.round(maxRiskPercent) + "% of the option price.");
         }
@@ -134,6 +130,18 @@ public class OrderManager {
         double stop = round(option.ltp() * (1 - maxRiskPercent / 100)), risk = option.ltp() - stop, units = chosen * (double) lotSize;
         return new Quote(symbol, strike, option.expiry(), option.ltp(), stop, round(option.ltp() + 3 * risk), chosen, lotSize,
             round(option.ltp() * units), round(risk * units), usual, today.approvedInr(), today.dailyLossLimitInr(), Math.max(0, -today.realisedInr()));
+    }
+
+    public static final String MOVED = "The price has already moved away from the plan.";
+
+    public static boolean movedAway(double price, double planned, double stop) {
+        return Math.abs(price - planned) > DRIFT * (planned - stop);
+    }
+
+    /** In words, or null when the gap is fine or not known. */
+    public static String spreadRefusal(LiveOption option) {
+        return option.spreadPercent() > MAX_SPREAD_PERCENT
+            ? "The gap between buy and sell price is too wide: " + Math.round(option.spreadPercent() * 10) / 10.0 + "%." : null;
     }
 
     private static double round(double v) { return Math.round(v * 100) / 100.0; }

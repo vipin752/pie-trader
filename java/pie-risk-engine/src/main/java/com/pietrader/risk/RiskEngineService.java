@@ -50,6 +50,16 @@ public class RiskEngineService {
         return new RiskDecision(why.isEmpty(), why);
     }
 
+    /** The same checks for a trade card, before anybody buys. Nothing is reserved or logged, and it is no permission: the order asks again. */
+    @Transactional
+    public RiskDecision preview(TradeCandidate c) {
+        List<String> why = new ArrayList<>();
+        approvals.lock(c.clientId()).ifPresentOrElse(
+            approval -> check(c, approval, why),
+            () -> why.add("This client has not approved an amount for PIE Trader to use."));
+        return new RiskDecision(why.isEmpty(), why);
+    }
+
     private void check(TradeCandidate c, ClientApprovalEntity client, List<String> why) {
         BigDecimal approved = client.getApprovedInr();
         if (trades.existsById(c.tradeId())) {

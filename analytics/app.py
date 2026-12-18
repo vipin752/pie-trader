@@ -390,6 +390,26 @@ def delayed(symbol: str):
     return result
 
 
+@app.get("/history/{symbol}")
+def trade_history(symbol: str, days: int = Query(default=180, ge=1, le=2200)):
+    """Every setup of these days, traded or refused. WORKING while it is being read."""
+    result = chart.history(symbol, days)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
+
+
+@app.get("/replay/{symbol}")
+def replay(symbol: str, at: datetime):
+    """One past decision with the NIFTY and the option chart of its day."""
+    result = chart.replay(symbol, at)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return result
+
+
 @app.get("/past-day/{symbol}")
 def past_day(symbol: str, day: date, strike: Optional[float] = None, type: Optional[Literal["CE", "PE"]] = None):
     """What the same rules would have bought on a past day, and how it would have ended."""

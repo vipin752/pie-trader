@@ -198,7 +198,7 @@ export const Side: React.FC<{ today: TodaysPlays | null; waiting: string }> = ({
                 {view.charts.map((c) => (
                   <tr key={c.minutes} className="border-t border-line">
                     <td className="py-2 pr-3">{c.minutes} min</td>
-                    <td className={`pr-3 font-semibold ${c.way === 'CE' ? 'text-up' : c.way === 'PE' ? 'text-down' : ''}`}>{c.way === 'CE' ? '▲ Up' : c.way === 'PE' ? '▼ Down' : 'Not clear'}</td>
+                    <td className={`pr-3 font-semibold ${c.way === 'CE' ? 'text-up' : c.way === 'PE' ? 'text-down' : ''}`}>{c.behind ? 'Candles missing' : c.way === 'CE' ? '▲ Up' : c.way === 'PE' ? '▼ Down' : 'Not clear'}</td>
                     <td className="num pr-3">{c.up_above === null ? 'None open' : num(c.up_above)}</td><td className="num">{c.down_below === null ? 'None open' : num(c.down_below)}</td>
                   </tr>
                 ))}

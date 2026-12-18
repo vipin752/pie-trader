@@ -36,6 +36,11 @@ public class RiskController {
         return engine.approve(candidate);
     }
 
+    @PostMapping("/api/risk/preview")
+    public RiskDecision preview(@Valid @RequestBody TradeCandidate candidate) {
+        return engine.preview(candidate);
+    }
+
     public record Close(@NotNull BigDecimal pnlInr, @NotNull LocalDateTime closedAt) {}
 
     @PostMapping("/api/risk/trades/{tradeId}/close")

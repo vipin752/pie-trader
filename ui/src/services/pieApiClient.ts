@@ -88,12 +88,45 @@ export interface SessionInfo {
   hasFullAccess: boolean;
 }
 
+/** One piece of evidence, from Setup.items in pie_trader/live/finder.py. */
+export interface EvidenceItem { name: string; state: 'AVAILABLE' | 'MISSING' | 'STALE' | 'CONFLICTING' | 'NOT APPLICABLE' | 'INVALID'; for: boolean | null; source: string; timeframe: string; at: string | null }
+/** Which exit plan fits, from pie_trader/live/selector.py. It recommends; the Risk Engine decides. */
+export interface Selector {
+  plan: 3 | 6 | 10 | 'WAIT'; why: string; minutes_left: number;
+  plans: Record<string, { fits: boolean; for: string[]; against: string[] }>;
+  supports: string[]; missing: string[]; stale: string[]; conflicting: string[]; invalid_if: string[];
+}
+/** A card in lots and rupees with the Risk Engine's answer, from CardService in Java. */
+export interface CardInRupees {
+  live: boolean; price: number; stop: number; target: number; play: number; lots: number; lotSize: number; quantity: number; cost: number; risk: number; stopPercent: number;
+  spreadCost: number | null; chargesAtStop: number; chargesAtTarget: number; reward: number; netRatio: number; allowed: boolean; reasons: string[];
+}
+/** One past decision, from pie_trader/live/history.py. The second half is there only when it was traded. */
+export interface PastDecision {
+  at: string; side: 'CE' | 'PE'; score: number; option: string | null; expiry: string | null; expiry_day: boolean; session: number; mood: string | null; pace: 'quiet' | 'normal'; charts: number;
+  prices: boolean; reason: string | null; selector: 3 | 6 | 10 | 'WAIT'; result: 'WIN' | 'LOSS' | 'BREAK EVEN' | 'REJECTED';
+  plan?: number; lots?: number; units?: number; entry?: number; stop?: number; ended?: string; gross?: number; charges?: number; net?: number; r?: number; exits?: number;
+  mfe?: number; mae?: number; minutes_to?: Record<string, number>;
+}
+export interface TradeHistory {
+  state: 'WORKING' | 'READY' | 'FAILED'; from?: string; days_with_setups?: number; days_with_prices?: number; trades?: PastDecision[];
+  sum?: { taken: number; rejected: number; wins: number; losses: number; even: number; average_r: number | null; range_r: number | null; net: number; fall_r: number };
+}
+export interface Replay {
+  day: string; card: PastDecision; index: Bar[]; option: Bar[] | null; missing: string | null;
+  plan: { entry: number; stop: number; targets: Record<string, number>; note: string };
+  steps: { at: string; what: string; price: number; index: number }[];
+  events: { at: string; known: string; kind: string; side: 'CE' | 'PE'; level: number }[];
+  levels: Level[]; zones: Charts['zones']; breaks: string[];
+  pat: { marks: { at: string; known: string; kind: string; side: 'CE' | 'PE'; level: number }[]; blocks: { side: 'CE' | 'PE'; top: number; bottom: number; since: string }[] };
+  decision: { charts: Record<string, 'CE' | 'PE' | null>; confidence: Confidence; score: number; coverage: number; items: EvidenceItem[]; writers: number | null; pcr: number | null; selector: Selector };
+}
 export interface PlayCard {
   id: string;
   side: 'CE' | 'PE';
   found_at: string;
   score: number;
-  detail: { plays: number[]; evidence: Record<string, boolean | null>; coverage?: number;
+  detail: { plays: number[]; evidence: Record<string, boolean | null>; items?: EvidenceItem[]; coverage?: number;
     context?: { bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>; confidence?: Confidence; session: number | null; vix: number | null; mood: string | null } | null;
   };
   card: {
@@ -108,6 +141,7 @@ export interface PlayCard {
     expiry_day?: boolean;
     option_detail?: { delta?: number; gamma?: number; theta_hour?: number; iv?: number; pcr?: number | null; writers?: number | null };
     targets?: Record<string, number>;
+    selector?: Selector;
     probability: {
       history: number;
       basis: string;
@@ -125,7 +159,7 @@ export interface MarketView {
   bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>;
   opening: 'CE' | 'PE' | null;
   /** Missing while an older Python runs. */
-  charts?: { minutes: number; way: 'CE' | 'PE' | null; up_above: number | null; down_below: number | null }[];
+  charts?: { minutes: number; behind?: boolean; way: 'CE' | 'PE' | null; up_above: number | null; down_below: number | null }[];
   confidence?: Confidence | null;
   candles?: Partial<Record<'day' | 'week' | 'month', { open: number; high: number; low: number; close: number; first: 'low' | 'high' | null }>>;
   level: number | null;
@@ -401,6 +435,10 @@ export const pieApi = {
     apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),
   getCharts: (symbol: string, option?: string, expiry?: string, until?: string) =>
     apiRequest<Charts>(`/api/broker/charts?${new URLSearchParams({ symbol, ...(option && { option }), ...(expiry && { expiry }), ...(until && { until }) })}`),
+  getHistory: (days: number) => apiRequest<TradeHistory>(`/api/broker/history?days=${days}`),
+  getReplay: (at: string) => apiRequest<Replay>(`/api/broker/replay?${new URLSearchParams({ at })}`),
+  getCard: (symbol: string, c: PlayCard['card']) =>
+    apiRequest<CardInRupees>(`/api/broker/card?${new URLSearchParams({ symbol, option: c.option!, expiry: c.expiry!, entry: String(c.entry), stop: String(c.stop), play: String(c.play) })}`),
   getOutlook: () => apiRequest<Outlook>('/api/broker/outlook'),
   getWatched: () => apiRequest<TodaysPlays[]>('/api/broker/watched'),
   getWide: () => apiRequest<Wide>('/api/broker/wide'),

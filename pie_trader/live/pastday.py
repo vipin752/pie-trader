@@ -82,33 +82,20 @@ def _writers(charts: dict, spot: float, at: dt.datetime):
     return writers(spot, oi(max(then, first)), oi(last))
 
 
-def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: str | None = None) -> dict:
-    start = dt.datetime.combine(day, dt.time())
-    candles = [c for c in store.candles(symbol, start - WARM_UP) if c.ts < start + dt.timedelta(days=1)]
-    today = [c for c in candles if c.ts >= start]
-    if not today:
-        return {"error": f"No {symbol} prices are stored for {day:%d %b %Y}."}
-    if candles[0].ts > start - dt.timedelta(days=40):
-        return {"error": "At least 40 days of earlier prices are needed to find the direction of that day."}
-    vix = Vix(store.candles("INDIA VIX", start))
-    finder, setups, broken, refused = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions()), [], {"CE": set(), "PE": set()}, Counter()
-    for c in candles:
-        if c.ts == today[0].ts:
-            finder.why_not.clear()
-        found = finder.on_candle(c)
-        if c.ts >= start:
-            setups += found
-            for side in finder.broken:
-                broken[side].add(c.ts)
-    refused = finder.why_not
-    plan, lot = finder.plan, UNDERLYINGS[symbol].lot
-
-    charts = store.option_day(symbol, day)                      # contract → minute → candle
+def option_charts(store, symbol: str, day: dt.date) -> tuple[dict, dt.date | None]:
+    """(strike, type) → minute → candle of the nearest expiry, and that expiry."""
+    charts = store.option_day(symbol, day)
     expiry = min((k.expiry for k in charts if k.expiry >= day), default=None)
-    charts = {(k.strike, k.opt): v for k, v in charts.items() if k.expiry == expiry}
+    return {(k.strike, k.opt): v for k, v in charts.items() if k.expiry == expiry}, expiry
+
+
+def decide(symbol: str, setups: list, charts: dict, expiry: dt.date | None, broken: dict, strike: float | None = None, opt: str | None = None) -> list[dict]:
+    """One day's setups in order: which are traded, which refused and why, and how each trade ended.
+    `broken`: side → minutes of that day whose close broke the 3-minute trail."""
     contract = lambda k, side: OptionContract(symbol, expiry, k, side)
 
-    expiry_day, main = expiry == day, 10 if expiry == day else 3
+    lot, expiry_day = UNDERLYINGS[symbol].lot, bool(setups) and expiry == setups[0].found_at.date()
+    main = 10 if expiry_day else 3
     trades, free_from, used = [], None, set()
     for s in setups:
         card = {"at": s.found_at.isoformat(), "side": s.side, "kind": s.kind, "score": s.score, "index": round(s.entry, 2),
@@ -150,6 +137,32 @@ def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: s
             break
         else:
             card.setdefault("reason", "No strike in the money had a price.")
+    return trades
+
+
+def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: str | None = None) -> dict:
+    start = dt.datetime.combine(day, dt.time())
+    candles = [c for c in store.candles(symbol, start - WARM_UP) if c.ts < start + dt.timedelta(days=1)]
+    today = [c for c in candles if c.ts >= start]
+    if not today:
+        return {"error": f"No {symbol} prices are stored for {day:%d %b %Y}."}
+    if candles[0].ts > start - dt.timedelta(days=40):
+        return {"error": "At least 40 days of earlier prices are needed to find the direction of that day."}
+    vix = Vix(store.candles("INDIA VIX", start))
+    finder, setups, broken, refused = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions()), [], {"CE": set(), "PE": set()}, Counter()
+    for c in candles:
+        if c.ts == today[0].ts:
+            finder.why_not.clear()
+        found = finder.on_candle(c)
+        if c.ts >= start:
+            setups += found
+            for side in finder.broken:
+                broken[side].add(c.ts)
+    refused = finder.why_not
+    plan, lot = finder.plan, UNDERLYINGS[symbol].lot
+    charts, expiry = option_charts(store, symbol, day)
+    expiry_day = expiry == day
+    trades = decide(symbol, setups, charts, expiry, broken, strike, opt)
 
     r2 = lambda x: None if x is None else round(x, 2)
     out = {"symbol": symbol, "day": day.isoformat(), "lot": lot, "expiry": expiry and expiry.isoformat(), "expiry_day": expiry_day,

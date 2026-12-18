@@ -22,6 +22,7 @@ from pie_trader.live.delayed import delayed_day
 from pie_trader.live.news import load_flows, load_news, overview
 from pie_trader.live.liquidity import two_charts
 from pie_trader.live.outlook import outlook
+from pie_trader.live import history
 from pie_trader.live.pastday import missed, review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
@@ -39,6 +40,8 @@ class ChartIntelligence:
         self._missed: dict[str, tuple[float, dict]] = {}
         self._missed_lock = threading.Lock()
         self._delayed: dict[str, tuple[float, dict]] = {}
+        self._history: dict[tuple, dict] = {}      # (index, days back) → state, the last candle it was made from, result
+        self._history_lock = threading.Lock()
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="ChartIntelligence", daemon=True).start()
@@ -178,6 +181,32 @@ class ChartIntelligence:
             strike, opt = option.split()
             contract = OptionContract(engine.symbol, expiry, float(strike), opt)
         return two_charts(engine.store, engine.symbol, now_india(), contract, until)
+
+    def history(self, symbol: str, days: int) -> dict | None:
+        """Every setup of these days. Reading five years takes a minute, so it runs beside the request and is kept until a new day is stored."""
+        engine = self._engines.get(symbol.upper())
+        if engine is None:
+            return None
+        first, key = now_india().date() - dt.timedelta(days=days), (engine.symbol, days)
+        fresh = (now_india().date(), engine.last and engine.last.date())
+        with self._history_lock:
+            kept = self._history.get(key)
+            if kept and kept["of"] == fresh and kept["state"] != "FAILED":
+                return {"state": kept["state"], **kept["result"]}
+            job = self._history[key] = {"state": "WORKING", "of": fresh, "result": {}}
+
+        def work():
+            try:
+                job.update(result=history.trades(engine.store, engine.symbol, first), state="READY")
+            except Exception:
+                logger.exception("❌ Trade history of %s", engine.symbol)
+                job["state"] = "FAILED"
+        threading.Thread(target=work, name="TradeHistory", daemon=True).start()
+        return {"state": "WORKING"}
+
+    def replay(self, symbol: str, at: dt.datetime) -> dict | None:
+        engine = self._engines.get(symbol.upper())
+        return engine and history.replay(engine.store, engine.symbol, at)
 
     def outlook(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())

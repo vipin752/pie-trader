@@ -41,6 +41,17 @@ WEIGHTS = {
     "daily_trend": 5, "weekly_trend": 5, "discount_or_premium": 5, "fair_value_gap": 5, "fii_dii": 5, "fii_positions": 5,
 }
 
+# Where each piece comes from, its chart, and whether "no" means that it speaks for the other side.
+ABOUT = {
+    "order_block_15m": ("index candles", "15 min", False), "confirmation": ("index candles", "3 or 5 min", False),
+    "volume_spread": ("volume of the near-month future", "3 or 5 min", False), "liquidity_sweep": ("index candles", "1 and 15 min", False),
+    "bias": ("index candles", "day, week, month", True), "session_flow": ("index candles", "1 min", True),
+    "daily_trend": ("index candles", "day", True), "weekly_trend": ("index candles", "week", True),
+    "discount_or_premium": ("index candles", "15 min", True), "fair_value_gap": ("index candles", "15 min", False),
+    "fii_dii": ("NSE, after the close", "day", True), "fii_positions": ("NSE, after the close", "day", True),
+}
+ONLY_BLOCKS = {"order_block_15m", "fair_value_gap"}     # a pullback has no order block to look at
+
 
 @dataclass
 class FinderConfig:
@@ -75,6 +86,7 @@ class Setup:
     kind: str = "order_block"        # or "pullback"
     strike_level: float | None = None # the 15-minute higher high (lower low) the strike is taken from
     quiet: bool = False              # the market is moving less than usual
+    known: dict | None = None        # when a piece of evidence was published, where it is not the moment of the setup
     context: dict | None = None      # day, week and month bias, session, India VIX; shown and stored, not scored by itself
 
     @property
@@ -95,6 +107,19 @@ class Setup:
         """How much of the evidence was known, out of 100."""
         return round(100 * sum(w for k, w in WEIGHTS.items() if self.evidence.get(k) is not None) / sum(WEIGHTS.values()))
 
+    def items(self) -> list[dict]:
+        """Every piece of evidence with its state, source, time and chart. The score uses `evidence` alone."""
+        out = []
+        for name in WEIGHTS:
+            value, (source, frame, sided) = self.evidence.get(name), ABOUT[name]
+            at = (self.known or {}).get(name, self.found_at if frame not in ("day", "week") else None)
+            state = "NOT APPLICABLE" if name in ONLY_BLOCKS and self.kind != "order_block" else \
+                "STALE" if value is None and at and name in ("fii_dii", "fii_positions") else "MISSING" if value is None else \
+                "CONFLICTING" if value is False and sided else "AVAILABLE"
+            out.append({"name": name, "state": state, "for": None if value is None else bool(value), "source": source, "timeframe": frame,
+                        "at": at and at.isoformat()})
+        return out
+
     @property
     def plays(self) -> list[int]:
         far = abs(self.far_level[1] - self.entry) / self.risk
@@ -104,7 +129,7 @@ class Setup:
         return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],
                 "timeframe": self.timeframe, "first_level": list(self.first_level), "far_level": list(self.far_level),
                 "kind": self.kind, "strike_level": self.strike_level, "quiet": self.quiet,
-                "evidence": self.evidence, "coverage": self.coverage, "volume": self.volume, "context": self.context, "plays": self.plays}
+                "evidence": self.evidence, "items": self.items(), "coverage": self.coverage, "volume": self.volume, "context": self.context, "plays": self.plays}
 
 
 class Bars:
@@ -361,7 +386,8 @@ class Finder:
             "fii_dii": self._institutions(side, now.date()),
             "fii_positions": self._positions(side, now.date()),
         }, volume and {"relative": round(volume.relative, 2), "spread": round(volume.spread, 2), "strength": volume.strength},
-            kind=kind, strike_level=self.plan.strike_level(side), quiet=self.plan.quiet,
+            kind=kind, known={"fii_dii": max((d for d in self.fii_dii if d < now.date()), default=None), "fii_positions": max((d for d in self.fii_positions if d < now.date()), default=None)},
+            strike_level=self.plan.strike_level(side), quiet=self.plan.quiet,
             context={"bias": dict(self.flow.bias), "confidence": self.plan.confidence(side), "charts": self.plan.ways(), "session": session(now.time()), "vix": vix, "mood": mood(vix), **extra})
 
     def _ahead(self, side: str, entry: float) -> list[tuple[str, float]]:
