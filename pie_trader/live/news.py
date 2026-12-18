@@ -114,7 +114,8 @@ def load_flows(store, get=download) -> bool:
 
 
 def overview(store, today: dt.date) -> dict:
-    cash, held = store.fii_dii(), store.fii_positions()
+    """FII and DII of the last five days up to `today`, and the latest headlines."""
+    cash, held = ({d: v for d, v in known.items() if d <= today} for known in (store.fii_dii(), store.fii_positions()))
     usual = lambda d: long_share(held, d + dt.timedelta(days=1))[1]
     return {"headlines": store.news(),
             "flows": [{"day": d.isoformat(), "fii_cr": cash[d][0], "dii_cr": cash[d][1]} for d in sorted(cash, reverse=True)[:5]],

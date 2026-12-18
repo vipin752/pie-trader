@@ -90,7 +90,7 @@ export const TradingDesk: React.FC<{ onSetupSaved: () => Promise<void> | void }>
   );
 };
 
-const Prices: React.FC<{ live: LivePrices | null; error: string }> = ({ live, error }) => (
+export const Prices: React.FC<{ live: LivePrices | null; error: string; source?: string }> = ({ live, error, source = 'your Angel One account' }) => (
   <section aria-label="Live index prices" className="space-y-1">
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {live?.prices.map(({ index, price, close }) => {
@@ -105,7 +105,7 @@ const Prices: React.FC<{ live: LivePrices | null; error: string }> = ({ live, er
       })}
     </dl>
     {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
-    <p className={`text-xs ${SMALL}`}>{live ? `From your Angel One account at ${new Date(live.fetchedAt).toLocaleTimeString('en-IN')}.` : !error && 'Loading prices…'}</p>
+    <p className={`text-xs ${SMALL}`}>{live ? `From ${source} at ${new Date(live.fetchedAt).toLocaleTimeString('en-IN')}.` : !error && 'Loading prices…'}</p>
   </section>
 );
 

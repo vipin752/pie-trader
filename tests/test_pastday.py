@@ -212,3 +212,26 @@ def test_missed_cards_are_the_expired_ones_that_were_not_traded(checked):
     assert not early or "trade" not in early[0] or early[0]["running"] or early[0]["trade"]["ended"] <= (found + dt.timedelta(minutes=8)).isoformat()
     store.index, store.live = [c for c in cs if c.ts.date() <= day], [{"found_at": card["at"], "card": {"traded": True}}]
     assert card["at"] not in [t["at"] for t in missed(store, "NIFTY", evening)["trades"]]
+
+
+def test_people_without_a_broker_never_see_anything_younger_than_30_days(checked):
+    from pie_trader.live.delayed import LAG, delayed_day
+    cs, _ = checked
+    last = cs[-1].ts.date()
+
+    class Day(Memory):
+        def fii_dii(self): return {last: (9.0, 9.0), last - LAG: (1.0, 1.0), last - LAG - dt.timedelta(days=1): (2.0, 2.0)}
+        def news(self): return []
+        def open_interest_before(self, *_): return {}
+
+    r = delayed_day(Day(cs), "NIFTY", last)
+    newest = last - LAG
+    day = dt.date.fromisoformat(r["day"])
+    assert dt.timedelta(0) <= newest - day < dt.timedelta(days=5)
+    assert r["prices"] and all(p[0][:10] == r["day"] for p in r["prices"])
+    assert all(t["at"][:10] == r["day"] for t in r["checked"]["trades"])
+    assert all(f["day"] <= r["day"] for f in r["news"]["flows"])
+    assert r["chain"]["asOf"][:10] == r["day"] and r["chain"]["reading"]["put_call_ratio"] and len(r["chain"]["rows"]) == 21
+    # No open interest was stored on that day, so there is no chain to show.
+    assert delayed_day(Day(cs, oi=0), "NIFTY", last)["chain"] is None
+    assert "30 days" in delayed_day(Day([c for c in cs if c.ts.date() > newest]), "NIFTY", last)["error"]

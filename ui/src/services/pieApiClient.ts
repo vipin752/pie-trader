@@ -206,6 +206,11 @@ export interface PastDay {
   };
 }
 
+/** A real market day, at least 30 days old, for people without a broker account. */
+export interface DelayedDay {
+  day: string | null; error?: string; checked?: PastDay; prices?: [string, number][]; chain?: OptionChain | null; news?: MarketNews;
+}
+
 export interface SavedBrokerLogin {
   saved: boolean;
   /** Masked, such as A1****56. */
@@ -337,6 +342,7 @@ export const pieApi = {
   getPastDay: (day: string, strike: string, type: 'CE' | 'PE') =>
     apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),
   getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),
+  getDelayedDay: () => apiRequest<DelayedDay>('/api/market/delayed'),
   getMissedTrades: () => apiRequest<Missed>('/api/broker/missed'),
   getOptionChain: (symbol: string, expiry: string) => apiRequest<OptionChain>(`/api/broker/option-chain?${new URLSearchParams({ symbol, ...(expiry && { expiry }) })}`),
   getFunds: () => apiRequest<Funds>('/api/broker/funds'),

@@ -87,6 +87,7 @@ before(async () => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(json));
       };
+      if (req.url === '/delayed/NIFTY') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"day":"2026-11-18"}');
       if (req.url?.startsWith('/past-day/NIFTY?')) {
         const q = new URL(req.url, 'http://x').searchParams;
         if (q.get('day') === '2020-01-01') return send(404, { detail: 'No NIFTY prices are stored for 01 Jan 2020.' });
@@ -1064,4 +1065,13 @@ test('CHAIN-1: the option chain comes from Java, for the owner only, and only a 
   assert.equal((await json(await call('/api/broker/option-chain?symbol=NIFTY', owner))).asked, '/api/options/chain?symbol=NIFTY');
   assert.equal((await json(await call('/api/broker/funds', owner))).net, 5);
   for (const bad of ['symbol=nifty%26x', 'symbol=NIFTY&expiry=soon', '']) assert.equal((await call(`/api/broker/option-chain?${bad}`, owner)).status, 400);
+});
+
+test('DELAY-1: anyone with a plan sees the delayed day without a broker, and cannot ask for another one', async () => {
+  resetIdp();
+  assert.equal((await call('/api/market/delayed')).status, 401);
+  const trader = await login();
+  assert.equal((await call('/api/market/prices', trader)).status, 403);
+  // The stand-in answers only to the bare address, so a day from the browser is never passed on.
+  assert.equal((await json(await call('/api/market/delayed?day=2026-12-18', trader))).day, '2026-11-18');
 });

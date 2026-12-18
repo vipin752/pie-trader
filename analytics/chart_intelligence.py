@@ -18,6 +18,7 @@ from pie_trader.auto.candles import Candle
 from pie_trader.auto.options import OptionContract
 from pie_trader.live.chain import read_chain
 from pie_trader.live.options import OptionCandle
+from pie_trader.live.delayed import delayed_day
 from pie_trader.live.news import load_flows, load_news, overview
 from pie_trader.live.pastday import missed, review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
@@ -34,6 +35,7 @@ class ChartIntelligence:
         self._producer = None
         self._missed: dict[str, tuple[float, dict]] = {}
         self._missed_lock = threading.Lock()
+        self._delayed: dict[str, tuple[float, dict]] = {}
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="ChartIntelligence", daemon=True).start()
@@ -143,6 +145,18 @@ class ChartIntelligence:
             if time.time() - at > 60:
                 result = missed(engine.store, engine.symbol, now_india())
                 self._missed[engine.symbol] = time.time(), result
+            return result
+
+    def delayed(self, symbol: str) -> dict | None:
+        """Kept for an hour; the day changes once a day."""
+        engine = self._engines.get(symbol.upper())
+        if engine is None:
+            return None
+        with self._missed_lock:
+            at, result = self._delayed.get(engine.symbol, (0.0, {}))
+            if time.time() - at > (3600 if "checked" in result else 60):
+                result = delayed_day(engine.store, engine.symbol, now_india().date())
+                self._delayed[engine.symbol] = time.time(), result
             return result
 
     def plays(self, symbol: str) -> dict | None:

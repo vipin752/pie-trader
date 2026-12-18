@@ -354,6 +354,15 @@ def missed(symbol: str):
     return result
 
 
+@app.get("/delayed/{symbol}")
+def delayed(symbol: str):
+    """A real market day, at least 30 days old, for people without a broker account."""
+    result = chart.delayed(symbol)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
+
+
 @app.get("/past-day/{symbol}")
 def past_day(symbol: str, day: date, strike: Optional[float] = None, type: Optional[Literal["CE", "PE"]] = None):
     """What the same rules would have bought on a past day, and how it would have ended."""

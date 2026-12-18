@@ -67,7 +67,7 @@ export const OptionChain: React.FC = () => {
   );
 };
 
-const Writers: React.FC<{ chain: Chain }> = ({ chain }) => {
+export const Writers: React.FC<{ chain: Chain }> = ({ chain }) => {
   const r = chain.reading;
   if (!r) return <p className={`${CARD}`}>The intelligence engine does not answer, so only the prices are shown.</p>;
   const both = r.near.CE + r.near.PE;
@@ -106,7 +106,7 @@ const Writers: React.FC<{ chain: Chain }> = ({ chain }) => {
 const IN_THE_MONEY = 'bg-amber-100/70 dark:bg-amber-200/10';
 const WIDE = 'hidden lg:table-cell';
 
-const Table: React.FC<{ chain: Chain }> = ({ chain }) => {
+export const Table: React.FC<{ chain: Chain }> = ({ chain }) => {
   const { rows, reading, spot } = chain;
   const box = useRef<HTMLDivElement>(null);
   const middle = useRef<HTMLTableRowElement>(null);
@@ -164,7 +164,7 @@ const Table: React.FC<{ chain: Chain }> = ({ chain }) => {
       </div>
       <p className={`text-xs ${SMALL}`}>
         <span className={`mr-1 inline-block h-3 w-3 align-middle border border-amber-500/50 ${IN_THE_MONEY}`} /> In the money. One contract is {chain.lot} units.
-        {' '}From your Angel One account{chain.asOf && `, prices of ${new Date(chain.asOf).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}.
+        {' '}{chain.expiries.length ? 'From your Angel One account' : 'Closing prices'}{chain.asOf && `, ${chain.expiries.length ? 'prices of ' : ''} ${new Date(chain.asOf).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}.
       </p>
     </section>
   );

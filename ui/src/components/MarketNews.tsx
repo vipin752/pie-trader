@@ -7,12 +7,13 @@ const tone = (n: number) => (n < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-
 const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
 /** FII and DII activity, and headlines that mention the big NIFTY stocks or the whole market. */
-export const MarketNews: React.FC = () => {
-  const [news, setNews] = useState<News | null>(null);
+export const MarketNews: React.FC<{ given?: News }> = ({ given }) => {
+  const [news, setNews] = useState<News | null>(given ?? null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
 
   useEffect(() => {
+    if (given) return undefined;
     let active = true;
     const load = () =>
       pieApi.getMarketNews().then(
@@ -29,7 +30,7 @@ export const MarketNews: React.FC = () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [given]);
 
   const shown = news?.headlines.filter((h) => all || h.about.length > 0).slice(0, 12) ?? [];
   const held = news?.positions[0];

@@ -41,8 +41,19 @@ Done in this order, one page at a time, so that everything keeps working between
 | Register, email code, sign in, plans, trading limits | Real |
 | Admin | Real, from Java |
 | Brokers | Real, once Angel One is connected |
-| Owner's dashboard: prices, side, money, positions, plays, past day, news | Real, once Angel One is connected |
-| Dashboard of other users | **Samples** |
-| Option Chain | Owner: real, from `com.pietrader.options` (Angel One prices) and `pie_trader/live/chain.py` (its reading). Others: **sample** |
-| Market Intel, Capital & Risk | Owner: real. Others: **samples** |
-| Basket | Others only: **sample** |
+| Owner: Dashboard, Option Chain, Market Intel, Capital & Risk | Real, once Angel One is connected |
+| Everyone else: Dashboard, Option Chain, Market Intel | A real market day, at least 30 days old, with its date. `pie_trader/live/delayed.py` decides the day; nothing can ask for a newer one |
+| Everyone else, after connecting their own broker | Also live index prices from that account. Their own live desk is not built yet |
+
+No page shows made-up numbers. The old sample desk still exists behind `/api/desk/*` in
+`ui/server.ts` with its tests, but no page uses it.
+
+**Why 30 days:** SEBI allows price data for education only after 30 days (circular of 8 May 2026),
+and the owner's Angel One prices are for the owner.
+
+## Brokers
+
+| Broker | State |
+|---|---|
+| Angel One | Prices, candles, option chain; paper orders only |
+| Mirae Asset (m.Stock), Type B | Login and prices in Java (`com.pietrader.broker.mirae`), not used by any page yet. Check it with `docs/postman` |

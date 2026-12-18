@@ -693,6 +693,17 @@ app.post('/api/brokers/continue', async (req: Request, res: Response) => {
 
 app.get('/api/market/prices', handle(async (req, res) => void res.json(await livePricesFor(getAuthenticatedUserId(req).userId))));
 
+// Real prices that are at least 30 days old; Python decides the day, and nothing can ask for a newer one.
+app.get(
+  '/api/market/delayed',
+  handle(async (_req, res) => {
+    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
+    const answer = await fetch(`${base}/delayed/NIFTY`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (answer?.ok) res.json(await answer.json());
+    else res.status(503).json({ error: 'The market data is not ready. Please try again in a minute.' });
+  })
+);
+
 // ---------- The owner decides who may use PIE Trader: com.pietrader.access in Java ----------
 app.use('/api/people', requireAuthMiddleware, requireOwner);
 const invitations = new RateLimiter(30, 60 * 60 * 1000);

@@ -55,7 +55,7 @@ export const PastDay: React.FC = () => {
   );
 };
 
-const Result: React.FC<{ d: Day }> = ({ d }) => {
+export const Result: React.FC<{ d: Day }> = ({ d }) => {
   const taken = d.trades.filter((t) => t.trade);
   return (
     <div className="space-y-4">
