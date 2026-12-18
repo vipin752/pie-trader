@@ -330,12 +330,27 @@ def plays(symbol: str):
     return result
 
 
+@app.post("/chain/read")
+def chain_read(chain: dict):
+    """Volatility, delta and where option writers sit, for a chain the gateway fetched."""
+    return chart.read_chain(chain)
+
+
 @app.get("/news")
 def news():
     """Latest headlines, and what FII and DII did in the last sessions."""
     result = chart.news()
     if result is None:
         raise HTTPException(status_code=503, detail="The chart engine is not ready")
+    return result
+
+
+@app.get("/missed/{symbol}")
+def missed(symbol: str):
+    """Setups of the last trading day that have expired and were not traded."""
+    result = chart.missed(symbol)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
     return result
 
 

@@ -64,7 +64,7 @@ const PRIMARY_NAV: {
   label: string;
   mobileLabel: string;
   description: string;
-  /** Shows made-up numbers until it is connected to the Java gateway. */
+  /** Shows made-up numbers to everyone but the owner. */
   sample?: boolean;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
@@ -125,9 +125,9 @@ const ADMIN_NAV: (typeof PRIMARY_NAV)[number] = {
 
 const INDEX_LIST: IndexSymbol[] = ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 
-/** A page whose numbers are made up. The dashboard of the owner is real; the others still see the sample one. */
+/** A page whose numbers are made up. The owner sees none: their broker account fills the pages. */
 export const isSamplePage = (tab: PrimaryWorkspaceTab, isOwner: boolean) =>
-  PRIMARY_NAV.find((item) => item.id === tab)?.sample === true || (tab === 'dashboard' && !isOwner);
+  !isOwner && (tab === 'dashboard' || PRIMARY_NAV.find((item) => item.id === tab)?.sample === true);
 
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   session,
@@ -153,7 +153,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   onSamples,
   children,
 }) => {
-  const nav = isOwner ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
+  const nav = isOwner ? [...PRIMARY_NAV.filter((item) => item.id !== 'basket'), ADMIN_NAV] : PRIMARY_NAV;
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const currentSpec = indices[activeIndex];
   const title = nav.find((item) => item.id === activeTab)?.label;
@@ -317,6 +317,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </>)}
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {!isOwner && (
             <button
               type="button"
               onClick={onOpenExperienceChat}
@@ -331,6 +332,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               <Sparkles className="w-3.5 h-3.5" />
               <span>AI Coach</span>
             </button>
+            )}
 
             {onSamples && (
             <button
@@ -401,6 +403,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               {totalPnlInr >= 0 ? '+' : ''}₹{totalPnlInr.toLocaleString('en-IN')}
             </span>
             )}
+            {!isOwner && (
             <button
               type="button"
               onClick={onOpenExperienceChat}
@@ -413,6 +416,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             >
               <Sparkles className="w-4 h-4" />
             </button>
+            )}
             <button
               type="button"
               onClick={onToggleTheme}
@@ -475,7 +479,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
       {/* Mobile Fixed Bottom Tab Bar (56px height, ergonomic thumb-zone) */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5">
-        {PRIMARY_NAV.slice(0, 4).map((item) => {
+        {nav.slice(0, 4).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (

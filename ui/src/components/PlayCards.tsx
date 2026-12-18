@@ -20,7 +20,7 @@ const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionD
 const time = (iso: string) => iso.slice(11, 16);
 
 /** Today's setups from the chart engine, and how often each play worked before. */
-export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string }> = ({ today, error }) => {
+export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string; waiting: string }> = ({ today, error, waiting }) => {
   return (
     <section aria-labelledby="plays-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
       <div>
@@ -33,14 +33,41 @@ export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string }> =
       {!error && !today && <p className="text-sm">Loading…</p>}
       {today && today.cards.length === 0 && (
         <p className="text-sm">
-          {today.last_candle ? 'No setup yet today. PIE Trader takes a trade only when every rule is met.' : 'No candles yet. Connect your broker first.'}
+          {today.last_candle ? 'No setup yet today. PIE Trader takes a trade only when every rule is met.' : waiting}
         </p>
       )}
       {today?.cards.map((c) => <Card key={c.id} c={c} />)}
+      {today?.past && today.past.length > 0 && (
+        <div className="space-y-1 text-sm">
+          <h3 className="font-semibold">Last setups in the past prices</h3>
+          <p className="text-slate-600 dark:text-slate-300">What the same rules found, measured on the index chart. These were not traded.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left tabular-nums">
+              <thead className="text-slate-600 dark:text-slate-300"><tr>{['Found', 'Side', 'NIFTY entry', 'Stop', 'Score', 'Best play'].map((h) => <th key={h} className="py-1 pr-4 font-medium">{h}</th>)}</tr></thead>
+              <tbody>
+                {today.past.map((s) => (
+                  <tr key={s.id} className="border-t border-slate-200 dark:border-slate-800">
+                    <td className="py-2 pr-4">{new Date(s.found_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, {time(s.found_at)}</td>
+                    <td className="pr-4">{s.side === 'CE' ? 'Call' : 'Put'}</td>
+                    <td className="pr-4">{rupees(s.entry).slice(1)}</td><td className="pr-4">{rupees(s.stop).slice(1)}</td><td className="pr-4">{s.score}</td>
+                    <td>{ending(s)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {today && <p className="text-xs text-slate-600 dark:text-slate-300">Past setups measured: {today.history}</p>}
     </section>
   );
 };
+
+function ending({ plays, outcome }: NonNullable<TodaysPlays['past']>[number]): string {
+  const hit = plays.filter((n) => outcome[n]?.hit).at(-1);
+  const r = outcome[hit ?? plays[0] ?? 3]?.r ?? 0;
+  return hit ? `1:${hit} reached` : r > 0 ? `ended early, +${r}R` : r < 0 ? `stopped, ${r}R` : 'ended at the buying price';
+}
 
 const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
   const { card, detail } = c;

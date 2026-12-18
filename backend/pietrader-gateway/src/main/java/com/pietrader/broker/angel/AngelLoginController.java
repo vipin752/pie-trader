@@ -115,6 +115,16 @@ public class AngelLoginController {
         }
     }
 
+    /** Money in the owner's own Angel One account. Reading only. */
+    @GetMapping("/funds")
+    public ResponseEntity<Map<String, Object>> funds() {
+        var answer = restClient.get("/rest/secure/angelbroking/user/v1/getRMS");
+        if (answer == null || !answer.path("status").asBoolean())
+            return ResponseEntity.status(503).body(Map.of("error", "Angel One did not say how much money is in the account."));
+        var d = answer.path("data");
+        return ResponseEntity.ok(Map.of("net", d.path("net").asDouble(), "cash", d.path("availablecash").asDouble(), "used", d.path("utiliseddebits").asDouble()));
+    }
+
     @GetMapping("/test/ltp")
     public ResponseEntity<Map<String, Object>> testLtp(
             @RequestParam(defaultValue = "Nifty 50") String symbol,

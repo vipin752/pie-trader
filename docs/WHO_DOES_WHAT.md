@@ -43,4 +43,6 @@ Done in this order, one page at a time, so that everything keeps working between
 | Brokers | Real, once Angel One is connected |
 | Owner's dashboard: prices, side, money, positions, plays, past day, news | Real, once Angel One is connected |
 | Dashboard of other users | **Samples** |
-| Option Chain, Market Intel, Basket, Capital | **Samples**, and marked so in the menu |
+| Option Chain | Owner: real, from `com.pietrader.options` (Angel One prices) and `pie_trader/live/chain.py` (its reading). Others: **sample** |
+| Market Intel, Capital & Risk | Owner: real. Others: **samples** |
+| Basket | Others only: **sample** |

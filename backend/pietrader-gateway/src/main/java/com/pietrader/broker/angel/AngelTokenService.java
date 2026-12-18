@@ -237,7 +237,7 @@ public class AngelTokenService {
         return around;
     }
 
-    private List<String> optionsAround(String symbol, double price, int eachSide, LocalDate expiry) {
+    public List<String> optionsAround(String symbol, double price, int eachSide, LocalDate expiry) {
         TreeMap<Integer, List<String>> byStrike = new TreeMap<>();
         for (AngelInstrument o : getOptions(symbol))
             if (o.getExpiryDate().equals(expiry)) byStrike.computeIfAbsent(o.getStrikePrice(), k -> new ArrayList<>()).add(o.getToken());
@@ -246,6 +246,12 @@ public class AngelTokenService {
         int nearest = strikes.indexOf(Collections.min(strikes, Comparator.comparingDouble(k -> Math.abs(k - price))));
         return strikes.subList(Math.max(0, nearest - eachSide), Math.min(strikes.size(), nearest + eachSide + 1)).stream()
                 .flatMap(k -> byStrike.get(k).stream()).toList();
+    }
+
+    /** Every listed expiry from today on, first the nearest. */
+    public List<LocalDate> getExpiries(String symbol) {
+        LocalDate today = LocalDate.now(INDIA);
+        return getOptions(symbol).stream().map(AngelInstrument::getExpiryDate).filter(d -> !d.isBefore(today)).distinct().sorted().toList();
     }
 
     /** Any listed option; with no expiry given, the nearest after today. */

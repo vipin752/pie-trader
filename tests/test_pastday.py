@@ -185,3 +185,30 @@ def test_a_series_that_follows_the_market_is_split_by_strike():
     store = Saved()
     past_prices.load(store, [2026], files.get)
     assert len(store.index) == 1 and len(store.options) == 2
+
+
+def test_missed_cards_are_the_expired_ones_that_were_not_traded(checked):
+    from pie_trader.live.pastday import missed
+    cs, days = checked
+    day, taken = next((d, t) for d, r in days.items() for t in r["trades"] if "trade" in t)
+
+    class Day(Memory):
+        live = []
+        def cards(self, symbol, d): return self.live
+
+    store = Day([c for c in cs if c.ts.date() <= day])
+    evening = dt.datetime.combine(day, dt.time(19, 0))
+    r = missed(store, "NIFTY", evening)
+    card = next(t for t in r["trades"] if t["at"] == taken["at"])
+    assert r["day"] == day.isoformat() and "not running" in card["why_missed"] and not card["running"]
+    assert card["stop"] < card["entry"] < card["targets"]["3"]
+    assert abs(card["targets"]["3"] - card["entry"] - 3 * (card["entry"] - card["stop"])) < 0.05
+    # Two minutes after it was found it is still valid, so it is not missed yet.
+    found = dt.datetime.fromisoformat(card["at"])
+    assert taken["at"] not in [t["at"] for t in missed(store, "NIFTY", found + dt.timedelta(minutes=2))["trades"]]
+    # Still open at that moment of the day.
+    store.index = [c for c in cs if c.ts < found + dt.timedelta(minutes=7) and c.ts.date() <= day]
+    early = [t for t in missed(store, "NIFTY", found + dt.timedelta(minutes=7))["trades"] if t["at"] == card["at"]]
+    assert not early or "trade" not in early[0] or early[0]["running"] or early[0]["trade"]["ended"] <= (found + dt.timedelta(minutes=8)).isoformat()
+    store.index, store.live = [c for c in cs if c.ts.date() <= day], [{"found_at": card["at"], "card": {"traded": True}}]
+    assert card["at"] not in [t["at"] for t in missed(store, "NIFTY", evening)["trades"]]

@@ -61,6 +61,8 @@ import {
 import { People } from './components/People';
 import { BrokerConnections } from './components/BrokerConnections';
 import { AngelOnePanel } from './components/AngelOnePanel';
+import { OptionChain } from './components/OptionChain';
+import { CapitalAndRisk, MarketIntel } from './components/OwnerPages';
 import { TradingDesk } from './components/TradingDesk';
 import { TradingSetupDialog } from './components/TradingSetup';
 import { OnboardingShell } from './components/views/OnboardingShell';
@@ -753,7 +755,10 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'options' && (
+        {activeTab === 'options' && access.isOwner && <OptionChain />}
+        {activeTab === 'intelligence' && access.isOwner && <MarketIntel />}
+        {activeTab === 'capital' && access.isOwner && <CapitalAndRisk onSetupSaved={loadAccess} />}
+        {activeTab === 'options' && !access.isOwner && (
           <OptionChainView
             insideTab={insideTabsState.options}
             activeIndex={activeIndex}
@@ -763,7 +768,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'intelligence' && (
+        {activeTab === 'intelligence' && !access.isOwner && (
           <IntelligenceView
             insideTab={insideTabsState.intelligence}
             activeIndex={activeIndex}
@@ -917,7 +922,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'capital' && (
+        {activeTab === 'capital' && !access.isOwner && (
           <CapitalRiskPsychView
             insideTab={insideTabsState.capital}
             ledger={ledger}

@@ -530,8 +530,8 @@ own account and are shown only to them. There is no order call in this code.
 The platform owner can also connect through the Java gateway with a 6-digit
 code (Brokers tab), using the `ANGELONE_*` values in the gateway's `.env`.
 
-The owner's dashboard shows only real values. Option Chain, Market Intel, Basket
-and Capital, and the dashboard of other users, still use sample data and say so.
+The owner's pages show only real values. Other users still see sample pages,
+marked as samples.
 Orders are paper only. `PIE_DEMO_MODE` in
 `ui/.env` allows paper orders on those samples for a demo.
 

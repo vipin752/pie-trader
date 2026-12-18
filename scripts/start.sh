@@ -66,7 +66,13 @@ command -v node >/dev/null || fail "Node.js is missing. Install it from https://
 
 say "Databases"
 (cd "$ROOT/infrastructure" && docker compose up -d postgres redis zookeeper kafka) >"$LOGS/docker.log" 2>&1 || { tail -n 15 "$LOGS/docker.log" >&2; fail "Docker could not start the databases."; }
-echo "   PostgreSQL, Redis and Kafka are started"
+# Kafka carries the prices from Java to Python. Without it there is no side and no setup.
+for try in $(seq 40); do
+  docker exec pietrader-kafka kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1 && break
+  [ "$try" -lt 40 ] || { docker logs --tail 15 pietrader-kafka >&2 || true; fail "Kafka does not answer. Try: docker restart pietrader-zookeeper pietrader-kafka"; }
+  sleep 3
+done
+echo "   PostgreSQL, Redis and Kafka are ready"
 
 say "Login (Keycloak)"
 bash "$ROOT/scripts/setup-keycloak.sh" >"$LOGS/login.log" 2>&1 || { tail -n 15 "$LOGS/login.log" >&2; fail "The login could not be set up."; }

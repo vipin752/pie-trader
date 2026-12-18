@@ -8,6 +8,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
+import com.pietrader.broker.angel.AngelHistoryService;
 import com.pietrader.broker.angel.AngelSessionManager;
 import com.pietrader.execution.ModeManager;
 import com.pietrader.execution.PositionManager;
@@ -31,6 +32,7 @@ public class DeskService {
     private final PositionManager positions;
     private final TradeJournalRepository journal;
     private final RiskEngineClient risk;
+    private final AngelHistoryService history;
     private Clock clock = Clock.system(INDIA);
 
     /** NOT_APPROVED: no amount yet, so no trade is possible. UNKNOWN: the Risk Engine does not answer, so none either. */
@@ -46,7 +48,7 @@ public class DeskService {
     public record Closed(String symbol, String option, Double entry, Double exit, Double pnl, String reason, Long at) {}
 
     public record Desk(boolean brokerConnected, String mode, MoneyState moneyState, Money money,
-                       List<Position> positions, List<Closed> closedToday) {}
+                       List<Position> positions, List<Closed> closedToday, AngelHistoryService.Progress pastPrices) {}
 
     public Desk today() {
         List<Position> open = positions.getActiveSymbols().stream().map(positions::getPosition).filter(p -> p != null && p.isTradeActive())
@@ -65,7 +67,7 @@ public class DeskService {
         var closed = journal.findClosedSince(midnight).stream()
             .map(j -> new Closed(j.getSymbol(), j.getStrike(), j.getEntry(), j.getExitPrice(), j.getPnl(), j.getExitReason(), j.getExitAt())).toList();
         String token = broker.getJwtToken();
-        return new Desk(token != null && !token.isBlank(), mode.currentMode().name(), state, money, open, closed);
+        return new Desk(token != null && !token.isBlank(), mode.currentMode().name(), state, money, open, closed, history.progress("NIFTY"));
     }
 
     private static Money toMoney(RiskEngineClient.Today t, List<Position> open) {

@@ -94,6 +94,7 @@ class AngelFeedTest {
         var future = new AngelInstrument();
         future.setToken("35001"); future.setSymbol("NIFTYFUT"); future.setExpiryDate(LocalDate.now().plusDays(10)); future.setExchSeg("NFO");
         when(tokens.getNearFuture("NIFTY")).thenReturn(Optional.of(future));
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
         List<JsonNode> asked = new ArrayList<>();
         when(angel.post(anyString(), anyString())).thenAnswer(i -> {
             JsonNode q = json.readTree((String) i.getArgument(1));
@@ -121,6 +122,7 @@ class AngelFeedTest {
     void history_is_asked_for_in_parts_and_always_ends_with_a_last_message() throws Exception {
         var angel = mock(AngelRestClient.class);
         var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
         List<JsonNode> asked = new ArrayList<>();
         when(angel.post(anyString(), anyString())).thenAnswer(i -> {
             asked.add(json.readTree((String) i.getArgument(1)));
@@ -140,5 +142,52 @@ class AngelFeedTest {
         verify(kafka, times(3)).send(eq("pie.market.candles"), eq("NIFTY"), sent.capture());
         assertThat(json.readTree(sent.getAllValues().get(0)).path("candles").get(0).get(0).asText()).startsWith("2026-12-15T09:15");
         assertThat(json.readTree(sent.getValue()).path("last").asBoolean()).isTrue();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void candles_are_sent_again_until_kafka_has_them_and_a_dead_kafka_is_reported() throws Exception {
+        var angel = mock(AngelRestClient.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        when(angel.post(anyString(), anyString())).thenReturn(json.readTree("{\"status\":true,\"data\":[[\"T1\",1,2,0.5,1.5,0]]}"));
+        var refused = java.util.concurrent.CompletableFuture.<org.springframework.kafka.support.SendResult<String, String>>failedFuture(new IllegalStateException("no broker"));
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(refused, refused, java.util.concurrent.CompletableFuture.completedFuture(null));
+        var history = new AngelHistoryService(angel, tokens, kafka);
+        ReflectionTestUtils.setField(history, "days", 1);
+        ReflectionTestUtils.setField(history, "pauseMs", 0L);
+        assertThat(history.progress("NIFTY")).isNull();
+        history.send("NIFTY");
+        assertThat(history.progress("NIFTY")).isEqualTo(new AngelHistoryService.Progress("SENT", 1, null));
+
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(refused);
+        history.send("NIFTY");
+        assertThat(history.progress("NIFTY").state()).isEqualTo("FAILED");
+        assertThat(history.progress("NIFTY").problem()).contains("pietrader-kafka");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void the_last_days_option_prices_follow_the_index_with_their_contract() throws Exception {
+        var angel = mock(AngelRestClient.class);
+        var kafka = (KafkaTemplate<String, String>) mock(KafkaTemplate.class);
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
+        List<JsonNode> asked = new ArrayList<>();
+        when(angel.post(anyString(), anyString())).thenAnswer(i -> {
+            asked.add(json.readTree((String) i.getArgument(1)));
+            return json.readTree("{\"status\":true,\"data\":[[\"2026-12-18T15:29:00+05:30\",1,2,0.5,26010,0]]}");
+        });
+        when(tokens.optionsAround(eq("NIFTY"), eq(26010.0), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("54321"));
+        var history = new AngelHistoryService(angel, tokens, kafka);
+        ReflectionTestUtils.setField(history, "days", 1);
+        ReflectionTestUtils.setField(history, "pauseMs", 0L);
+        ReflectionTestUtils.setField(history, "optionsOf", "NIFTY");
+        history.send("NIFTY");
+
+        assertThat(asked.getLast().path("symboltoken").asText()).isEqualTo("54321");
+        assertThat(asked.getLast().path("fromdate").asText()).isEqualTo("2026-12-18 09:15");
+        var sent = ArgumentCaptor.forClass(String.class);
+        verify(kafka, times(3)).send(anyString(), anyString(), sent.capture());
+        assertThat(json.readTree(sent.getAllValues().get(1)).path("last").asBoolean()).isTrue();
+        assertThat(json.readTree(sent.getValue()).path("option").toString()).contains("2026-12-22", "26000", "CE");
     }
 }

@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { pieApi, type Desk, type LivePrices, type MarketView, type TodaysPlays } from '../services/pieApiClient';
 import { AngelOnePanel } from './AngelOnePanel';
 import { Dialog } from './Dialog';
+import { MissedTrades } from './MissedTrades';
 import { ManualOrder } from './ManualOrder';
-import { MarketNews } from './MarketNews';
 import { PastDay } from './PastDay';
 import { PlayCards } from './PlayCards';
 import { TradingSetupDialog } from './TradingSetup';
@@ -18,7 +18,7 @@ const tone = (n: number) => (n > 0 ? 'text-emerald-700 dark:text-emerald-300' : 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
 /** Asks again a few seconds after each answer, so slow answers cannot pile up. Keeps the last good value. */
-function usePolling<T>(ask: () => Promise<T>, on: boolean): { value: T | null; error: string; again: () => Promise<void> } {
+export function usePolling<T>(ask: () => Promise<T>, on: boolean, everyMs = REFRESH_MS): { value: T | null; error: string; again: () => Promise<void> } {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState('');
   const again = useCallback(
@@ -35,14 +35,14 @@ function usePolling<T>(ask: () => Promise<T>, on: boolean): { value: T | null; e
     let timer = 0;
     const tick = async () => {
       await again();
-      if (active) timer = window.setTimeout(tick, REFRESH_MS);
+      if (active) timer = window.setTimeout(tick, everyMs);
     };
     void tick();
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [again, on]);
+  }, [again, on, everyMs]);
   return { value, error, again };
 }
 
@@ -68,14 +68,15 @@ export const TradingDesk: React.FC<{ onSetupSaved: () => Promise<void> | void }>
       )}
       {connected && <Prices live={prices.value} error={prices.error} />}
       <div className="grid gap-5 lg:grid-cols-2">
-        <Side today={plays.value} />
+        <Side today={plays.value} waiting={noCandles(desk.value)} />
         {desk.value && <Money desk={desk.value} onSetup={() => setSetup('open')} />}
       </div>
       {desk.value && <Positions desk={desk.value} onClosed={desk.again} />}
-      <PlayCards today={plays.value} error={plays.error} />
+      <PlayCards today={plays.value} error={plays.error} waiting={noCandles(desk.value)} />
+      <MissedTrades ready={Boolean(plays.value?.last_candle)} />
       <ManualOrder />
       <PastDay />
-      <MarketNews />
+      {/* News, FII and DII are on the Market Intel page. */}
       {(setup === 'open' || (setup === 'auto' && connected && notSet)) && (
         <TradingSetupDialog
           onClose={() => setSetup('closed')}
@@ -122,7 +123,16 @@ function sideInWords(view: MarketView): { title: string; why: string } {
     : { title: 'No trade today', why: 'The larger trend and the opening point in different directions.' };
 }
 
-const Side: React.FC<{ today: TodaysPlays | null }> = ({ today }) => {
+/** Why there is no side and no setup yet. */
+export function noCandles(desk: Desk | null): string {
+  const past = desk?.pastPrices;
+  if (!desk?.brokerConnected || !past) return 'Connect Angel One, then PIE Trader loads the last six months of NIFTY prices and decides the side.';
+  if (past.state === 'FAILED') return `The past prices could not be loaded: ${past.problem} Then connect Angel One again.`;
+  if (past.state === 'LOADING') return `Loading the last six months of NIFTY prices: ${past.candles.toLocaleString('en-IN')} minutes so far. This takes a minute or two.`;
+  return `${past.candles.toLocaleString('en-IN')} minutes of prices are loaded. The intelligence engine is reading them now.`;
+}
+
+export const Side: React.FC<{ today: TodaysPlays | null; waiting: string }> = ({ today, waiting }) => {
   const view = today?.view;
   const now = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const words = view?.day ? sideInWords(view) : null;
@@ -130,7 +140,7 @@ const Side: React.FC<{ today: TodaysPlays | null }> = ({ today }) => {
     <section aria-labelledby="side-title" className={`${CARD} space-y-3`}>
       <h2 id="side-title" className="font-display text-lg font-bold">NIFTY 50: which side</h2>
       {!words || !view ? (
-        <p>No candles yet. The side is decided after your broker is connected.</p>
+        <p>{waiting}</p>
       ) : (
         <>
           {view.day !== now && <p className="font-medium text-amber-700 dark:text-amber-300">This is from {new Date(`${view.day}T00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}, the last day with prices.</p>}
@@ -153,7 +163,7 @@ const Side: React.FC<{ today: TodaysPlays | null }> = ({ today }) => {
   );
 };
 
-const Money: React.FC<{ desk: Desk; onSetup: () => void }> = ({ desk, onSetup }) => {
+export const Money: React.FC<{ desk: Desk; onSetup: () => void }> = ({ desk, onSetup }) => {
   const m = desk.money;
   const total = m ? m.booked + m.open : 0;
   return (

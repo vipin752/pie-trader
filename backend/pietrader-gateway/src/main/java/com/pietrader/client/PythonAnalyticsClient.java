@@ -1,10 +1,14 @@
 package com.pietrader.client;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
+
+import java.time.Duration;
 
 /**
  * PIE TRADER — PythonAnalyticsClient
@@ -26,6 +30,7 @@ public class PythonAnalyticsClient {
     private String baseUrl;
 
     private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate quick = new RestTemplateBuilder().connectTimeout(Duration.ofSeconds(2)).readTimeout(Duration.ofSeconds(4)).build();
 
     /**
      * Fetch full OptionAnalyticsDTO JSON from Python engine.
@@ -43,6 +48,16 @@ public class PythonAnalyticsClient {
 	    log.error("❌ Python analytics call failed for {}: {}", symbol, e.getMessage());
 	    return null;
 	}
+    }
+
+    /** What option writers show in a chain; null when Python does not answer, because the prices are useful without it. */
+    public JsonNode readChain(JsonNode chain) {
+        try {
+            return quick.postForObject(baseUrl + "/chain/read", chain, JsonNode.class);
+        } catch (Exception e) {
+            log.warn("⚠️ Option chain shown without its reading: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**

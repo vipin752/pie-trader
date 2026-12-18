@@ -154,6 +154,8 @@ before(async () => {
         return send(200, { openRegistration: java.openRegistration, brokerForEveryone: java.brokerForEveryone, people: [] });
       }
       if (url === '/api/desk') return send(200, { brokerConnected: true, mode: 'PAPER', moneyState: 'NOT_APPROVED', money: null, positions: [], closedToday: [] });
+      if (url.startsWith('/api/options/chain')) return send(200, { asked: url });
+      if (url === '/api/broker/funds') return send(200, { net: 5 });
       if (url === '/api/squareoff') {
         assert.equal(body, '{"symbol":"ALL"}');
         return send(200, java.stuck ? { status: 'FAILED', closed: 1, failed: ['NIFTY'] } : { status: 'OK', closed: 2, failed: [] });
@@ -1048,4 +1050,18 @@ test('DESK-2: the desk and "close all" are for the owner, and a position that st
   java.stuck = false;
   assert.equal(stuck.status, 502);
   assert.match(String((await json(stuck)).error), /Not closed: NIFTY/);
+});
+
+test('CHAIN-1: the option chain comes from Java, for the owner only, and only a plain index and date are passed on', async () => {
+  resetIdp();
+  const trader = await login();
+  assert.equal((await call('/api/broker/option-chain?symbol=NIFTY', trader)).status, 403);
+  assert.equal((await call('/api/broker/funds', trader)).status, 403);
+  assert.equal((await call('/api/broker/missed', trader)).status, 403);
+  Object.assign(idp, OWNER_LOGIN);
+  const owner = await login();
+  assert.equal((await json(await call('/api/broker/option-chain?symbol=SENSEX&expiry=2026-12-24', owner))).asked, '/api/options/chain?symbol=SENSEX&expiry=2026-12-24');
+  assert.equal((await json(await call('/api/broker/option-chain?symbol=NIFTY', owner))).asked, '/api/options/chain?symbol=NIFTY');
+  assert.equal((await json(await call('/api/broker/funds', owner))).net, 5);
+  for (const bad of ['symbol=nifty%26x', 'symbol=NIFTY&expiry=soon', '']) assert.equal((await call(`/api/broker/option-chain?${bad}`, owner)).status, 400);
 });

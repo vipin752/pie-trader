@@ -176,3 +176,31 @@ def _hindsight(chart: dict) -> dict:
             low, at = c.low, c.ts
     return {"prices": [[c.ts.isoformat(), c.close] for c in rows],
             "biggest_rise": best and {"from_at": best[0].isoformat(), "from": best[1], "to_at": best[2].isoformat(), "to": best[3]}}
+
+
+VALID_FOR = dt.timedelta(minutes=5)   # as in service.py: later than this, a setup is missed
+
+
+def missed(store, symbol: str, now: dt.datetime) -> dict:
+    """The last trading day's setups that expired and were not traded, with how each would have gone."""
+    recent = store.candles(symbol, now - dt.timedelta(days=10))
+    if not recent:
+        return {"day": None, "trades": []}
+    day, last = recent[-1].ts.date(), recent[-1].ts
+    result = review(store, symbol, day)
+    if "error" in result:
+        return {"day": day.isoformat(), "trades": [], "error": result["error"]}
+    live = {c["found_at"][:16]: c["card"] or {} for c in store.cards(symbol, day)}
+    out = []
+    for t in result["trades"]:
+        found, card = dt.datetime.fromisoformat(t["at"]), live.get(t["at"][:16], {})
+        if card.get("traded") or now < found + VALID_FOR:
+            continue
+        trade = t.get("trade")
+        if trade:
+            entry, risk = trade["steps"][0]["price"], trade["risk"] / trade["units"]
+            t |= {"entry": entry, "stop": round(entry - risk, 2), "targets": {str(n): round(entry + n * risk, 2) for n in t["plays"] if n >= trade["play"]},
+                  # Not over yet: its last step is only the price of now.
+                  "running": day == now.date() and dt.datetime.fromisoformat(trade["ended"]) > last + MINUTE * 2}
+        out.append({**t, "expired_at": (found + VALID_FOR).isoformat(), "why_missed": card.get("reason") or "PIE Trader was not running at that time."})
+    return {"day": day.isoformat(), "side": result["side"], "trades": out, "not_taken": result["not_taken"]}

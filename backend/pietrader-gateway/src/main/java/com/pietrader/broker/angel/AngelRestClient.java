@@ -1,13 +1,21 @@
 package com.pietrader.broker.angel;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.apache.hc.client5.http.fluent.Request;
-import org.apache.hc.core5.http.ContentType;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Duration;
+
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+/** Calls to Angel One with the owner's login. Null when there is no usable answer. */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -16,56 +24,45 @@ public class AngelRestClient {
     private final AngelApiConfig apiConfig;
     private final AngelSessionManager sessionManager;
     private final ObjectMapper mapper = new ObjectMapper();
+    /** Java's own client: the former one cut long answers (candles, option chains) after about 256 characters. */
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build();
 
     public JsonNode post(String apiPath, String body) {
-	try {
-	    String url = apiConfig.getBaseUrl() + apiPath;
-
-	    String response = Request.post(url)
-		    .addHeader("Accept", "application/json")
-		    .addHeader("Content-Type", "application/json")
-		    .addHeader("X-PrivateKey", sessionManager.getApiKey())
-		    .addHeader("X-UserType", "USER")
-		    .addHeader("X-SourceID", "WEB")
-		    .addHeader("X-ClientLocalIP", sessionManager.getLocalIp())
-		    .addHeader("X-ClientPublicIP", sessionManager.getPublicIp())
-		    .addHeader("X-MACAddress", sessionManager.getMacAddress())
-		    .addHeader("Authorization", "Bearer " + sessionManager.getJwtToken())
-		    .bodyString(body, ContentType.APPLICATION_JSON)
-		    .execute()
-		    .returnContent()
-		    .asString();
-
-	    return mapper.readTree(response);
-
-	} catch (Exception e) {
-	    log.error("Angel POST API error", e);
-	    return null;
-	}
+        return send(apiPath, request(apiPath).header("Content-Type", "application/json").POST(BodyPublishers.ofString(body)));
     }
 
     public JsonNode get(String apiPath) {
-	try {
-	    String url = apiConfig.getBaseUrl() + apiPath;
-
-	    String response = Request.get(url)
-		    .addHeader("Accept", "application/json")
-		    .addHeader("X-PrivateKey", sessionManager.getApiKey())
-		    .addHeader("X-UserType", "USER")
-		    .addHeader("X-SourceID", "WEB")
-		    .addHeader("X-ClientLocalIP", sessionManager.getLocalIp())
-		    .addHeader("X-ClientPublicIP", sessionManager.getPublicIp())
-		    .addHeader("X-MACAddress", sessionManager.getMacAddress())
-		    .addHeader("Authorization", "Bearer " + sessionManager.getJwtToken())
-		    .execute()
-		    .returnContent()
-		    .asString();
-
-	    return mapper.readTree(response);
-
-	} catch (Exception e) {
-	    log.error("Angel GET API error", e);
-	    return null;
-	}
+        return send(apiPath, request(apiPath).GET());
     }
+
+    private HttpRequest.Builder request(String apiPath) {
+        return HttpRequest.newBuilder(URI.create(apiConfig.getBaseUrl() + apiPath)).timeout(Duration.ofSeconds(20))
+            .header("Accept", "application/json")
+            .header("X-PrivateKey", text(sessionManager.getApiKey()))
+            .header("X-UserType", "USER")
+            .header("X-SourceID", "WEB")
+            .header("X-ClientLocalIP", text(sessionManager.getLocalIp()))
+            .header("X-ClientPublicIP", text(sessionManager.getPublicIp()))
+            .header("X-MACAddress", text(sessionManager.getMacAddress()))
+            .header("Authorization", "Bearer " + sessionManager.getJwtToken());
+    }
+
+    private JsonNode send(String apiPath, HttpRequest.Builder request) {
+        try {
+            var answer = http.send(request.build(), BodyHandlers.ofString());
+            if (answer.statusCode() / 100 != 2) {
+                log.error("❌ Angel One answered HTTP {} to {}", answer.statusCode(), apiPath);
+                return null;
+            }
+            return mapper.readTree(answer.body());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            log.error("❌ No usable answer from Angel One to {}: {}", apiPath, e.toString());
+            return null;
+        }
+    }
+
+    private static String text(String value) { return value == null ? "" : value; }
 }

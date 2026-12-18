@@ -343,6 +343,7 @@ class Memory:
     def replace_history(self, *_): pass
     def save_setup(self, *_, **__): pass
     def cards(self, *_): return []
+    def last_setups(self, *_): return []
     def save_option_candles(self, rows): self.options = getattr(self, "options", []) + rows
 
 

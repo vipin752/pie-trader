@@ -181,4 +181,4 @@ class Intelligence:
             vix = self.finder.vix.at(now)
             view = {**self.finder.plan.view(), "session": session(now.time()), "vix": vix, "mood": mood(vix)}
             return {"view": view, "symbol": self.symbol, "history": len(self.outcomes), "last_candle": self.last.isoformat() if self.last else None,
-                    "cards": self.store.cards(self.symbol, today), "not_taken": dict(self.finder.why_not.most_common(8))}
+                    "cards": self.store.cards(self.symbol, today), "past": self.store.last_setups(self.symbol), "not_taken": dict(self.finder.why_not.most_common(8))}

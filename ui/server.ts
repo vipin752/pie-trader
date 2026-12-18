@@ -743,6 +743,15 @@ app.get(
   })
 );
 app.get(
+  '/api/broker/missed',
+  handle(async (_req, res) => {
+    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
+    const answer = await fetch(`${base}/missed/NIFTY`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (answer?.ok) res.json(await answer.json());
+    else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+  })
+);
+app.get(
   '/api/broker/past-day',
   handle(async (req, res) => {
     const { day, strike, type } = req.query as Record<string, string | undefined>;
@@ -766,6 +775,19 @@ app.get(
     const answer = await fetch(`${base}/news`, { signal: AbortSignal.timeout(6000) }).catch(() => null);
     if (answer?.ok) res.json(await answer.json());
     else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
+  })
+);
+app.get('/api/broker/funds', handle(async (req, res) => void res.json(await gateway('/api/broker/funds', ownerToken(req)))));
+app.get(
+  '/api/broker/option-chain',
+  handle(async (req, res) => {
+    const { symbol, expiry } = req.query as Record<string, string | undefined>;
+    if (!/^[A-Z]{3,12}$/.test(symbol ?? '') || (expiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiry))) {
+      res.status(400).json({ error: 'Choose an index and one of its expiry dates.' });
+      return;
+    }
+    // Two requests to Angel One, at most one a second, then Python's reading.
+    res.json(await gateway(`/api/options/chain?${new URLSearchParams({ symbol: symbol!, ...(expiry && { expiry }) })}`, ownerToken(req), {}, 25_000));
   })
 );
 app.get('/api/broker/prices', handle(async (req, res) => void res.json(await livePrices(ownerToken(req)))));

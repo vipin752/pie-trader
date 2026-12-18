@@ -130,6 +130,8 @@ export interface Desk {
     trades: number; maxTrades: number; lots: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
   } | null;
   positions: { symbol: string; option: string; quantity: number; bought: number; entry: number; price: number; stop: number; target: number; play: number; pnl: number; since: number }[];
+  /** How far the past prices are on their way to the intelligence engine; null before the first login. */
+  pastPrices?: { state: 'LOADING' | 'SENT' | 'FAILED'; candles: number; problem: string | null } | null;
   closedToday: { symbol: string; option: string | null; entry: number | null; exit: number | null; pnl: number | null; reason: string | null; at: number | null }[];
 }
 export interface TodaysPlays {
@@ -138,7 +140,35 @@ export interface TodaysPlays {
   history: number;
   last_candle: string | null;
   cards: PlayCard[];
+  /** The newest setups in the past candles, and how they ended. */
+  past?: { id: string; side: 'CE' | 'PE'; found_at: string; score: number; entry: number; stop: number; plays: number[]; outcome: Record<string, { r: number; hit: boolean }> }[];
 }
+
+export interface ChainSide { price: number; close: number; bid: number; ask: number; volume: number; oi: number }
+interface ChainReading { oi: number; volume: number; iv: number | null; delta: number | null; change: number | null }
+/** From com.pietrader.options in Java; `reading` is Python's, in contracts. */
+export interface OptionChain {
+  symbol: string;
+  lot: number;
+  spot: number;
+  spotClose: number;
+  expiry: string;
+  expiries: { date: string; kind: 'WEEKLY' | 'MONTHLY' }[];
+  asOf: string | null;
+  rows: { strike: number; call: ChainSide | null; put: ChainSide | null }[];
+  reading: {
+    strikes: Record<string, { CE?: ChainReading; PE?: ChainReading }>;
+    put_call_ratio: number | null;
+    max_pain: number | null;
+    resistance: number | null;
+    support: number | null;
+    near: { CE: number; PE: number };
+    helps: 'CE' | 'PE' | null;
+    today_helps: 'CE' | 'PE' | null;
+    change_known: boolean;
+  } | null;
+}
+export interface Funds { net: number; cash: number; used: number }
 
 export interface PastResult {
   play: number; lots: number; units: number; cost: number; risk: number; result: number; r: number; hit: boolean; ended: string;
@@ -157,6 +187,12 @@ export interface PastTrade {
   /** The same entry on the strike the user asked about. */
   yours?: Partial<PastResult> & { reason?: string };
 }
+/** A setup that expired before it was traded. */
+export interface MissedTrade extends PastTrade {
+  score: number; index: number; index_stop: number; plays: number[]; expired_at: string; why_missed: string;
+  entry?: number; stop?: number; targets?: Record<string, number>; running?: boolean;
+}
+export interface Missed { day: string | null; side?: 'CE' | 'PE' | null; trades: MissedTrade[]; not_taken?: Record<string, number>; error?: string }
 export interface PastDay {
   symbol: string; day: string; expiry_day: boolean; side: 'CE' | 'PE' | null;
   open: number; high: number; low: number; close: number;
@@ -301,6 +337,9 @@ export const pieApi = {
   getPastDay: (day: string, strike: string, type: 'CE' | 'PE') =>
     apiRequest<PastDay>(`/api/broker/past-day?${new URLSearchParams({ day, ...(strike && { strike, type }) })}`),
   getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),
+  getMissedTrades: () => apiRequest<Missed>('/api/broker/missed'),
+  getOptionChain: (symbol: string, expiry: string) => apiRequest<OptionChain>(`/api/broker/option-chain?${new URLSearchParams({ symbol, ...(expiry && { expiry }) })}`),
+  getFunds: () => apiRequest<Funds>('/api/broker/funds'),
   getLivePrices: () => apiRequest<LivePrices>('/api/broker/prices'),
 
   getAuthOptions: () => apiRequest<{ signInReady: boolean; registrationReady: boolean }>('/api/auth/options'),

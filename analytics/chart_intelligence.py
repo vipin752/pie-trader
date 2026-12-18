@@ -15,8 +15,11 @@ import time
 from kafka_utils.kafka_producer import KafkaProducerService
 from kafka_utils.topics import TRADE_PLANS_TOPIC, TRADE_STRUCTURE_TOPIC
 from pie_trader.auto.candles import Candle
+from pie_trader.auto.options import OptionContract
+from pie_trader.live.chain import read_chain
+from pie_trader.live.options import OptionCandle
 from pie_trader.live.news import load_flows, load_news, overview
-from pie_trader.live.pastday import review
+from pie_trader.live.pastday import missed, review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
 
@@ -29,6 +32,8 @@ class ChartIntelligence:
         self._url = postgres_url
         self._engines: dict[str, Intelligence] = {}
         self._producer = None
+        self._missed: dict[str, tuple[float, dict]] = {}
+        self._missed_lock = threading.Lock()
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="ChartIntelligence", daemon=True).start()
@@ -90,7 +95,11 @@ class ChartIntelligence:
         while not self._engines:
             time.sleep(1)  # messages keep their order, so wait for the database here
         candles = [Candle(dt.datetime.fromisoformat(t).replace(tzinfo=None), o, h, l, c, v) for t, o, h, l, c, v in message["candles"]]
-        if symbol == VIX:  # sent before the indices, so their replay already has it
+        if message.get("option"):
+            o = message["option"]
+            contract = OptionContract(symbol, dt.date.fromisoformat(o["expiry"]), o["strike"], o["type"])
+            self._engines[symbol].store.save_option_candles([(contract, OptionCandle(c.ts, c.open, c.high, c.low, c.close)) for c in candles])
+        elif symbol == VIX:  # sent before the indices, so their replay already has it
             next(iter(self._engines.values())).store.save_candles(VIX, candles)
         else:
             self._engines[symbol].on_history(candles, message["last"])
@@ -124,6 +133,30 @@ class ChartIntelligence:
             return {"error": "Choose a day before today."}
         return review(engine.store, engine.symbol, day, strike, opt)
 
+    def missed(self, symbol: str) -> dict | None:
+        """Kept for a minute: it runs the rules over four months of prices."""
+        engine = self._engines.get(symbol.upper())
+        if engine is None:
+            return None
+        with self._missed_lock:
+            at, result = self._missed.get(engine.symbol, (0.0, {}))
+            if time.time() - at > 60:
+                result = missed(engine.store, engine.symbol, now_india())
+                self._missed[engine.symbol] = time.time(), result
+            return result
+
     def plays(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())
         return engine.cards() if engine else None
+
+    def read_chain(self, chain: dict) -> dict:
+        """Works without the database too; then only the change since the day before is missing."""
+        symbol, expiry = chain["symbol"], dt.date.fromisoformat(chain["expiry"])
+        at = dt.datetime.fromisoformat(chain["asOf"]) if chain.get("asOf") else now_india()
+        before = {}
+        if self._engines:
+            try:
+                before = next(iter(self._engines.values())).store.open_interest_before(symbol, expiry, at.date())
+            except Exception:
+                logger.exception("❌ No open interest from the day before")
+        return read_chain(symbol, chain["lot"], chain["spot"], expiry, at, chain["rows"], before)

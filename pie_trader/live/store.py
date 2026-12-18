@@ -88,6 +88,20 @@ class Store:
             return out
         return self._run(work)
 
+    def open_interest_before(self, symbol: str, expiry: dt.date, day: dt.date) -> dict[tuple[float, str], float]:
+        """(strike, CE or PE) → open interest at the end of the last stored day before this one."""
+        def work(cur):
+            cur.execute("SELECT max(ts)::date FROM option_candles WHERE symbol = %s AND expiry = %s AND ts < %s AND ts >= %s",
+                        (symbol, expiry, day, day - dt.timedelta(days=7)))
+            last = cur.fetchone()[0]
+            if last is None:
+                return {}
+            cur.execute("""SELECT DISTINCT ON (strike, opt) strike, opt, oi FROM option_candles
+                           WHERE symbol = %s AND expiry = %s AND ts >= %s AND ts < %s AND oi > 0 ORDER BY strike, opt, ts DESC""",
+                        (symbol, expiry, last, last + dt.timedelta(days=1)))
+            return {(float(k), opt): float(oi) for k, opt, oi in cur.fetchall()}
+        return self._run(work)
+
     def save_setup(self, source: str, setup, card: dict | None = None, outcome: dict | None = None) -> None:
         self._run(lambda cur: cur.execute("""
             INSERT INTO setups (id, source, symbol, side, found_at, score, detail, card, outcome)
@@ -131,6 +145,15 @@ class Store:
                            WHERE source = 'live' AND symbol = %s AND found_at >= %s AND found_at < %s ORDER BY found_at DESC""",
                         (symbol, day, day + dt.timedelta(days=1)))
             names = [d[0] for d in cur.description]
+            return [{**dict(zip(names, r)), "found_at": r[2].isoformat()} for r in cur.fetchall()]
+        return self._run(work)
+
+    def last_setups(self, symbol: str, limit: int = 6) -> list[dict]:
+        """The newest setups found in the past candles, with how each play ended."""
+        def work(cur):
+            cur.execute("""SELECT id::text, side, found_at, score, detail->'entry', detail->'stop', detail->'plays', outcome FROM setups
+                           WHERE source = 'history' AND symbol = %s ORDER BY found_at DESC LIMIT %s""", (symbol, limit))
+            names = ("id", "side", "found_at", "score", "entry", "stop", "plays", "outcome")
             return [{**dict(zip(names, r)), "found_at": r[2].isoformat()} for r in cur.fetchall()]
         return self._run(work)
 
