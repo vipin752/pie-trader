@@ -32,7 +32,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]">
         <button
           type="button"
           onClick={() => onSelectTab(homeTab)}
@@ -97,6 +97,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
+        <div role="status" className="bg-slate-200 px-4 py-2 text-center text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200 sm:text-sm">
+          Educational demo with paper trading. Not investment advice.
+        </div>
         {/* Desktop Top Bar */}
         <header className="hidden lg:flex items-center justify-between gap-6 px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md sticky top-0 z-30">
           <span className="font-display font-semibold text-sm">{title}</span>

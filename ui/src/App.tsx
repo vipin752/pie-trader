@@ -152,9 +152,6 @@ export default function App() {
   return (
     <>
       <GlobalTooltip />
-      <div role="status" className="bg-slate-200 px-4 py-2 text-center text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200 sm:text-sm">
-        Educational demo with paper trading. Not investment advice.
-      </div>
       {askSetup && <TradingSetupDialog onClose={() => setAskSetup(false)} onSaved={async () => { setAskSetup(false); await loadAccess(); }} />}
       <WorkspaceShell
         session={session}

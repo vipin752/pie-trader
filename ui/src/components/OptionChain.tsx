@@ -144,7 +144,7 @@ export const Table: React.FC<{ chain: Chain }> = ({ chain }) => {
 
   return (
     <section aria-label={`${chain.symbol} options that end on ${day(chain.expiry)}`} className={`${CARD} space-y-3`}>
-      <div ref={box} tabIndex={0} aria-label="Strikes" className="relative max-h-[70vh] overflow-auto">
+      <div ref={box} tabIndex={0} aria-label="Strikes" className="relative max-h-[70vh] overflow-auto overscroll-x-contain">
         <table className="w-full text-center tabular-nums">
           <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800">
             <tr><th colSpan={6} className={`${WIDE} py-2`}>Calls (CE)</th><th className={WIDE} /><th colSpan={6} className={WIDE}>Puts (PE)</th></tr>
