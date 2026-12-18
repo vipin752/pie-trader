@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from .evidence import advantage
+from .evidence import advantage, time_to_target
 from .option_outcomes import Purchase, usable
 from .plays import DAY_END, PLAYS
 
@@ -23,7 +23,7 @@ WAIT = "WAIT"
 class TradePlanDecision:
     selected_plan: int | str                  # 3 | 6 | 10 | WAIT
     reason: str
-    plans: dict                               # "3" → fits, for, against, advantage
+    plans: dict                               # "3" → fits, for, against, advantage, time
     decided_at: dt.datetime
     expiry_day: bool
     option_contract: dict | None              # Purchase.identity; None when no option could be bought
@@ -72,7 +72,8 @@ def select(setup, records: list[dict], purchase: Purchase | None, refusal: str =
             (good if gain["proven"] else bad).append(gain["says"])
         if has_room and (n == 10 if expiry_day else n == 3 or gain["proven"]):
             proven[n] = gain["low"] if gain else 0.0
-        plans[str(n)] = {"fits": n in proven, "for": good, "against": bad, "advantage": gain}
+        time = time_to_target([r for r in known if n in r["room"]], n, left)
+        plans[str(n)] = {"fits": n in proven, "for": good, "against": bad, "advantage": gain, "time": time}
     items = setup.items()
     of = lambda *states: tuple(i["name"] for i in items if i["state"] in states)
     if purchase is None:
