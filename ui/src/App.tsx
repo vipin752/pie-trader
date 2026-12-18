@@ -170,6 +170,7 @@ export default function App() {
         onToggleTheme={() => setIsDark((d) => !d)}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        homeTab={owner ? 'admin' : access.hasFullAccess ? 'dashboard' : 'brokers'}
       >
         {problem && <p role="alert" className="mb-4 text-sm text-rose-700 dark:text-rose-300">{problem}</p>}
         {!access.hasFullAccess && (

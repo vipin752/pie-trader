@@ -10,6 +10,8 @@ interface WorkspaceShellProps {
   activeTab: PrimaryWorkspaceTab;
   onSelectTab: (tab: PrimaryWorkspaceTab) => void;
   isOwner: boolean;
+  /** Where a click on the logo leads. */
+  homeTab: PrimaryWorkspaceTab;
   children: React.ReactNode;
 }
 
@@ -22,7 +24,7 @@ const NAV: { id: PrimaryWorkspaceTab; label: string; mobileLabel: string; ownerO
   { id: 'admin', label: 'Admin', mobileLabel: 'Admin', ownerOnly: true, icon: Users },
 ];
 
-export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogout, isDark, onToggleTheme, activeTab, onSelectTab, isOwner, children }) => {
+export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogout, isDark, onToggleTheme, activeTab, onSelectTab, isOwner, homeTab, children }) => {
   const nav = NAV.filter((item) => isOwner || !item.ownerOnly);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const title = nav.find((item) => item.id === activeTab)?.label;
@@ -31,14 +33,19 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onSelectTab(homeTab)}
+          aria-label="PIE Trader, go to your start page"
+          className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3 text-left cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/60"
+        >
           <div className="w-8 h-8 rounded-lg bg-sky-600 dark:bg-sky-500 text-white font-display font-bold flex items-center justify-center text-sm">
             π
           </div>
           <span className="font-display font-bold text-base tracking-tight whitespace-nowrap">
             PIE Trader
           </span>
-        </div>
+        </button>
 
         {/* Workspace Navigation */}
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -110,9 +117,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
         {/* Mobile Compact Sticky Top Bar (52px height — respects 15% mobile sticky cap) */}
         <header className="lg:hidden sticky top-0 z-30 h-[52px] px-3.5 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-md bg-sky-600 text-white font-display font-bold flex items-center justify-center text-xs shrink-0">
-              π
-            </div>
+            <button
+              type="button"
+              onClick={() => onSelectTab(homeTab)}
+              aria-label="PIE Trader, go to your start page"
+              className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-md bg-sky-600 text-white font-display font-bold flex items-center justify-center text-xs">π</span>
+            </button>
             <span className="font-display font-semibold text-sm truncate">{title}</span>
           </div>
 
