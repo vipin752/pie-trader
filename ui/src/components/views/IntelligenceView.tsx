@@ -186,7 +186,7 @@ export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
                   >
                     <div className="font-medium truncate">{step}</div>
                     <div className="text-[11px] opacity-80 mt-0.5">
-                      {isVetoed ? 'Veto Triggered' : isInsufficient ? 'No Edge / Low n' : 'Verified'}
+                      {isVetoed ? 'Veto Triggered' : isInsufficient ? 'No Edge / Low n' : 'Sample, not checked'}
                     </div>
                   </div>
                 );

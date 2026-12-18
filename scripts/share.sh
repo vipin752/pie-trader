@@ -7,7 +7,7 @@
 #
 # On Windows, run it in Git Bash opened with "Run as administrator".
 # Only the website and the sign-in pages can be reached. The owner chooses
-# on the dashboard whether anyone can register, or only invited people.
+# on the Admin page whether anyone can register, or only invited people.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INFRA_ENV="$ROOT/infrastructure/.env"
@@ -51,8 +51,8 @@ on)
 
 SHARED at   https://$NAME
 Sign in as  $OWNER
-Anyone with the address can register. Change that, or remove people, under
-"Who can use PIE Trader" on the dashboard.
+Anyone with the address can register. Change that, or remove
+people, on the Admin page.
 Restart the Java gateway once, so that it accepts the new address.
 Keep this window open. Ctrl+C stops sharing.
 

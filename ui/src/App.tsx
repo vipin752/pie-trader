@@ -87,6 +87,7 @@ const DEFAULT_BACKEND_CONFIG: BackendConnectionConfig = {
 const UI_PREFS_KEY = 'pie_ui_preferences_v2';
 
 const WORKSPACE_INSIDE_TABS: Record<PrimaryWorkspaceTab, InsideTabOption[]> = {
+  admin: [{ id: 'people', label: 'People', description: 'Who can register, what they are, and who may connect a broker account.' }],
   dashboard: [
     {
       id: 'ranked',
@@ -263,6 +264,7 @@ export default function App() {
     basket: BasketInsideTab;
     capital: CapitalInsideTab;
     brokers: BrokersInsideTab;
+    admin: 'people';
   }>({
     dashboard: 'ranked',
     options: 'chain',
@@ -270,6 +272,7 @@ export default function App() {
     basket: 'builder',
     capital: 'deployment',
     brokers: 'adapters',
+    admin: 'people',
   });
 
   // Authoritative state hydrated from backend store (/api/desk/*)
@@ -673,6 +676,7 @@ export default function App() {
       <WorkspaceShell
         session={session}
         onLogout={handleLogout}
+        isOwner={access.isOwner}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         activeTab={activeTab}
@@ -733,7 +737,6 @@ export default function App() {
             <ManualOrder />
             <PastDay />
             <MarketNews />
-            <People ownerEmail={session.email} />
           </div>
         )}
         {activeTab === 'dashboard' && (
@@ -1030,6 +1033,8 @@ export default function App() {
             onToggleEmergencyStop={handleToggleKillSwitch}
           />
         )}
+
+        {activeTab === 'admin' && access.isOwner && <People ownerEmail={session.email} />}
 
         {activeTab === 'brokers' && (
           <BrokersSettingsView

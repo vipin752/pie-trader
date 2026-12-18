@@ -167,13 +167,13 @@ export interface OrderRecord {
   result: string;
 }
 
-export type Role = 'user' | 'developer' | 'qa';
+export type Role = 'USER' | 'DEVELOPER' | 'QA';
 export interface Person {
   email: string;
   name: string;
   role: Role;
   brokerAllowed: boolean;
-  state: 'invited' | 'joining' | 'active' | 'removed';
+  state: 'INVITED' | 'JOINING' | 'ACTIVE' | 'REMOVED';
 }
 
 export interface PeopleList {

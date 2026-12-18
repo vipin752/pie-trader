@@ -6,6 +6,7 @@ import {
   Briefcase,
   ShieldAlert,
   Link2,
+  Users,
   Sun,
   Moon,
   LogOut,
@@ -49,14 +50,21 @@ interface WorkspaceShellProps {
   onToggleKillSwitch: () => void;
   onOpenExperienceChat: () => void;
   isExperienceChatActive?: boolean;
+  isOwner: boolean;
   children: React.ReactNode;
 }
+
+const SampleTag = () => (
+  <span className="ml-auto shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">Sample</span>
+);
 
 const PRIMARY_NAV: {
   id: PrimaryWorkspaceTab;
   label: string;
   mobileLabel: string;
   description: string;
+  /** Shows made-up numbers until it is connected to the Java gateway. */
+  sample?: boolean;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   {
@@ -68,6 +76,7 @@ const PRIMARY_NAV: {
   },
   {
     id: 'options',
+    sample: true,
     label: 'Option Chain',
     mobileLabel: 'Options',
     description: 'Live CE/PE strike chain, Call/Put OI walls, Max Pain, and interactive 3D Implied Volatility surface.',
@@ -75,21 +84,24 @@ const PRIMARY_NAV: {
   },
   {
     id: 'intelligence',
-    label: 'Market Intel & News',
+    sample: true,
+    label: 'Market Intel',
     mobileLabel: 'Intel',
     description: '7-Dimension decision pipeline, global-to-India macro news, probability calibration & Gen AI Experience Chat.',
     icon: Globe2,
   },
   {
     id: 'basket',
-    label: 'Basket & Positions',
+    sample: true,
+    label: 'Basket',
     mobileLabel: 'Basket',
     description: 'Stage multi-leg option baskets, enforce anti-averaging scaling, and manage or exit open positions.',
     icon: Briefcase,
   },
   {
     id: 'capital',
-    label: 'Capital, Risk & Mind',
+    sample: true,
+    label: 'Capital & Risk',
     mobileLabel: 'Risk',
     description: 'Ring-fence authorized capital, run automatic lot sizing, view 30-session P&L ledger, risk guardrails & psychology.',
     icon: ShieldAlert,
@@ -102,6 +114,13 @@ const PRIMARY_NAV: {
     icon: Link2,
   },
 ];
+const ADMIN_NAV: (typeof PRIMARY_NAV)[number] = {
+  id: 'admin',
+  label: 'Admin',
+  mobileLabel: 'Admin',
+  description: 'Choose who can register, their role, and who may connect a broker account.',
+  icon: Users,
+};
 
 const INDEX_LIST: IndexSymbol[] = ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 
@@ -125,8 +144,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   onToggleKillSwitch,
   onOpenExperienceChat,
   isExperienceChatActive = false,
+  isOwner,
   children,
 }) => {
+  const nav = isOwner ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV;
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const currentSpec = indices[activeIndex];
 
@@ -146,7 +167,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         {/* Shared Active Index Quick Selector in Rail */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-2">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Shared Option Index
+            Sample prices
           </div>
           <div className="space-y-1">
             {INDEX_LIST.map((sym) => {
@@ -183,7 +204,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
         {/* Workspace Navigation */}
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {PRIMARY_NAV.map((item) => {
+          {nav.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -191,8 +212,6 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                data-tip-title={item.label}
-                data-tip={item.description}
                 className={`w-full min-h-[42px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm transition-colors cursor-pointer ${
                   active
                     ? 'bg-slate-900 dark:bg-sky-500/15 text-white dark:text-sky-300 font-medium'
@@ -201,6 +220,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
+                {item.sample && <SampleTag />}
               </button>
             );
           })}
@@ -525,7 +545,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Modules</div>
               <div className="grid grid-cols-1 gap-1.5">
-                {PRIMARY_NAV.map((item) => {
+                {nav.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button
@@ -543,6 +563,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span>{item.label}</span>
+                      {item.sample && <SampleTag />}
                     </button>
                   );
                 })}

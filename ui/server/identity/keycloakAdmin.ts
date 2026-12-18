@@ -69,6 +69,13 @@ async function adminToken(cfg: AdminConfig): Promise<string> {
   return cachedToken.value;
 }
 
+/** The website's own login at the Java gateway, for what is asked before or without a user. */
+export async function serviceToken(): Promise<string> {
+  const cfg = readConfig();
+  if (!cfg) throw new IdentityServiceError('Registration is not configured (PIE_REGISTRAR_CLIENT_*).');
+  return adminToken(cfg);
+}
+
 async function admin(method: string, path: string, body?: unknown, allow: number[] = []): Promise<Response> {
   const cfg = readConfig();
   if (!cfg) throw new IdentityServiceError('Registration is not configured (PIE_REGISTRAR_CLIENT_*).');
@@ -132,7 +139,6 @@ async function changeUser(userId: string, change: Partial<KeycloakUser>): Promis
 
 export const markEmailVerified = (userId: string) => changeUser(userId, { emailVerified: true });
 export const suspendUser = (userId: string) => changeUser(userId, { enabled: false });
-export const allowUser = (userId: string) => changeUser(userId, { enabled: true });
 
 /** Turns workspace access on or off for a user. Safe to repeat. */
 export async function setPlanAccess(userId: string, granted: boolean): Promise<void> {

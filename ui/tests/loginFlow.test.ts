@@ -45,6 +45,8 @@ const idp = {
   orders: [] as Partial<Record<string, string>>[],
   angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 },
 };
+/** Stands in for com.pietrader.access in the Java gateway. Its rules are tested there. */
+const java = { openRegistration: true, brokerForEveryone: false, brokerAllowed: new Set<string>(), removed: new Set<string>(), seen: [] as string[], down: false };
 function resetIdp() {
   Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, signsInAs: { email: 'user@example.com', sub: 'kc-user-1' }, down: false, roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 } });
 }
@@ -137,6 +139,19 @@ before(async () => {
           const email = new URL(url, 'http://kc').searchParams.get('email');
           return send(200, [...idp.users.values()].filter((u) => u.email === email));
         }
+      }
+      if (url.startsWith('/api/access/')) {
+        if (java.down) return send(503, {});
+        const email = decodeURIComponent(url.slice('/api/access/'.length));
+        const removed = java.removed.has(email);
+        return send(200, { mayRegister: !removed && java.openRegistration, mayConnectBroker: !removed && (java.brokerForEveryone || java.brokerAllowed.has(email)) });
+      }
+      if (url.startsWith('/api/admin/')) {
+        java.seen.push(`${req.method} ${url} ${body}`);
+        assert.match(String(req.headers.authorization), /^Bearer .+\..+\./, 'the owner\'s own token goes to Java');
+        if (body.includes('"OWNER"')) return send(400, { error: 'Choose a role from the list.' });
+        if (req.method === 'POST') return send(200, { registered: false });
+        return send(200, { openRegistration: java.openRegistration, brokerForEveryone: java.brokerForEveryone, people: [] });
       }
       if (url.startsWith('/api/manual-trade')) {
         const order = JSON.parse(body) as Record<string, string>;
@@ -750,10 +765,9 @@ const profile = {
 /** Gives a user a connected broker account, without the trip to the broker. */
 const giveBroker = async (email: string) => {
   await db.query(`INSERT INTO app.broker_connection VALUES ('given', $1, 'angel', 'A1', '{NSE}', 'x', now(), now(), 'ended') ON CONFLICT DO NOTHING`, [email]);
-  await allowBroker(email, true);
+  allowBroker(email, true);
 };
-const allowBroker = (email: string, allowed: boolean) =>
-  db.query(`INSERT INTO app.member (email, broker_allowed, added_by) VALUES ($1, $2, 'test') ON CONFLICT (email) DO UPDATE SET broker_allowed = $2`, [email, allowed]);
+const allowBroker = (email: string, allowed: boolean) => void (allowed ? java.brokerAllowed.add(email) : java.brokerAllowed.delete(email));
 
 test('ACCESS-1: without a broker account a user can look and stop, but not trade; with one, everything opens', async () => {
   resetIdp();
@@ -853,7 +867,7 @@ const overview = async (session: string) => (await (await call('/api/brokers', s
 
 test('CONNECT-1: a trader connects through the broker; the token never reaches the browser or the disk in the clear', async () => {
   resetIdp();
-  await allowBroker('user@example.com', true);
+  allowBroker('user@example.com', true);
   await db.query("DELETE FROM app.broker_connection WHERE id = 'given'");
   const session = await login();
   const { start, back, result } = await connectAngel(session);
@@ -874,7 +888,7 @@ test('CONNECT-1: a trader connects through the broker; the token never reaches t
 
 test('CONNECT-2: a broker reply without a matching start is refused', async () => {
   resetIdp();
-  await allowBroker('user@example.com', true);
+  allowBroker('user@example.com', true);
   const session = await login();
   const back = async (cookies: string, query = 'auth_token=angel-token') => (await call(`/api/brokers/angel/callback?${query}`, cookies)).headers.get('location');
   assert.equal(await back(session), '/?broker=failed', 'no start at all');
@@ -888,7 +902,7 @@ test('CONNECT-2: a broker reply without a matching start is refused', async () =
 
 test('CONNECT-3: an outage is shown as a price problem; an ended broker session asks to reconnect', async () => {
   resetIdp();
-  await allowBroker('user@example.com', true);
+  allowBroker('user@example.com', true);
   const session = await login();
   await connectAngel(session);
   const status = async () => {
@@ -910,7 +924,7 @@ test('CONNECT-3: an outage is shown as a price problem; an ended broker session 
 
 test('CONNECT-4: several accounts, a chosen source per index, and disconnecting', async () => {
   resetIdp();
-  await allowBroker('user@example.com', true);
+  allowBroker('user@example.com', true);
   const session = await login();
   await connectAngel(session);
   idp.angel.account = 'B200';
@@ -927,49 +941,58 @@ test('CONNECT-4: several accounts, a chosen source per index, and disconnecting'
   assert.equal((await call('/api/brokers/disconnect', session, 'POST', { id: second.id })).status, 404);
 });
 
-test('PEOPLE-1: the owner invites and removes people; nobody else can, and strangers stay out', async () => {
+const OWNER_LOGIN = { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } };
+
+test('PEOPLE-1: the owner\'s requests reach Java; nobody else\'s do', async () => {
   resetIdp();
   const trader = await login();
-  assert.equal((await call('/api/people', trader)).status, 403);
-  assert.equal((await call('/api/people/invite', trader, 'POST', { email: 'x@example.net', role: 'qa' })).status, 403);
+  java.seen = [];
   assert.equal((await call('/api/people')).status, 401);
+  assert.equal((await call('/api/people', trader)).status, 403);
+  for (const route of ['invite', 'change', 'remove', 'settings'])
+    assert.equal((await call(`/api/people/${route}`, trader, 'POST', { email: 'x@example.net', role: 'QA', openRegistration: true })).status, 403, route);
+  assert.deepEqual(java.seen, []);
 
-  Object.assign(idp, { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } });
+  Object.assign(idp, OWNER_LOGIN);
   const owner = await login();
-  assert.equal((await call('/api/people/invite', owner, 'POST', { email: 'not an email', role: 'qa' })).status, 400);
-  assert.equal((await call('/api/people/invite', owner, 'POST', { email: 'a@example.net', role: 'owner' })).status, 400);
-  const invited = await json(await call('/api/people/invite', owner, 'POST', { email: ' Dev@Example.net ', role: 'developer' }));
+  const invited = await json(await call('/api/people/invite', owner, 'POST', { email: ' Dev@Example.net ', role: 'DEVELOPER', addedBy: 'somebody@else' }));
   assert.equal(invited.emailed, true);
-  const state = (answer: Record<string, unknown>, email: string) => (answer.people as { email: string; state: string }[]).find((p) => p.email === email)?.state;
-  assert.equal(state(invited, 'dev@example.net'), 'invited');
   assert.equal(inbox.at(-1)!.to, 'dev@example.net');
-
-  const shut = await json(await call('/api/people/settings', owner, 'POST', { openRegistration: false }));
-  assert.equal(shut.openRegistration, false);
-  assert.equal((await call('/api/people/settings', trader, 'POST', { openRegistration: true })).status, 403);
-  assert.equal((await register({ email: 'stranger@example.net' })).status, 403);
-  assert.equal(kcUser('stranger@example.net'), undefined);
-  assert.equal((await register({ email: 'dev@example.net' })).status, 202);
-  assert.equal(kcUser('dev@example.net')!.enabled, true);
-
-  assert.equal((await call('/api/people/remove', owner, 'POST', { email: 'boss@example.com' })).status, 400);
-  const removed = await json(await call('/api/people/remove', owner, 'POST', { email: 'dev@example.net' }));
-  assert.equal(state(removed, 'dev@example.net'), 'removed');
-  assert.equal(kcUser('dev@example.net')!.enabled, false);
-  assert.equal((await json(await call('/api/people/settings', owner, 'POST', { openRegistration: true }))).openRegistration, true);
-  assert.equal((await register({ email: 'dev@example.net' })).status, 403, 'open to anyone, but not to somebody removed');
-
+  await call('/api/people/change', owner, 'POST', { email: 'dev@example.net', brokerAllowed: true });
+  await call('/api/people/settings', owner, 'POST', { openRegistration: false });
+  await call('/api/people/remove', owner, 'POST', { email: '../settings' });
+  assert.deepEqual(java.seen, [
+    'POST /api/admin/people {"email":" Dev@Example.net ","role":"DEVELOPER"}',
+    'GET /api/admin/people ',
+    'PATCH /api/admin/people/dev%40example.net {"brokerAllowed":true}',
+    'PATCH /api/admin/settings {"openRegistration":false}',
+    'DELETE /api/admin/people/..%2Fsettings ',
+  ]);
+  const refused = await call('/api/people/invite', owner, 'POST', { email: 'a@example.net', role: 'OWNER' });
+  assert.deepEqual([refused.status, (await json(refused)).error], [400, 'Choose a role from the list.'], 'what Java says is what the owner reads');
   mailDown = true;
-  const again = await json(await call('/api/people/invite', owner, 'POST', { email: 'dev@example.net', role: 'qa' }));
+  const unsent = await json(await call('/api/people/invite', owner, 'POST', { email: 'dev@example.net', role: 'QA' }));
   mailDown = false;
-  assert.equal(again.emailed, false);
-  assert.equal(state(again, 'dev@example.net'), 'joining');
-  assert.equal(kcUser('dev@example.net')!.enabled, true);
+  assert.equal(unsent.emailed, false);
+});
+
+test('PEOPLE-2: Java decides who may register, and without its answer nobody can', async () => {
+  resetIdp();
+  java.openRegistration = false;
+  assert.equal((await register({ email: 'stranger@example.net' })).status, 403);
+  java.openRegistration = true;
+  java.removed.add('stranger@example.net');
+  assert.equal((await register({ email: 'stranger@example.net' })).status, 403);
+  java.down = true;
+  assert.equal((await register({ email: 'other@example.net' })).status, 503);
+  java.down = false;
+  assert.equal(kcUser('stranger@example.net'), undefined);
+  assert.equal(kcUser('other@example.net'), undefined);
 });
 
 test('PEOPLE-3: while testing only allowed people connect a broker; one switch opens it to everyone', async () => {
   resetIdp();
-  await db.query("DELETE FROM app.member WHERE email = 'user@example.com'");
+  allowBroker('user@example.com', false);
   const trader = await login();
   const may = async () => (await json(await call('/api/auth/session', trader))).mayConnectBroker;
   const connect = async () => (await call('/api/brokers/angel/connect', trader)).headers.get('location');
@@ -977,33 +1000,23 @@ test('PEOPLE-3: while testing only allowed people connect a broker; one switch o
   assert.equal(await connect(), '/?broker=not-allowed');
   assert.equal((await call('/api/market/prices', trader)).status, 403);
   assert.equal((await connectAngel(trader)).result, '/?broker=not-allowed');
-
-  Object.assign(idp, { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } });
-  const owner = await login();
-  const person = (answer: Record<string, unknown>) => (answer.people as { email: string; role: string; brokerAllowed: boolean }[]).find((p) => p.email === 'user@example.com')!;
-  const change = async (body: object, who = owner) => call('/api/people/change', who, 'POST', { email: 'user@example.com', ...body });
-  assert.equal((await change({ brokerAllowed: true }, trader)).status, 403);
-  assert.equal((await change({ role: 'admin' })).status, 400);
-  assert.equal((await call('/api/people/change', owner, 'POST', { email: 'nobody@example.net', role: 'qa' })).status, 404);
-  const allowed = person(await json(await change({ brokerAllowed: true })));
-  assert.deepEqual([allowed.role, allowed.brokerAllowed], ['user', true]);
-  const tagged = person(await json(await change({ role: 'qa' })));
-  assert.deepEqual([tagged.role, tagged.brokerAllowed], ['qa', true], 'one change leaves the other alone');
+  allowBroker('user@example.com', true);
   assert.match((await connect()) ?? '', /angel-login/);
-
-  await change({ brokerAllowed: false });
-  assert.equal(await may(), false);
-  assert.equal((await json(await call('/api/people/settings', owner, 'POST', { brokerForEveryone: true }))).openRegistration, true);
+  java.down = true;
+  assert.equal(await may(), false, 'no answer is a no');
+  assert.equal((await call('/api/desk/state', trader)).status, 200, 'but looking still works');
+  java.down = false;
+  allowBroker('user@example.com', false);
+  java.brokerForEveryone = true;
   assert.equal(await may(), true);
-  await call('/api/people/settings', owner, 'POST', { brokerForEveryone: false });
-  assert.equal(await may(), false);
+  java.brokerForEveryone = false;
 });
 
-test('PEOPLE-2: removing somebody who is signed in makes their next request check with Keycloak', async () => {
+test('PEOPLE-4: removing somebody who is signed in makes their next request check with Keycloak', async () => {
   resetIdp();
   const trader = await login();
   const calls = idp.refreshCalls;
-  Object.assign(idp, { permissions: ['trader.read', 'trader.ops', 'trader.admin'], signsInAs: { email: 'boss@example.com', sub: 'kc-boss' } });
+  Object.assign(idp, OWNER_LOGIN);
   const owner = await login();
   assert.equal((await call('/api/people/remove', owner, 'POST', { email: 'user@example.com' })).status, 200);
   idp.refreshStatus = 400; // what Keycloak answers for a disabled user

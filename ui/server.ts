@@ -94,7 +94,7 @@ import {
   productDevelopmentAgent,
   tradingIntelligenceAgent,
 } from './server/ai/agentOrchestrator';
-import { changePerson, changeSettings, describePeople, invite, mayConnectBroker, mayRegister, removePerson } from './server/identity/people';
+import { accessOf, addPerson, changePerson, changeSettings, listPeople, mayConnectBroker, removePerson } from './server/identity/people';
 import { signInPages } from './server/auth/signInPages';
 import { chatWithPlatform, platformHealth } from './server/ai/pieGenAiPlatformBridge';
 import {
@@ -385,7 +385,7 @@ app.post(
       res.status(429).json({ error: 'Too many attempts. Try again in an hour.' });
       return;
     }
-    if (!(await mayRegister(email))) {
+    if (!(await accessOf(email)).mayRegister) {
       res.status(403).json({ error: 'This email cannot register. PIE Trader may be open by invitation only for now.' });
       return;
     }
@@ -688,10 +688,11 @@ app.post('/api/brokers/continue', async (req: Request, res: Response) => {
 
 app.get('/api/market/prices', handle(async (req, res) => void res.json(await livePricesFor(getAuthenticatedUserId(req).userId))));
 
-// ---------- The owner decides who may use PIE Trader ----------
+// ---------- The owner decides who may use PIE Trader: com.pietrader.access in Java ----------
 app.use('/api/people', requireAuthMiddleware, requireOwner);
 const invitations = new RateLimiter(30, 60 * 60 * 1000);
-app.get('/api/people', handle(async (_req, res) => void res.json(await describePeople())));
+const ownerToken = (req: Request) => (req as AuthenticatedRequest).access!.token!;
+app.get('/api/people', handle(async (req, res) => void res.json(await listPeople(ownerToken(req)))));
 app.post(
   '/api/people/invite',
   handle(async (req, res) => {
@@ -700,36 +701,17 @@ app.post(
       res.status(429).json({ error: 'That is many invitations. Try again in an hour.' });
       return;
     }
-    const emailed = await invite(req.body?.email, req.body?.role, owner, resolveAppBaseUrl(req));
-    res.json({ emailed, ...(await describePeople()) });
+    const emailed = await addPerson(ownerToken(req), req.body ?? {}, owner, resolveAppBaseUrl(req));
+    res.json({ emailed, ...(await listPeople(ownerToken(req))) });
   })
 );
-app.post(
-  '/api/people/remove',
-  handle(async (req, res) => {
-    await removePerson(req.body?.email, getAuthenticatedUserId(req).userId);
-    res.json(await describePeople());
-  })
-);
-app.post(
-  '/api/people/change',
-  handle(async (req, res) => {
-    await changePerson(req.body?.email, req.body ?? {}, getAuthenticatedUserId(req).userId);
-    res.json(await describePeople());
-  })
-);
-app.post(
-  '/api/people/settings',
-  handle(async (req, res) => {
-    await changeSettings(req.body ?? {}, getAuthenticatedUserId(req).userId);
-    res.json(await describePeople());
-  })
-);
+app.post('/api/people/change', handle(async (req, res) => void res.json(await changePerson(ownerToken(req), req.body?.email, req.body ?? {}))));
+app.post('/api/people/remove', handle(async (req, res) => void res.json(await removePerson(ownerToken(req), req.body?.email))));
+app.post('/api/people/settings', handle(async (req, res) => void res.json(await changeSettings(ownerToken(req), req.body ?? {}))));
 
 // ---------- The owner's own broker account: live prices, no orders ----------
 app.use('/api/broker', requireAuthMiddleware, requireOwner);
 const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
-const ownerToken = (req: Request) => (req as AuthenticatedRequest).access!.token!;
 
 app.get('/api/broker/status', handle(async (req, res) => void res.json(await brokerStatus(ownerToken(req)))));
 // The cards are built from the owner's own Angel One prices, so only the owner sees them.

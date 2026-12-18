@@ -207,7 +207,7 @@ say "API client and roles"
 [ -n "$(client_id pie-trader-api)" ] || kc create clients -r "$REALM" -s clientId=pie-trader-api -s publicClient=true \
   -s standardFlowEnabled=false -s directAccessGrantsEnabled=false
 API="$(client_id pie-trader-api)"
-for role in trader.read trader.execute trader.manual trader.squareoff trader.admin trader.ops; do
+for role in trader.read trader.execute trader.manual trader.squareoff trader.admin trader.ops access.check; do
   kc get "clients/$API/roles/$role" -r "$REALM" >/dev/null 2>&1 || kc create "clients/$API/roles" -r "$REALM" -s "name=$role"
 done
 
@@ -251,6 +251,9 @@ kc update "clients/$REGISTRAR" -r "$REALM" -s publicClient=false -s serviceAccou
   -s standardFlowEnabled=false -s directAccessGrantsEnabled=false
 kc add-roles -r "$REALM" --uusername service-account-pie-registrar --cclientid realm-management \
   --rolename manage-users --rolename view-users --rolename view-clients
+# The website asks the gateway with it whether an email address may register.
+add_mappers "$REGISTRAR"
+kc add-roles -r "$REALM" --uusername service-account-pie-registrar --cclientid pie-trader-api --rolename access.check
 
 if [ -n "$POSTMAN" ]; then
   say "Postman client (this computer only)"
@@ -308,6 +311,12 @@ set_env "$UI_ENV" CUSTOM_OIDC_TOKEN_URL "$OIDC_INSIDE/token"
 set_env "$UI_ENV" CUSTOM_OIDC_USERINFO_URL "$OIDC_INSIDE/userinfo"
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_ID pie-registrar
 set_env "$UI_ENV" PIE_REGISTRAR_CLIENT_SECRET "$REGISTRAR_SECRET"
+# The gateway switches people's sign-in on and off with the same client.
+KEYCLOAK_INSIDE="$LOCAL_AUTH"
+[ -z "$SERVER" ] || KEYCLOAK_INSIDE=http://keycloak:8080
+set_env "$GATEWAY_ENV" PIE_KEYCLOAK_URL "$KEYCLOAK_INSIDE" ''
+set_env "$GATEWAY_ENV" PIE_REGISTRAR_CLIENT_ID pie-registrar ''
+set_env "$GATEWAY_ENV" PIE_REGISTRAR_CLIENT_SECRET "$REGISTRAR_SECRET" ''
 if ! tr -d '\r' <"$UI_ENV" | grep -Eq '^PIE_VAULT_KEY=.?[0-9a-fA-F]{64}.?$'; then
   set_env "$UI_ENV" PIE_VAULT_KEY "$(openssl rand -hex 32)"
 fi

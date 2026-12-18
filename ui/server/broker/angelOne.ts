@@ -6,7 +6,7 @@
 import type { IndexSymbol } from '../../src/types/pie';
 import { mask, openLogin } from './savedLogin';
 
-const gatewayUrl = () => (process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080').replace(/\/$/, '');
+export const gatewayUrl = () => (process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080').replace(/\/$/, '');
 
 // Names and tokens as in Angel One's contract list. SENSEX trades on BSE.
 const INDICES: { index: IndexSymbol; symbol: string; token: string; exchange?: 'BSE' }[] = [

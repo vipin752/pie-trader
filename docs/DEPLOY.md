@@ -72,7 +72,7 @@ bash scripts/setup-keycloak.sh --server
 
 The first time takes about ten minutes. Then open `https://your-domain`, create
 your account and enter the code from your email. Make yourself the owner, then
-choose on the dashboard, under **Who can use PIE Trader**, whether anyone can register:
+choose on the **Admin** page whether anyone can register:
 
 ```bash
 bash scripts/setup-keycloak.sh --server you@example.com

@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { pieApi, type PeopleList, type Person, type Role } from '../services/pieApiClient';
 
 const STATE: Record<Person['state'], string> = {
-  invited: 'Invited, not registered yet',
-  joining: 'Email not confirmed yet',
-  active: 'Active',
-  removed: 'Removed',
+  INVITED: 'Invited, not registered yet',
+  JOINING: 'Email not confirmed yet',
+  ACTIVE: 'Active',
+  REMOVED: 'Removed',
 };
-const ROLE: Record<Role, string> = { user: 'User', developer: 'Developer', qa: 'QA' };
+const ROLE: Record<Role, string> = { USER: 'User', DEVELOPER: 'Developer', QA: 'QA' };
 const BUTTON = 'min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 px-3 font-medium cursor-pointer disabled:opacity-60';
 const FIELD = 'min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0B1120] px-3';
 
@@ -28,7 +28,7 @@ const Switch: React.FC<{ checked: boolean; disabled: boolean; onChange: (on: boo
 export const People: React.FC<{ ownerEmail: string }> = ({ ownerEmail }) => {
   const [list, setList] = useState<PeopleList | null>(null);
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<Role>('developer');
+  const [role, setRole] = useState<Role>('DEVELOPER');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -104,10 +104,10 @@ export const People: React.FC<{ ownerEmail: string }> = ({ ownerEmail }) => {
                 <span className="font-medium">{p.name || p.email}</span>
                 <span className="block text-xs text-slate-600 dark:text-slate-300">{p.name && `${p.email} · `}{p.email === ownerEmail ? 'You, the owner' : STATE[p.state]}</span>
               </span>
-              {p.email !== ownerEmail && p.state === 'removed' && (
+              {p.email !== ownerEmail && p.state === 'REMOVED' && (
                 <button type="button" disabled={busy} onClick={() => void invite(p.email, p.role)} aria-label={`Allow ${p.email} again`} className={BUTTON}>Allow again</button>
               )}
-              {p.email !== ownerEmail && p.state !== 'removed' && (
+              {p.email !== ownerEmail && p.state !== 'REMOVED' && (
                 <span className="flex flex-wrap items-center gap-3">
                   {!list.brokerForEveryone && (
                     <label className="flex min-h-[44px] items-center gap-2 cursor-pointer">

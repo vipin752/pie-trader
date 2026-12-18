@@ -19,6 +19,21 @@ running service.
 **Memory:** on an 8 GB machine, start only Postgres, Redis, Kafka and
 Zookeeper in Step 1, and skip Ollama in Step 6. Market questions do not need it.
 
+## Every day: one command
+
+After the first setup below, start everything in one Git Bash window:
+
+```bash
+bash scripts/start.sh
+```
+
+It starts the databases, Keycloak and the Risk Engine in Docker, then the gateway,
+Python and the website, waits until each one answers, and names the part that does
+not. To debug the gateway in IntelliJ, start it there first; the script leaves it
+alone. `Ctrl+C` stops what it started. Logs are in `logs/`.
+
+Which part owns what: [WHO_DOES_WHAT.md](WHO_DOES_WHAT.md).
+
 ## 0. Prerequisites
 
 | Tool | Version used/verified in this repo |
@@ -519,8 +534,8 @@ cards on the dashboard, and orders are off. `PIE_DEMO_MODE` in
 
 ### Who can use PIE Trader
 
-The owner decides on the dashboard, under **Who can use PIE Trader**. It is kept in
-`app.member` and `app.site_setting`; nothing has to be changed in a file.
+The owner decides on the **Admin** page. The rules are in Java, in
+`com.pietrader.access`, and are kept in the `access` schema with a log of every change.
 
 | Choice | Meaning |
 |---|---|

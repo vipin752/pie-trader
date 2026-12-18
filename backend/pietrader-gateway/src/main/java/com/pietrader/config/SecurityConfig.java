@@ -117,6 +117,10 @@ public class SecurityConfig {
                     "/api/mode", "/api/broker/login"
                 ).hasAuthority("PERM_trader.admin")
 
+                // ── People: who may register, sign in and connect a broker ─
+                .requestMatchers("/api/admin/**").hasAuthority("PERM_trader.admin")
+                .requestMatchers(HttpMethod.GET, "/api/access/*").hasAuthority("PERM_access.check")
+
                 // ── Read-only ──────────────────────────────────────────────
                 .requestMatchers(HttpMethod.GET,
                     "/api/dashboard", "/api/trade-card", "/api/positions", "/api/risk",

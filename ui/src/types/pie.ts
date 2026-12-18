@@ -22,7 +22,8 @@ export type PrimaryWorkspaceTab =
   | 'intelligence'
   | 'basket'
   | 'capital'
-  | 'brokers';
+  | 'brokers'
+  | 'admin';
 
 export type DashboardInsideTab = 'ranked' | 'index-focus' | 'sectors' | 'regime';
 export type OptionsInsideTab = 'chain' | 'oi-profile' | 'iv-greeks';
