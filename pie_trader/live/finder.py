@@ -29,6 +29,8 @@ from ..auto.structure import Structure
 from .context import Flow, Today, Vix, mood, session
 from .dayplan import DayPlan
 from .patterns import pattern
+from .plan_eligibility import has_room
+from .plays import PLAYS
 from .volume import Reading, VolumeSpread
 
 MIN_R = 3.0
@@ -122,8 +124,7 @@ class Setup:
 
     @property
     def plays(self) -> list[int]:
-        far = abs(self.far_level[1] - self.entry) / self.risk
-        return [n for n in (3, 6, 10) if n == 3 or far >= n]
+        return [n for n in PLAYS if has_room(self.entry, self.far_level[1], self.risk, n)]
 
     def detail(self) -> dict:
         return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],

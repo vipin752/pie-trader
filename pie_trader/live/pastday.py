@@ -13,6 +13,7 @@ from .context import Vix, session
 from .finder import Finder
 from .options import MAX_RISK_PCT, MIN_RISK_PCT, NOT_RISEN, WRITERS_MINUTES, has_risen, implied_volatility, strikes_to_try, writers, writers_refuse
 from .option_outcomes import InvalidPurchase, Purchase, follow
+from .plan_eligibility import ONLY_ON_EXPIRY, eligibility
 from .selector import WAIT, select
 
 WARM_UP = dt.timedelta(days=120)
@@ -64,7 +65,7 @@ def _option(setup, book: list) -> tuple[Purchase | None, dict]:
     day, about = setup.found_at.date(), {"tried": []}
     for expiry, charts in book:
         today = expiry == day
-        if today and 10 not in setup.plays:
+        if today and not eligibility(setup, True)[ONLY_ON_EXPIRY].eligible:
             about["tried"].append("The option that ends today is only for 1:10, and there is no room for it.")
             continue
         seen = _writers(charts, setup.entry, setup.found_at)

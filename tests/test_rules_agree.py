@@ -31,3 +31,10 @@ def test_charges_are_the_same_numbers_in_java():
     java = (ROOT / "backend/pietrader-gateway/src/main/java/com/pietrader/execution/Charges.java").read_text(encoding="utf-8")
     numbers = {name: float(value) for name, value in re.findall(r"double (\w+) = ([\d.]+);", java)}
     assert len(numbers) == 6 and all(getattr(python, name) == value for name, value in numbers.items())
+
+
+def test_the_research_limits_and_the_money_for_each_plan_are_the_risk_engines():
+    from pie_trader.live import limits, plan_eligibility as plans
+    assert (plans.APPROVED_FOR_SIX, plans.APPROVED_FOR_TEN, plans.APPROVED_FOR_TEN_ON_EXPIRY) == (JAVA["large-amount-from"], JAVA["ten-lots-from"], JAVA["ten-lots-from-on-expiry"])
+    assert (limits.SMALL_BELOW, limits.SMALL_DAY_PCT, limits.DAY_PCT, limits.WEEK_PCT) == (JAVA["small-amount-below"], JAVA["small-amount-daily-loss-pct"], JAVA["daily-loss-pct"], JAVA["weekly-loss-pct"])
+    assert (limits.TRADES_A_DAY, limits.LOSSES_IN_A_ROW, limits.COOLDOWN) == (JAVA["max-trades-per-day"], JAVA["max-consecutive-losses"], JAVA["cooldown-minutes"])

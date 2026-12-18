@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from ..auto.candles import Candle
 from ..auto.options import OptionContract, bs_exact, bs_price
+from .plan_eligibility import ONLY_ON_EXPIRY, eligibility
 
 MIN_RISK_PCT = 6.0       # a closer stop is hit by ordinary movement, and charges eat the gain
 MAX_RISK_PCT = 10.0      # entry ₹100 → stop no lower than ₹90
@@ -136,7 +137,7 @@ class OptionBook:
         first = ""
         for expiry in sorted({c.expiry for c, _ in live})[:2]:
             today = expiry == now.date()
-            if today and 10 not in setup.plays:
+            if today and not eligibility(setup, True)[ONLY_ON_EXPIRY].eligible:
                 continue
             pick, reason = self._pick(setup, now, {c.strike: (c, q) for c, q in live if c.expiry == expiry}, self.writers(setup, expiry, now), today)
             if pick:

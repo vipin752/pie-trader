@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from .evidence import advantage, time_to_target
 from .option_outcomes import Purchase, usable
+from .plan_eligibility import eligibility, minutes_left
 from .plays import DAY_END, PLAYS
 
 WAIT = "WAIT"
@@ -59,21 +60,24 @@ def select(setup, records: list[dict], purchase: Purchase | None, refusal: str =
     expiry_day = purchase is not None and purchase.expiry == day
     known, left_out = usable(records, at)
     known = [r for r in known if bool(r.get("expiry_day")) == expiry_day]
-    left = max(0, int((dt.datetime.combine(day, DAY_END) - at).total_seconds() // 60))
-    room = abs(setup.far_level[1] - setup.entry) / setup.risk if setup.risk else 0
+    carries = eligibility(setup, expiry_day, purchase)
+    left = minutes_left(at)
     plans, proven = {}, {}
     for n in PLAYS:
         good, bad, gain = [], [], None if n == 3 or expiry_day else advantage(known, n)
-        has_room = n in setup.plays
-        (good if has_room else bad).append(f"{'Room' if has_room else 'No room'} for 1:{n}: the far level {setup.far_level[0]} is {room:.1f} times the stop away.")
-        if expiry_day and n != 10:
-            bad.append("On expiry day only 1:10 is allowed.")
+        can = carries[n]
+        if can.eligible:
+            good.append(f"Room for 1:{n}: {can.level} is {can.available:,.0f} points away, {can.required:,.0f} are needed.")
+        else:
+            bad.append(can.reason)
+        if can.needs:
+            good.append(f"Needs ₹{can.needs:,} approved; the Risk Engine checks it.")
         if n > 3 and not expiry_day:
             (good if gain["proven"] else bad).append(gain["says"])
-        if has_room and (n == 10 if expiry_day else n == 3 or gain["proven"]):
+        if can.eligible and (expiry_day or n == 3 or gain["proven"]):
             proven[n] = gain["low"] if gain else 0.0
         time = time_to_target([r for r in known if n in r["room"]], n, left)
-        plans[str(n)] = {"fits": n in proven, "for": good, "against": bad, "advantage": gain, "time": time}
+        plans[str(n)] = {"fits": n in proven, "for": good, "against": bad, "advantage": gain, "time": time, "eligibility": can.shown()}
     items = setup.items()
     of = lambda *states: tuple(i["name"] for i in items if i["state"] in states)
     if purchase is None:

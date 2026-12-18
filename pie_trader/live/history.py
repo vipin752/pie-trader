@@ -11,6 +11,7 @@ import datetime as dt
 
 from .context import Vix
 from .finder import Bars, Finder
+from .limits import with_limits
 from .liquidity import read_map
 from .pastday import MINUTE, WARM_UP, decide, option_charts
 from .pat import Pat
@@ -85,7 +86,7 @@ def trades(past: dict, symbol: str, first: dt.date) -> dict:
         fall = max(fall, top - curve)
     mean = sum(rs) / len(rs) if rs else None
     half = 1.96 * (sum((r - mean) ** 2 for r in rs) / (len(rs) - 1) / len(rs)) ** 0.5 if len(rs) > 1 else None
-    return {"symbol": symbol, "from": since, "days_with_setups": len(days), "days_with_prices": sum(d["prices"] for d in days), "trades": out[::-1],
+    return {"symbol": symbol, "from": since, "limits": [with_limits(taken, a) for a in (100_000, 200_000, 300_000)], "days_with_setups": len(days), "days_with_prices": sum(d["prices"] for d in days), "trades": out[::-1],
             "sum": {"taken": len(taken), "rejected": len(out) - len(taken), **{k: sum(t["result"] == v for t in taken) for k, v in (("wins", "WIN"), ("losses", "LOSS"), ("even", "BREAK EVEN"))},
                     "average_r": mean if mean is None else round(mean, 2), "range_r": half and round(half, 2), "net": sum(t["net"] for t in taken), "fall_r": round(fall, 2)}}
 
