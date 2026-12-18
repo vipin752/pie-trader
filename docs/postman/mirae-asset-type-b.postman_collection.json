@@ -1,0 +1,697 @@
+{
+  "info": {
+    "name": "PIE Trader: Mirae Asset (m.Stock) API, Type B",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Checks whether Mirae Asset can give PIE Trader what it needs. Send the requests in order. Reading only: there is no order request here on purpose, because it would be a real order.\n\nAddresses and fields are from Mirae's official package @maps-mirae-asset/nodetradingapi-typeb 1.0.0."
+  },
+  "item": [
+    {
+      "name": "1 Log in",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "pm.collectionVariables.set('jwtToken', '');",
+              "if (got.refreshToken) pm.collectionVariables.set('refreshToken', got.refreshToken);",
+              "pm.test('Gives a refresh token for step 2', () => pm.expect(got.refreshToken).to.be.a('string').and.not.empty);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/connect/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "connect",
+            "login"
+          ]
+        },
+        "description": "Client code and password. With the authenticator on, go to 2a. Without it, Mirae sends an SMS code: go to 2b.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"clientcode\": \"{{clientCode}}\",\n  \"password\": \"{{password}}\",\n  \"totp\": \"\",\n  \"state\": \"\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "2a Authenticator code",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('refreshToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "if (got.jwtToken) pm.collectionVariables.set('jwtToken', got.jwtToken);",
+              "pm.test('Logged in', () => pm.expect(got.jwtToken).to.be.a('string').and.not.empty);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/session/verifytotp",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "session",
+            "verifytotp"
+          ]
+        },
+        "description": "Put the 6-digit code from your authenticator app in totp (environment) just before sending.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"api_key\": \"{{apiKey}}\",\n  \"refreshToken\": \"{{refreshToken}}\",\n  \"totp\": \"{{totp}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "2b SMS code (only without authenticator)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.collectionVariables.get('jwtToken')) pm.execution.skipRequest(); // already logged in with 2a",
+              "if (!pm.collectionVariables.get('refreshToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "if (got.jwtToken) pm.collectionVariables.set('jwtToken', got.jwtToken);",
+              "pm.test('Logged in', () => pm.expect(got.jwtToken).to.be.a('string').and.not.empty);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/session/token",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "session",
+            "token"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\",\n  \"otp\": \"{{smsCode}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "3 Contract list",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('jwtToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "let list = [];",
+              "try { const j = pm.response.json(); list = Array.isArray(j) ? j : j.data || []; }",
+              "catch (e) {",
+              "  const [head, ...rows] = pm.response.text().trim().split(/\\r?\\n/).map((l) => l.split(',').map((x) => x.replace(/^\"|\"$/g, '').trim()));",
+              "  list = rows.map((r) => Object.fromEntries(head.map((h, i) => [h.toLowerCase(), r[i]])));",
+              "}",
+              "const first = list[0] || {};",
+              "console.log('Contracts:', list.length, 'Fields:', Object.keys(first).join(', '));",
+              "const MONTHS = 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC';",
+              "const date = (t) => { const m = /^(\\d{1,2})-?([A-Za-z]{3})-?(\\d{4})$/.exec(t || ''); return m ? Date.UTC(+m[3], MONTHS.indexOf(m[2].toUpperCase()) / 3, +m[1]) : Date.parse(t) || 0; };",
+              "const today = Date.now() - 86400000;",
+              "const nifty = (type) => list.filter((c) => c.name === 'NIFTY' && c.instrumenttype === type && c.exch_seg === 'NFO' && date(c.expiry) >= today).sort((a, b) => date(a.expiry) - date(b.expiry));",
+              "const future = nifty('FUTIDX')[0], options = nifty('OPTIDX');",
+              "const expiries = [...new Set(options.map((o) => o.expiry))];",
+              "pm.test('Lists contracts (' + list.length + ')', () => pm.expect(list.length).to.be.above(1000));",
+              "pm.test('Lists NIFTY options, with ' + expiries.length + ' expiries: ' + expiries.slice(0, 4).join(', '), () => pm.expect(expiries).to.not.be.empty);",
+              "pm.test('Lists the NIFTY future', () => pm.expect(future).to.be.an('object'));",
+              "for (const index of ['BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX']) pm.test('Lists ' + index + ' options', () => pm.expect(list.some((c) => c.name === index && c.instrumenttype === 'OPTIDX')).to.equal(true));",
+              "if (future) pm.collectionVariables.set('futureToken', future.token);",
+              "pm.collectionVariables.set('nearOptions', JSON.stringify(options.filter((o) => o.expiry === expiries[0]).map((o) => [o.token, Number(o.strike), o.symbol])));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/instruments/OpenAPIScripMaster",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "instruments",
+            "OpenAPIScripMaster"
+          ]
+        },
+        "description": "Large answer. In Postman, Settings, General: set Max response size to 0 (no limit)."
+      },
+      "response": []
+    },
+    {
+      "name": "4 Price of the NIFTY future",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('futureToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "const q = (got.fetched || [])[0] || {};",
+              "console.log('Quote fields:', Object.keys(q).join(', '));",
+              "pm.test('Has a price: ' + q.ltp, () => pm.expect(Number(q.ltp)).to.be.above(0));",
+              "const near = JSON.parse(pm.collectionVariables.get('nearOptions') || '[]');",
+              "const scale = near.length && near[Math.floor(near.length / 2)][1] > Number(q.ltp) * 10 ? 100 : 1;",
+              "near.sort((a, b) => Math.abs(a[1] / scale - q.ltp) - Math.abs(b[1] / scale - q.ltp));",
+              "pm.collectionVariables.set('optionTokens', JSON.stringify(near.slice(0, 20).map((o) => o[0])));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/instruments/quote",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "instruments",
+            "quote"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mode\": \"FULL\",\n  \"exchangeTokens\": {\n    \"NFO\": [\n      \"{{futureToken}}\"\n    ]\n  }\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "5 Option prices near the market",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('optionTokens')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "const rows = got.fetched || [], q = rows[0] || {};",
+              "console.log('Option quote fields:', Object.keys(q).join(', '));",
+              "pm.test('Several options in one request (' + rows.length + ')', () => pm.expect(rows.length).to.be.above(1));",
+              "pm.test('Has open interest, needed for the Option Chain page', () => pm.expect(rows.some((r) => Number(r.opnInterest || r.openInterest || r.oi) > 0)).to.equal(true));",
+              "pm.test('Has buy and sell prices, needed for the spread check', () => pm.expect(Boolean(q.depth)).to.equal(true));",
+              "pm.test('Has volume', () => pm.expect(rows.some((r) => Number(r.tradeVolume || r.volume) > 0)).to.equal(true));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/instruments/quote",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "instruments",
+            "quote"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mode\": \"FULL\",\n  \"exchangeTokens\": { \"NFO\": {{optionTokens}} }\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "6 One-minute candles",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('futureToken')) throw new Error('Run the requests above this one first.');",
+              "const day = (n) => new Date(Date.now() + 19800000 - n * 86400000).toISOString().slice(0, 10);",
+              "pm.collectionVariables.set('candlesFrom', day(5) + ' 09:15');",
+              "pm.collectionVariables.set('candlesTo', day(0) + ' 15:30');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "const candles = got.candles || (Array.isArray(answer.data) ? answer.data : []);",
+              "console.log('First candle:', JSON.stringify(candles[0]));",
+              "pm.test('One-minute candles (' + candles.length + ')', () => pm.expect(candles.length).to.be.above(300));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/instruments/historical",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "instruments",
+            "historical"
+          ]
+        },
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"exchange\": \"NFO\",\n  \"symboltoken\": \"{{futureToken}}\",\n  \"interval\": \"ONE_MINUTE\",\n  \"fromdate\": \"{{candlesFrom}}\",\n  \"todate\": \"{{candlesTo}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "7 Money in the account",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('jwtToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/user/fundsummary",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "user",
+            "fundsummary"
+          ]
+        },
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "8 Positions",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('jwtToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/portfolio/positions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "portfolio",
+            "positions"
+          ]
+        },
+        "description": ""
+      },
+      "response": []
+    },
+    {
+      "name": "9 Log out",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get('jwtToken')) throw new Error('Run the requests above this one first.');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const answer = (() => { try { return pm.response.json(); } catch (e) { return {}; } })();",
+              "const said = answer.message || ('HTTP ' + pm.response.code);",
+              "pm.test('Accepted. It said: ' + said, () => pm.expect(String(answer.status)).to.be.oneOf(['true', 'success']));",
+              "const got = answer.data || {};",
+              "for (const v of ['jwtToken', 'refreshToken']) pm.collectionVariables.set(v, '');"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Mirae-Version",
+            "value": "1"
+          },
+          {
+            "key": "X-PrivateKey",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwtToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/openapi/typeb/logout",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "openapi",
+            "typeb",
+            "logout"
+          ]
+        },
+        "description": ""
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "jwtToken",
+      "value": ""
+    },
+    {
+      "key": "futureToken",
+      "value": ""
+    },
+    {
+      "key": "nearOptions",
+      "value": ""
+    },
+    {
+      "key": "optionTokens",
+      "value": ""
+    },
+    {
+      "key": "candlesFrom",
+      "value": ""
+    },
+    {
+      "key": "candlesTo",
+      "value": ""
+    }
+  ]
+}
