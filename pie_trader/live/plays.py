@@ -15,7 +15,7 @@ from ..auto.candles import Candle
 LOTS = {3: 3, 6: 6, 10: 10}  # the fewest lots of each play; which ones a client may trade is the Risk Engine's decision
 
 PLAYS = {
-    3: ((1, 0, 0), (2, 2 / 3, 0), (3, 1, None)),                  # 3 lots: 2 at 1:2, 1 at 1:3
+    3: ((1, 0, 0), (2, 1 / 3, 0), (3, 1, None)),                  # 3 lots: 1 at 1:2, 2 at 1:3
     6: ((1, 0, 0), (3, 1 / 2, 0), (5, 1 / 3, 0), (6, 1, None)),   # 6 lots: 3 at 1:3, 2 at 1:5, 1 at 1:6
     10: ((1, 0, 0), (3, 0.3, 0), (5, 0.5, 0), (8, 0.1, 0), (10, 1, None)),  # 10 lots: 3 at 1:3, 5 at 1:5, 1 at 1:8, 1 at 1:10
 }

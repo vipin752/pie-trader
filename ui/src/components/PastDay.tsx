@@ -5,9 +5,9 @@ import { pieApi, type PastDay as Day, type PastTrade } from '../services/pieApiC
 const money = (n: number) => `${n < 0 ? '−' : n > 0 ? '+' : ''}₹${Math.abs(n).toLocaleString('en-IN')}`;
 const price = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const time = (iso: string) => iso.slice(11, 16);
-const tone = (n: number) => (n > 0 ? 'text-emerald-700 dark:text-emerald-300' : n < 0 ? 'text-rose-700 dark:text-rose-300' : '');
-const SIDE = { CE: 'up, so calls only', PE: 'down, so puts only' };
-const FIELD = 'block mt-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2 text-sm';
+const tone = (n: number) => (n > 0 ? 'text-up' : n < 0 ? 'text-down' : '');
+const SIDE = { CE: 'up, so only calls are looked at', PE: 'down, so only puts are looked at' };
+const FIELD = 'block mt-1 rounded-lg border border-edge bg-transparent px-3 py-2 text-sm';
 
 /** Pick a past day, and a strike if you like: what PIE Trader would have bought, and how it would have ended. */
 export const PastDay: React.FC = () => {
@@ -32,10 +32,10 @@ export const PastDay: React.FC = () => {
   };
 
   return (
-    <section aria-labelledby="past-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
+    <section aria-labelledby="past-title" className="card p-4 sm:p-5 space-y-4">
       <div>
-        <h2 id="past-title" className="font-display text-lg font-bold">Check a past day</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
+        <h2 id="past-title" className="text-base font-bold">Check a past day</h2>
+        <p className="text-sm text-soft">
           See what PIE Trader’s rules would have bought on that day, and whether it made or lost money.
         </p>
       </div>
@@ -47,9 +47,9 @@ export const PastDay: React.FC = () => {
         <label className="text-sm">Type
           <select value={type} onChange={(e) => setType(e.target.value as 'CE' | 'PE')} className={FIELD}><option value="CE">Call (CE)</option><option value="PE">Put (PE)</option></select>
         </label>
-        <button type="submit" disabled={busy} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{busy ? 'Checking…' : 'Check this day'}</button>
+        <button type="submit" disabled={busy} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{busy ? 'Checking…' : 'Check this day'}</button>
       </form>
-      {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
+      {error && <p role="alert" className="text-sm text-down">{error}</p>}
       {result && <Result d={result} />}
     </section>
   );
@@ -76,7 +76,7 @@ export const Result: React.FC<{ d: Day }> = ({ d }) => {
         </div>
       )}
       {d.strike && <Strike s={d.strike} trades={taken} />}
-      <p className="text-xs text-slate-600 dark:text-slate-300">
+      <p className="text-xs text-soft">
         Education only. The rules see nothing later than each minute, and ₹1 a unit is taken off for charges. One good day does not prove a rule: many days together do.
       </p>
     </div>
@@ -84,7 +84,7 @@ export const Result: React.FC<{ d: Day }> = ({ d }) => {
 };
 
 const Trade: React.FC<{ t: PastTrade; strike?: string }> = ({ t, strike }) => (
-  <article className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2 text-sm">
+  <article className="well p-4 space-y-2 text-sm">
     <h3 className="font-semibold">
       {time(t.at)} · {t.option ? `Buy ${t.option}` : `${t.side === 'CE' ? 'Call' : 'Put'} setup, not traded`}
       {t.trade && <span className={`ml-2 ${tone(t.trade.result)}`}>{money(t.trade.result)}</span>}
@@ -113,11 +113,11 @@ const Strike: React.FC<{ s: NonNullable<Day['strike']>; trades: PastTrade[] }> =
       <div className="h-56" role="img" aria-label={`Price of ${s.option} through the day`}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={s.prices.map(([at, p]) => ({ at: time(at), p }))} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-            <XAxis dataKey="at" minTickGap={50} tick={{ fontSize: 11 }} />
-            <YAxis domain={['auto', 'auto']} width={48} tick={{ fontSize: 11 }} />
-            <Tooltip formatter={(v) => [`₹${v}`, s.option]} />
-            {trades.map((t, i) => <ReferenceLine key={t.at} x={time(t.at)} stroke="#0369a1" strokeDasharray="4 3" label={i ? undefined : { value: 'PIE entry', fontSize: 11, position: 'insideTopLeft' }} />)}
-            <Line dataKey="p" dot={false} stroke="#0f766e" strokeWidth={2} isAnimationActive={false} />
+            <XAxis dataKey="at" minTickGap={50} tick={{ fontSize: 11, fill: 'var(--pie-soft)' }} stroke="var(--pie-line)" />
+            <YAxis domain={['auto', 'auto']} width={48} tick={{ fontSize: 11, fill: 'var(--pie-soft)' }} stroke="var(--pie-line)" />
+            <Tooltip contentStyle={{ background: 'var(--pie-panel)', border: '1px solid var(--pie-line)', borderRadius: 8 }} formatter={(v) => [`₹${v}`, s.option]} />
+            {trades.map((t, i) => <ReferenceLine key={t.at} x={time(t.at)} stroke="var(--pie-warn)" strokeDasharray="4 3" label={i ? undefined : { value: 'PIE entry', fontSize: 11, fill: 'var(--pie-warn)', position: 'insideTopLeft' }} />)}
+            <Line dataKey="p" dot={false} stroke="var(--pie-accent)" strokeWidth={2} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

@@ -10,7 +10,7 @@ const RETURN_MESSAGES: Record<string, { ok: boolean; text: string }> = {
   unavailable: { ok: false, text: 'Angel One connections are not set up on this server yet.' },
 };
 
-const card = 'rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 p-5';
+const card = 'card text-ink p-5';
 
 /** Connect broker accounts, choose which one supplies each index, see prices. */
 export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) => {
@@ -74,53 +74,53 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
     }
   };
 
-  if (!overview) return <p className="text-sm text-slate-500">{error || 'Loading broker accounts...'}</p>;
+  if (!overview) return <p className="text-sm text-soft">{error || 'Loading broker accounts...'}</p>;
 
   return (
     <div className="space-y-5">
       {returned && (
-        <p role="status" className={`text-sm font-semibold ${returned.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+        <p role="status" className={`text-sm font-semibold ${returned.ok ? 'text-up' : 'text-down'}`}>
           {returned.text}
         </p>
       )}
       {error && (
-        <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+        <p role="alert" className="text-sm text-down">
           {error}
         </p>
       )}
       {!allowed && (
-        <p role="note" className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm">
+        <p role="note" className="rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
           PIE Trader is in testing, so connecting a broker account is open to chosen testers only. Ask the owner to allow you. You can look at everything else meanwhile.
         </p>
       )}
-      <p className="text-sm text-slate-600 dark:text-slate-300">
+      <p className="text-sm text-soft">
         Any API fee is charged by your broker and paid by you. Fees were checked in December 2026 and can change.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {overview.providers.map((provider) => (
           <section key={provider.id} className={`${card} flex flex-col gap-3`}>
             <h3 className="font-display font-bold">{provider.name}</h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300">Broker's API fee: {provider.apiFee}</p>
+            <p className="text-xs text-soft">Broker's API fee: {provider.apiFee}</p>
             {provider.status === 'planned' ? (
-              <p className="text-sm text-slate-500 dark:text-slate-400">Planned</p>
+              <p className="text-sm text-soft">Planned</p>
             ) : (
               <>
-                <ul className="text-sm text-slate-600 dark:text-slate-300 list-disc pl-4 flex-1">
+                <ul className="text-sm text-soft list-disc pl-4 flex-1">
                   {provider.can.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
                   <li>PIE Trader does not place orders</li>
                 </ul>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{provider.signIn}</p>
+                <p className="text-xs text-soft leading-relaxed">{provider.signIn}</p>
                 {!allowed ? null : provider.status === 'ready' ? (
                   <a
                     href={`/api/brokers/${provider.id}/connect`}
-                    className="min-h-[44px] px-5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center justify-center"
+                    className="min-h-[44px] px-5 rounded-lg bg-brand hover:bg-brand-strong text-white text-sm font-semibold inline-flex items-center justify-center"
                   >
                     {overview.connections.some((c) => c.provider === provider.id) ? 'Connect again or add another' : `Sign in at ${provider.name}`}
                   </a>
                 ) : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-soft">
                     Not set up on this server yet: it needs ANGEL_PUBLISHER_API_KEY and PIE_VAULT_KEY in ui/.env.
                   </p>
                 )}
@@ -132,12 +132,12 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
       {overview.connections.length > 0 && (
         <section className={`${card} space-y-3`}>
           <h3 className="font-display font-bold">Connected accounts</h3>
-          <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+          <ul className="divide-y divide-line">
             {overview.connections.map((c) => (
               <li key={c.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <span>
                   <strong>{overview.providers.find((p) => p.id === c.provider)?.name}</strong> {c.accountId}
-                  <span className="block text-xs text-slate-500 dark:text-slate-400">
+                  <span className="block text-xs text-soft">
                     {STATUS[c.status]}
                     {c.status !== 'expired' && ` · until ${new Date(c.expiresAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`}
                   </span>
@@ -146,7 +146,7 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
                   type="button"
                   disabled={Boolean(busy)}
                   onClick={() => act(c.id, () => pieApi.disconnectBroker(c.id))}
-                  className="min-h-[44px] px-4 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 rounded-lg border border-edge cursor-pointer disabled:opacity-50"
                 >
                   {busy === c.id ? 'Disconnecting...' : 'Disconnect'}
                 </button>
@@ -160,7 +160,7 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
           <h3 className="font-display font-bold">Live index prices</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
-              <thead className="text-xs text-slate-500 dark:text-slate-400">
+              <thead className="text-xs text-soft">
                 <tr>
                   <th className="py-2 pr-4 font-medium">Index</th>
                   <th className="py-2 pr-4 font-medium">Last price</th>
@@ -170,7 +170,7 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
               </thead>
               <tbody>
                 {market.prices.map((row) => (
-                  <tr key={row.index} className="border-t border-slate-200 dark:border-slate-800">
+                  <tr key={row.index} className="border-t border-line">
                     <td className="py-2 pr-4">{row.index}</td>
                     <td className="py-2 pr-4 font-mono tabular-nums font-semibold">
                       {row.price === null ? 'No price' : row.price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -183,7 +183,7 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
                         aria-label={`Price source for ${row.index}`}
                         value={overview.dataSources[row.index] ?? ''}
                         onChange={(e) => act(row.index, () => pieApi.chooseDataSource(row.index, e.target.value))}
-                        className="min-h-[44px] px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]"
+                        className="min-h-[44px] px-2 rounded-lg border border-edge bg-page"
                       >
                         <option value="" disabled>
                           None
@@ -200,7 +200,7 @@ export const BrokerConnections: React.FC<{ allowed: boolean }> = ({ allowed }) =
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-soft">
             From your own broker account. After market hours this is the closing price.
           </p>
         </section>

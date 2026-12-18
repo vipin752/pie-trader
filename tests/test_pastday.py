@@ -13,7 +13,7 @@ from pie_trader.auto.candles import Candle
 from pie_trader.auto.options import OptionContract, bs_price
 from pie_trader.live import past_prices
 from pie_trader.live.pastday import CHARGES, _hindsight, follow, review
-from pie_trader.live.context import session
+from pie_trader.live.context import Flow, session
 from pie_trader.live.options import OptionCandle
 
 T = dt.datetime(2026, 7, 24, 9, 25)
@@ -27,9 +27,9 @@ def chart(*rows, start=T):
 def test_the_owners_example_200_with_a_20_rupee_stop():
     r = follow(chart((200, 205, 198, 204), (204, 221, 203, 220), (220, 241, 219, 240), (240, 261, 239, 260)), T, 200, 180, 3, 65, set())
     assert (r["cost"], r["risk"]) == (39000, 3900)
-    assert r["result"] == 130 * 40 + 65 * 60 - 195 * CHARGES and r["hit"]
+    assert r["result"] == 65 * 40 + 130 * 60 - 195 * CHARGES and r["hit"]
     assert [s["price"] for s in r["steps"]] == [200, 220, 240, 260]
-    assert "Sell 2 lots" in r["steps"][2]["what"] and "last 1 lot" in r["steps"][3]["what"]
+    assert "Sell 1 lot," in r["steps"][2]["what"] and "last 2 lots" in r["steps"][3]["what"]
 
 
 def test_losses_gaps_and_the_end_of_the_day():
@@ -89,9 +89,16 @@ class Memory:
 
 @pytest.fixture(scope="module")
 def checked():
-    cs = minutes(90, 4)
-    days = sorted({c.ts.date() for c in cs})[45:]
-    return cs, {d: review(Memory(cs), "NIFTY", d) for d in days}
+    """Random prices rarely move one way by day, week and month. Here the majority decides, so that there are trades
+    to check the other rules with; test_live.py checks that all three must agree."""
+    def majority(self, side):
+        votes = sum(1 if b == side else -1 for b in self.bias.values() if b)
+        return None if votes == 0 else votes > 0
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Flow, "supports", majority)
+        cs = minutes(90, 4)
+        days = sorted({c.ts.date() for c in cs})[45:]
+        yield cs, {d: review(Memory(cs), "NIFTY", d) for d in days}
 
 
 def test_every_past_trade_follows_the_rules(checked):

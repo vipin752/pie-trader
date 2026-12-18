@@ -66,6 +66,11 @@ class RiskEngineIT {
             inr(50), inr(50 - stop), inr(50 + target), at.toLocalDate().plusDays(5), at);
     }
 
+    private static TradeCandidate on(String index, String client, LocalDateTime at) {
+        var c = good(client, at);
+        return new TradeCandidate(c.tradeId(), client, index, c.symbol(), c.qty(), c.lotSize(), c.entryPremium(), c.stopPremium(), c.targetPremium(), c.expiry(), at);
+    }
+
     private static TradeCandidate good(String client, LocalDateTime at) { return trade(client, 6, 5, 15, at); } // loses ₹1,950
 
     private void refused(TradeCandidate c, String reason) {
@@ -199,11 +204,22 @@ class RiskEngineIT {
     @Test
     void entries_only_while_the_sessions_run() {
         var day = TEN.toLocalDate(); // a Wednesday
-        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 19, 59), day.atTime(15, 0), day.atTime(15, 9), day.atTime(2, 0),
-            day.plusDays(3).atTime(10, 0), day.plusDays(4).atTime(10, 0)})
-            refused(good(client(200_000), at), "New trades only Monday to Friday, from 09:20 to 15:00");
-        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 20), day.atTime(14, 59, 59), day.plusDays(5).atTime(10, 0)})
+        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 19, 59), day.atTime(10, 30), day.atTime(11, 29), day.atTime(13, 0), day.atTime(13, 29),
+            day.atTime(15, 0), day.atTime(15, 9), day.atTime(2, 0), day.plusDays(3).atTime(10, 0), day.plusDays(4).atTime(10, 0)})
+            refused(good(client(200_000), at), "in the sessions 09:20 to 10:30, 11:30 to 13:00, 13:30 to 15:00");
+        for (LocalDateTime at : new LocalDateTime[]{day.atTime(9, 20), day.atTime(10, 29, 59), day.atTime(11, 30), day.atTime(13, 30), day.atTime(14, 59, 59), day.plusDays(5).atTime(10, 0)})
             assertThat(engine.approve(good(client(200_000), at)).allowed()).as(at.toString()).isTrue();
+    }
+
+    @Test
+    void one_trade_per_index_in_a_session_even_after_it_closed() {
+        String id = client(1_000_000);
+        var first = good(id, TEN);
+        assertThat(engine.approve(first).allowed()).isTrue();
+        engine.close(first.tradeId(), inr(500), TEN.plusMinutes(5));
+        refused(good(id, TEN.plusMinutes(10)), "This session already had its NIFTY trade");
+        assertThat(engine.approve(on("BANKNIFTY", id, TEN.plusMinutes(10))).allowed()).isTrue();
+        assertThat(engine.approve(good(id, TEN.plusHours(2))).allowed()).as("the next session").isTrue();
     }
 
     @Test
@@ -228,8 +244,8 @@ class RiskEngineIT {
         String id = client(40_000); // 4,000 a day
         var first = good(id, TEN);
         assertThat(engine.approve(first).allowed()).isTrue();
-        assertThat(engine.approve(good(id, TEN)).allowed()).isTrue();
-        refused(good(id, TEN), "only ₹100 of today's ₹4000");
+        assertThat(engine.approve(on("FINNIFTY", id, TEN)).allowed()).isTrue();
+        refused(on("SENSEX", id, TEN), "only ₹100 of today's ₹4000");
 
         engine.close(first.tradeId(), inr(-4_100), TEN.plusMinutes(5)); // slipped past its stop
         var other = new TradeCandidate(UUID.randomUUID().toString(), id, "BANKNIFTY", "55000 PE", 6 * 30, 30,
@@ -251,24 +267,24 @@ class RiskEngineIT {
     void two_losses_or_three_trades_end_the_day_and_tomorrow_starts_fresh() {
         String id = client(1_000_000);
         for (int i = 0; i < 2; i++) {
-            var c = good(id, TEN.plusHours(i));
+            var c = good(id, TEN.plusHours(2 * i));
             assertThat(engine.approve(c).allowed()).isTrue();
-            engine.close(c.tradeId(), inr(-500), TEN.plusHours(i).plusMinutes(10));
+            engine.close(c.tradeId(), inr(-500), TEN.plusHours(2 * i).plusMinutes(10));
             if (i == 0) refused(good(id, TEN.plusMinutes(20)), "5 min left");
         }
         var unfilled = good(client(200_000), TEN);
         engine.approve(unfilled);
         engine.close(unfilled.tradeId(), BigDecimal.ZERO, TEN);
-        refused(good(id, TEN.plusHours(3)), "2 losses in a row");
-        var today = engine.today(id, TEN.plusMinutes(75)).orElseThrow();
+        refused(good(id, TEN.plusHours(4)), "2 losses in a row");
+        var today = engine.today(id, TEN.plusMinutes(135)).orElseThrow();
         assertThat(today.realisedInr()).isEqualByComparingTo("-1000");
         assertThat(today.coolingDownMinutes()).containsExactly(java.util.Map.entry("NIFTY", 10L));
         assertThat(engine.today("nobody", TEN)).isEmpty();
         LocalDateTime tomorrow = TEN.plusDays(1);
         for (int i = 0; i < 3; i++) {
-            var c = good(id, tomorrow.plusHours(i));
+            var c = good(id, tomorrow.plusHours(2 * i));
             assertThat(engine.approve(c).allowed()).isTrue();
-            engine.close(c.tradeId(), inr(100), tomorrow.plusHours(i).plusMinutes(10));
+            engine.close(c.tradeId(), inr(100), tomorrow.plusHours(2 * i).plusMinutes(10));
         }
         refused(good(id, tomorrow.plusHours(4)), "3 trades already");
     }
@@ -289,7 +305,7 @@ class RiskEngineIT {
         String id = client(40_000); // room for two trades of 1,950
         try (var pool = Executors.newFixedThreadPool(8)) {
             var results = pool.invokeAll(IntStream.range(0, 8)
-                .<Callable<RiskDecision>>mapToObj(i -> () -> engine.approve(good(id, TEN))).toList());
+                .<Callable<RiskDecision>>mapToObj(i -> () -> engine.approve(on("INDEX" + i, id, TEN))).toList());
             long passed = 0;
             for (var r : results) if (r.get().allowed()) passed++;
             assertThat(passed).isEqualTo(2);

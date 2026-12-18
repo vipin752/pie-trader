@@ -1,5 +1,6 @@
 import React from 'react';
-import type { PlayCard, TodaysPlays } from '../services/pieApiClient';
+import type { Desk, PlayCard, TodaysPlays } from '../services/pieApiClient';
+import { Card as Box, Chip, Stat } from './Look';
 
 const EVIDENCE: [string, string][] = [
   ['order_block_15m', '15-minute order block'],
@@ -19,49 +20,46 @@ const BIAS: Record<string, string> = { CE: 'up', PE: 'down' };
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const time = (iso: string) => iso.slice(11, 16);
 
-/** Today's setups from the chart engine, and how often each play worked before. */
-export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string; waiting: string }> = ({ today, error, waiting }) => {
-  return (
-    <section aria-labelledby="plays-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
-      <div>
-        <h2 id="plays-title" className="font-display text-lg font-bold">Today’s NIFTY 50 plays</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          From live charts. Only you can see this, because the prices come from your own Angel One account.
-        </p>
+/** Today's setups from the chart engine, newest first as the engine gives them. */
+export const PlayCards: React.FC<{ today: TodaysPlays | null; error: string; waiting: string; open: Desk['positions'] }> = ({ today, error, waiting, open }) => (
+  <section aria-label="Today’s NIFTY 50 plays" className="space-y-4 text-sm">
+    {error && <p role="alert" className="text-down">{error}</p>}
+    {!error && !today && <p>Loading…</p>}
+    {today && today.cards.length === 0 && (
+      <div className="card space-y-1 p-5">
+        <p className="text-base font-bold">{today.last_candle ? 'Wait: no setup yet today' : 'Wait: no prices yet'}</p>
+        <p>{today.last_candle ? 'PIE Trader takes a trade only when every rule is met.' : waiting}</p>
       </div>
-      {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
-      {!error && !today && <p className="text-sm">Loading…</p>}
-      {today && today.cards.length === 0 && (
-        <p className="text-sm">
-          {today.last_candle ? 'No setup yet today. PIE Trader takes a trade only when every rule is met.' : waiting}
-        </p>
-      )}
-      {today?.cards.map((c) => <Card key={c.id} c={c} />)}
-      {today?.past && today.past.length > 0 && (
-        <div className="space-y-1 text-sm">
-          <h3 className="font-semibold">Last setups in the past prices</h3>
-          <p className="text-slate-600 dark:text-slate-300">What the same rules found, measured on the index chart. These were not traded.</p>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left tabular-nums">
-              <thead className="text-slate-600 dark:text-slate-300"><tr>{['Found', 'Side', 'NIFTY entry', 'Stop', 'Score', 'Best play'].map((h) => <th key={h} className="py-1 pr-4 font-medium">{h}</th>)}</tr></thead>
-              <tbody>
-                {today.past.map((s) => (
-                  <tr key={s.id} className="border-t border-slate-200 dark:border-slate-800">
-                    <td className="py-2 pr-4">{new Date(s.found_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, {time(s.found_at)}</td>
-                    <td className="pr-4">{s.side === 'CE' ? 'Call' : 'Put'}</td>
-                    <td className="pr-4">{rupees(s.entry).slice(1)}</td><td className="pr-4">{rupees(s.stop).slice(1)}</td><td className="pr-4">{s.score}</td>
-                    <td>{ending(s)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-      {today && <p className="text-xs text-slate-600 dark:text-slate-300">Past setups measured: {today.history}</p>}
-    </section>
-  );
-};
+    )}
+    {today?.cards.map((c) => <Card key={c.id} c={c} filled={open.some((p) => p.symbol === today.symbol && p.option === c.card.option && c.card.traded)} />)}
+  </section>
+);
+
+/** What the same rules found in the past prices. */
+export const PastSetups: React.FC<{ today: TodaysPlays | null; error: string }> = ({ today, error }) => (
+  <Box id="setups-title" title="Last setups in the past prices">
+    <p className="text-soft">What the same rules found, measured on the index chart. These were not traded.{today && ` Setups measured: ${today.history}.`}</p>
+    {error && <p role="alert" className="text-down">{error}</p>}
+    {!today?.past?.length && !error && <p>{today ? 'None yet. They appear once the past prices are loaded.' : 'Loading…'}</p>}
+    {today?.past && today.past.length > 0 && (
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-left tabular-nums">
+          <thead className="text-xs text-soft"><tr>{['Found', 'Side', 'NIFTY entry', 'Stop', 'Score', 'Best play'].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
+          <tbody>
+            {today.past.map((s) => (
+              <tr key={s.id} className="border-t border-line">
+                <td className="py-2.5 pr-4">{new Date(s.found_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, {time(s.found_at)}</td>
+                <td className="pr-4">{s.side === 'CE' ? 'Call' : 'Put'}</td>
+                <td className="pr-4">{rupees(s.entry).slice(1)}</td><td className="pr-4">{rupees(s.stop).slice(1)}</td><td className="pr-4">{s.score}</td>
+                <td>{ending(s)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </Box>
+);
 
 function ending({ plays, outcome }: NonNullable<TodaysPlays['past']>[number]): string {
   const hit = plays.filter((n) => outcome[n]?.hit).at(-1);
@@ -69,29 +67,38 @@ function ending({ plays, outcome }: NonNullable<TodaysPlays['past']>[number]): s
   return hit ? `1:${hit} reached` : r > 0 ? `ended early, +${r}R` : r < 0 ? `stopped, ${r}R` : 'ended at the buying price';
 }
 
-const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
+const Card: React.FC<{ c: PlayCard; filled: boolean }> = ({ c, filled }) => {
   const { card, detail } = c;
   const past = card.probability;
+  const known = EVIDENCE.filter(([key]) => detail.evidence[key] != null).length;
+  const over = new Date(card.valid_until).getTime() < Date.now();
   return (
-    <article className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-semibold">
-          {time(c.found_at)} · {card.option ? `Buy ${card.option}` : `${c.side === 'CE' ? 'Call' : 'Put'} setup`}
-        </h3>
-        <span className="text-sm">Evidence score {c.score}/100</span>
+    <article className="card space-y-4 p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Chip tone={c.side === 'CE' ? 'up' : 'down'}>{c.side === 'CE' ? '▲ Bullish' : '▼ Bearish'}</Chip>
+            {card.play && <Chip tone="accent">1:{card.play} plan</Chip>}
+            <Chip tone={filled ? 'up' : !card.traded ? 'soft' : over ? 'warn' : 'accent'}>{filled ? 'Filled on paper' : !card.traded ? 'Rejected' : over ? `Expired at ${time(card.valid_until)}` : `Candidate until ${time(card.valid_until)}`}</Chip>
+          </div>
+          <h3 className="text-lg font-bold">{card.option ? `NIFTY ${card.option}` : `NIFTY ${c.side === 'CE' ? 'call' : 'put'} setup`}</h3>
+          <p className="text-xs text-soft">Found at {time(c.found_at)}</p>
+        </div>
+        <dl className="sm:text-right"><Stat label="Evidence score" note={detail.coverage != null ? `${detail.coverage}% of the evidence known` : `${known} of ${EVIDENCE.length} checks known`}>{c.score}/100</Stat></dl>
       </div>
-      {card.traded && card.entry && card.stop ? (
-        <p className="text-sm">
-          Entry {rupees(card.entry)} · Stop {rupees(card.stop)} · Valid until {time(card.valid_until)} · Plan sent for <strong>1:{card.play}</strong>
-        </p>
-      ) : (
-        <p className="text-sm">Not traded: {card.reason}</p>
+      {!card.traded && <p>Why not: {card.reason}</p>}
+      {card.entry && card.stop && (
+        <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 sm:grid-cols-5">
+          <Stat label="Entry">{rupees(card.entry)}</Stat><Stat label="Stop" tone="text-down">{rupees(card.stop)}</Stat>
+          {Object.entries(card.targets ?? {}).map(([n, at]) => <Stat key={n} label={`Target 1:${n}`} tone="text-up">{rupees(at)}</Stat>)}
+        </dl>
       )}
       {card.option_detail?.delta != null && (
-        <p className="text-xs">
-          Delta {card.option_detail.delta} · gamma {card.option_detail.gamma} · time costs ₹{Math.abs(card.option_detail.theta_hour ?? 0)} an hour · IV {card.option_detail.iv}%
-          {card.option_detail.pcr != null && ` · put to call ratio ${card.option_detail.pcr} · writers moved ${Math.abs(card.option_detail.writers ?? 0)}% towards ${(card.option_detail.writers ?? 0) > 0 ? 'calls' : 'puts'}`}
-        </p>
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <Stat label="Delta">{card.option_detail.delta}</Stat><Stat label="Gamma">{card.option_detail.gamma ?? '–'}</Stat>
+          <Stat label="Time costs, an hour">₹{Math.abs(card.option_detail.theta_hour ?? 0)}</Stat><Stat label="IV">{card.option_detail.iv}%</Stat>
+          <Stat label="Put to call ratio" note={card.option_detail.writers != null ? `writers ${Math.abs(card.option_detail.writers)}% towards ${card.option_detail.writers > 0 ? 'calls' : 'puts'}` : 'writers not known'}>{card.option_detail.pcr ?? 'Not known'}</Stat>
+        </dl>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[3, 6, 10].map((n) => {
@@ -99,7 +106,7 @@ const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
           const p = past.plays[n];
           const result = c.outcome?.[n];
           return (
-            <div key={n} className={`rounded-lg border p-3 text-sm space-y-1 ${n === card.play ? 'border-sky-500' : 'border-slate-200 dark:border-slate-700'}`}>
+            <div key={n} className={`well space-y-1 p-3 ${n === card.play ? '!border-accent' : ''}`}>
               <div className="font-semibold">1:{n}{card.targets?.[n] ? ` · target ${rupees(card.targets[n])}` : ''}</div>
               {n > 3 && <div className="text-xs">{n === 6 ? '6 lots, from ₹2 lakh approved' : `10 lots, from ₹${card.expiry_day ? 2 : 3} lakh approved`}</div>}
               {!offered ? (
@@ -124,10 +131,10 @@ const Card: React.FC<{ c: PlayCard }> = ({ c }) => {
           {detail.context.vix == null ? 'not known' : `${detail.context.vix.toFixed(2)} (${detail.context.mood})`}
         </p>
       )}
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      <ul className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
         {EVIDENCE.map(([key, label]) => {
           const v = detail.evidence[key];
-          return <li key={key}>{v === true ? '✓' : v === false ? '✗' : '–'} {label}{v == null ? ' (not known)' : ''}</li>;
+          return <li key={key}><span className={`mr-1.5 font-bold ${v === true ? 'text-up' : v === false ? 'text-down' : 'text-soft'}`}>{v === true ? '✓' : v === false ? '✗' : '–'}</span>{label}{v == null ? ' (not known)' : ''}</li>;
         })}
       </ul>
     </article>

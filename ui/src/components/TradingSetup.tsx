@@ -5,8 +5,8 @@ import { Dialog } from './Dialog';
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 const choice = (active: boolean) =>
-  `min-h-[44px] rounded-lg border px-4 py-2 text-sm cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sky-500 ${
-    active ? 'border-sky-500 bg-sky-500/10' : 'border-slate-300 dark:border-slate-600'
+  `min-h-[44px] rounded-lg border px-4 py-2 text-sm cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${
+    active ? 'border-accent bg-accent/10' : 'border-edge'
   }`;
 const STYLES: { value: TradingSetupInput['tradingStyle']; name: string; note: string }[] = [
   { value: 'SCALP', name: 'Scalping', note: 'Every trade aims for 1:3 and ends there. No trades on expiry day.' },
@@ -77,7 +77,7 @@ export const TradingSetup: React.FC<{ onSaved: () => Promise<void> | void }> = (
           <input
             type="number" inputMode="numeric" required min={MIN_APPROVED_INR} max={MAX_APPROVED_INR} step={1} value={amount}
             onChange={(e) => { setAmount(e.target.value); setApprove(false); }}
-            className="mt-1 block w-full min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 font-normal"
+            className="mt-1 block w-full min-h-[44px] rounded-lg border border-edge bg-transparent px-3 font-normal"
           />
         </label>
         {amountOk && <p>Trading stops for the day at a loss of <strong>{rupees(dailyLossLimitInr(inr))}</strong>.</p>}
@@ -94,7 +94,7 @@ export const TradingSetup: React.FC<{ onSaved: () => Promise<void> | void }> = (
           <label key={s.value} className={`block ${choice(style === s.value)}`}>
             <input type="radio" name="style" className="sr-only" checked={style === s.value} onChange={() => setStyle(s.value)} />
             <span className="font-medium">{s.name}</span>
-            <span className="block text-slate-600 dark:text-slate-300">{s.note}</span>
+            <span className="block text-soft">{s.note}</span>
           </label>
         ))}
       </fieldset>
@@ -109,9 +109,9 @@ export const TradingSetup: React.FC<{ onSaved: () => Promise<void> | void }> = (
           ))}
         </div>
       </fieldset>
-      {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
-      {note && <p role="status" className="text-emerald-700 dark:text-emerald-300">{note}</p>}
-      <button type="submit" disabled={busy} className="min-h-[44px] rounded-lg bg-sky-700 px-5 font-semibold text-white cursor-pointer disabled:opacity-60">
+      {error && <p role="alert" className="text-down">{error}</p>}
+      {note && <p role="status" className="text-up">{note}</p>}
+      <button type="submit" disabled={busy} className="min-h-[44px] rounded-lg bg-brand px-5 font-semibold text-white cursor-pointer disabled:opacity-60">
         {busy ? 'Saving…' : 'Save'}
       </button>
     </form>
@@ -120,7 +120,7 @@ export const TradingSetup: React.FC<{ onSaved: () => Promise<void> | void }> = (
 
 export const TradingSetupDialog: React.FC<{ onSaved: () => Promise<void> | void; onClose: () => void }> = ({ onSaved, onClose }) => (
   <Dialog title="Set your trading limits" onClose={onClose}>
-    <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">Your broker is connected. PIE Trader takes no trade until you choose these.</p>
+    <p className="mb-4 text-sm text-soft">Your broker is connected. PIE Trader takes no trade until you choose these.</p>
     <TradingSetup onSaved={onSaved} />
   </Dialog>
 );

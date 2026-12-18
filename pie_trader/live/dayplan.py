@@ -1,11 +1,12 @@
 """Which way today is for, before any entry is looked for.
 
-1. The bias of the last finished day, week and month.
+1. The bias of the last finished day, week and month. All three must agree.
 2. Where the market opened: above the last 15-minute higher high of the earlier
    days, or above yesterday's high, is for calls; below the lower low or
    yesterday's low is for puts.
-Both must agree, or one of them must have no opinion. That 15-minute level is
-also where the strike comes from.
+The opening must not point the other way; opening between the levels is no
+opinion, and the bias then decides. That 15-minute level is also where the
+strike comes from.
 """
 from __future__ import annotations
 
@@ -61,18 +62,14 @@ class DayPlan:
 
     def side(self) -> str | None:
         """CE, PE, or None: no clear direction, so no trade."""
-        votes = self.flow.supports("CE")
-        bias = None if votes is None else "CE" if votes else "PE"
-        opening = self.opening()
-        if bias and opening and bias != opening:
-            return None
-        return bias or opening
+        bias = "CE" if self.flow.supports("CE") else "PE" if self.flow.supports("PE") else None
+        return bias if self.opening() in (None, bias) else None
 
     def view(self) -> dict:
         """Today's side and the reasons for it, for the dashboard."""
         opening, side = self.opening(), self.side()
         return {"day": self.day.isoformat() if self.day else None, "side": side, "bias": dict(self.flow.bias), "opening": opening,
-                "agree": not (side is None and opening is not None and any(self.flow.bias.values())),
+                "agree": side is not None or not (self.flow.supports("CE") or self.flow.supports("PE")),
                 "level": self.strike_level(side) if side else None, "higher_high": self.higher_high, "lower_low": self.lower_low,
                 "yesterday": {"high": self.before[0], "low": self.before[1]} if self.before else None,
                 "today": {"open": self.open, "high": self.box[0], "low": self.box[1]} if self.box else None, "quiet": self.quiet}

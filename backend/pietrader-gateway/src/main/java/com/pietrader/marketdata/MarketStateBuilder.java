@@ -110,6 +110,13 @@ public class MarketStateBuilder {
 		.max(Comparator.comparingLong(t -> (long) t.get("receivedAt"))).map(t -> toDouble(t.get("ltp"))).orElse(0.0);
     }
 
+    /** The exchange's time of the index's newest price; null before the first. */
+    public Long lastPriceAt(String symbol) {
+	return tickCache.getOrDefault(symbol, Map.of()).values().stream()
+		.filter(t -> "SPOT".equals(t.get("optionType")) && t.get("timestamp") instanceof Number)
+		.map(t -> ((Number) t.get("timestamp")).longValue()).max(Comparator.naturalOrder()).orElse(null);
+    }
+
     private static final long MAX_PRICE_AGE_MS = 10_000;
 
     /** Empty unless the broker sent a price in the last 10 seconds. With no expiry given, the nearest after today wins. */

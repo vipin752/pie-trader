@@ -62,11 +62,11 @@ export const OtpDialog: React.FC<{
             {late ? 'This code no longer works. Close this and start again.' : `This code works for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.`}
           </p>
         )}
-        {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
+        {error && <p role="alert" className="text-down">{error}</p>}
         <button
           type="submit"
           disabled={busy || late || code.length !== 6}
-          className="w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-default"
+          className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-strong text-white font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-default"
         >
           {busy ? 'Checking…' : action}
         </button>

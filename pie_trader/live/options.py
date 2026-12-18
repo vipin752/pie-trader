@@ -147,7 +147,7 @@ class OptionBook:
         return None, first or "No live option price."
 
     def _pick(self, setup, now, listed: dict, seen: Writers | None, today: bool) -> tuple[Pick | None, str]:
-        why = writers_refuse(seen, setup.side, today)
+        why = writers_refuse(seen, setup.side)
         if why:
             return None, why
         reason = ""
@@ -193,10 +193,10 @@ class OptionBook:
         return pick, ""
 
 
-def writers_refuse(seen: Writers | None, side: str, expiry_day: bool) -> str:
-    """Empty when the trade may go ahead. Unknown open interest is allowed, except on expiry day."""
+def writers_refuse(seen: Writers | None, side: str) -> str:
+    """Empty when the trade may go ahead. Not knowing what writers do is no reason to trade."""
     if seen is None:
-        return "Open interest is not known, and an expiry-day trade needs it." if expiry_day else ""
+        return "It is not known what option writers are doing, so there is no trade."
     return "" if seen.support(side) else "Option writers are not moving our way."
 
 

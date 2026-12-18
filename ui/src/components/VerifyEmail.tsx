@@ -59,11 +59,11 @@ export const VerifyEmail: React.FC<{ initial: VerificationState; onVerified: () 
     });
 
   return (
-    <form onSubmit={verify} className="space-y-4 text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+    <form onSubmit={verify} className="space-y-4 text-sm text-soft leading-relaxed">
       <p>
         We sent a 6-digit code to <strong className="break-all">{state.email}</strong>. If you do not see it, look in your spam folder.
       </p>
-      <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 space-y-1.5">
+      <label className="block text-xs font-medium text-soft space-y-1.5">
         <span>Code from the email</span>
         <input
           value={code}
@@ -81,19 +81,19 @@ export const VerifyEmail: React.FC<{ initial: VerificationState; onVerified: () 
         {expiresIn > 0 ? `This code works for ${clock(expiresIn)}.` : 'This code no longer works. Ask for a new one.'}
       </p>
       {error && (
-        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+        <p role="alert" className="text-xs text-down font-medium">
           {error}
         </p>
       )}
       {notice && (
-        <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+        <p role="status" className="text-xs text-up font-medium">
           {notice}
         </p>
       )}
       <button
         type="submit"
         disabled={busy || code.length !== 6 || expiresIn === 0}
-        className="w-full min-h-[48px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer disabled:opacity-60 disabled:cursor-default"
+        className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-strong text-white font-semibold text-sm cursor-pointer disabled:opacity-60 disabled:cursor-default"
       >
         Verify email
       </button>
@@ -101,11 +101,11 @@ export const VerifyEmail: React.FC<{ initial: VerificationState; onVerified: () 
         type="button"
         onClick={resend}
         disabled={busy || resendIn > 0}
-        className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-default"
+        className="w-full min-h-[44px] rounded-xl border border-edge font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-default"
       >
         {resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}
       </button>
-      <p className="text-xs text-slate-500 dark:text-slate-400">
+      <p className="text-xs text-soft">
         Three wrong codes cancel the code. An account that is not verified within 24 hours is suspended.
       </p>
       <button type="button" onClick={onStartAgain} className="min-h-[44px] text-xs underline cursor-pointer">

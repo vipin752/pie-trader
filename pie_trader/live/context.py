@@ -48,8 +48,9 @@ class Flow:
                 self._last[name] = done
 
     def supports(self, side: str) -> bool | None:
-        votes = sum(1 if b == side else -1 for b in self.bias.values() if b)
-        return None if votes == 0 else votes > 0
+        """Only when all three agree. None: one of them has no clear direction yet."""
+        seen = list(self.bias.values())
+        return None if None in seen and len({b for b in seen if b}) < 2 else all(b == side for b in seen)
 
 
 class Today:

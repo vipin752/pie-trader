@@ -1,79 +1,66 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The one place for PIE Trader's colours. Pages use the names: bg-panel, text-soft, text-up… */
+@theme inline {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-page: var(--pie-page);
+  --color-rail: var(--pie-rail);
+  --color-panel: var(--pie-panel);
+  --color-raised: var(--pie-raised);
+  --color-field: var(--pie-field);
+  --color-line: var(--pie-line);
+  --color-edge: var(--pie-edge);
+  --color-ink: var(--pie-ink);
+  --color-soft: var(--pie-soft);
+  --color-accent: var(--pie-accent);
+  --color-brand: var(--pie-brand);
+  --color-brand-strong: var(--pie-brand-strong);
+  --color-up: var(--pie-up);
+  --color-down: var(--pie-down);
+  --color-warn: var(--pie-warn);
+}
+
 @layer base {
-  /* PIE Trader design system: values mirror design/tokens.json and
-     design/pie.css exactly, so this app and every other PIE Trader surface
-     share one brand. The pie-prefixed names below are kept so existing
-     classes (text-pie-profit etc.) still work; the rest use the same
-     variable names design/pie.css uses, for any component that wants
-     them directly. */
   :root {
-    --font-display: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-    --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-
-    --pie-profit: #2a78d6;
-    --pie-loss: #e34948;
-    --pie-verified: #0ca30c;
-
-    --surface-0: #f6f5f2; --surface-1: #fcfcfb; --surface-2: #f0efec; --border: #e2e0da;
-    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #7a7973;
-    --accent: #2a78d6; --accent-ink: #1c5cab;
-    --profit: #2a78d6; --profit-ink: #1c5cab; --loss: #e34948; --loss-ink: #b42828; --neutral: #f0efec;
-    --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+    color-scheme: light;
+    --pie-page: #edf2f8; --pie-rail: #ffffff; --pie-panel: #ffffff; --pie-raised: #e6eef7; --pie-field: #ffffff;
+    --pie-line: #d2dde9; --pie-edge: #8fa3b8; --pie-ink: #0a1a2c; --pie-soft: #43576c;
+    --pie-accent: #0369a1; --pie-brand: #0970b8; --pie-brand-strong: #075a95;
+    --pie-up: #067647; --pie-down: #b42334; --pie-warn: #855300;
   }
-
   .dark {
-    --pie-profit: #3987e5;
-    --pie-loss: #e66767;
-    --pie-verified: #0ca30c;
-
-    --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #262624; --border: #33332f;
-    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86;
-    --accent: #3987e5; --accent-ink: #86b6ef;
-    --profit: #3987e5; --profit-ink: #86b6ef; --loss: #e66767; --loss-ink: #f09a9a; --neutral: #383835;
+    color-scheme: dark;
+    --pie-page: #040c18; --pie-rail: #06111f; --pie-panel: #081728; --pie-raised: #0f2740; --pie-field: #050f1c;
+    --pie-line: #16324f; --pie-edge: #3d5f82; --pie-ink: #eaf3fc; --pie-soft: #a3b9d0;
+    --pie-accent: #38c3ff; --pie-brand: #0b74c0; --pie-brand-strong: #0a65a8;
+    --pie-up: #35e08f; --pie-down: #ff7482; --pie-warn: #ffbf47;
   }
 
-  html {
-    font-family: var(--font-sans);
-    scroll-behavior: smooth;
-  }
-
-  h1, h2, h3, h4, .font-display {
-    font-family: var(--font-display);
-  }
-
-  .font-mono, .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
-
-  .text-pie-profit {
-    color: var(--pie-profit);
-  }
-
-  .text-pie-loss {
-    color: var(--pie-loss);
-  }
+  html { font-family: var(--font-sans); }
+  body { background: var(--pie-page); color: var(--pie-ink); }
+  h1, h2, h3, h4 { letter-spacing: -0.01em; }
+  :focus-visible { outline: 2px solid var(--pie-accent); outline-offset: 2px; }
 }
 
-/* Subtle horizontal tab scrollbars without visual clutter */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+@layer components {
+  .card { border: 1px solid var(--pie-line); border-radius: 0.75rem; background: var(--pie-panel); }
+  /* A box inside a card. */
+  .well { border: 1px solid var(--pie-line); border-radius: 0.5rem; background: color-mix(in srgb, var(--pie-page) 55%, var(--pie-panel)); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 0.375rem; white-space: nowrap; border: 1px solid currentColor; border-radius: 999px;
+    padding: 0.125rem 0.625rem; font-size: 0.75rem; line-height: 1.25rem; font-weight: 600;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+  /* Prices and amounts. */
+  .num, table.tabular-nums td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 }
 
-.pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
+.pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

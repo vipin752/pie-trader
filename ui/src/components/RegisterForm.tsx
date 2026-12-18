@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { pieApi, type VerificationState } from '../services/pieApiClient';
 
 export const inputClass =
-  'w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500';
+  'w-full min-h-[44px] px-3.5 rounded-lg border border-edge bg-page text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky-500';
 
 /** Creates a PIE Trader account. A code sent by email then verifies the address. */
 export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => void }> = ({ onCodeSent }) => {
@@ -25,7 +25,7 @@ export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => 
   };
 
   const field = (key: 'name' | 'email' | 'mobile' | 'password', label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
-    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 space-y-1.5">
+    <label className="block text-xs font-medium text-soft space-y-1.5">
       <span>{label}</span>
       <input
         {...props}
@@ -49,11 +49,11 @@ export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => 
         maxLength: 128,
         placeholder: 'At least 12 characters',
       })}
-      <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+      <label className="flex items-center gap-2 text-xs text-soft cursor-pointer">
         <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
         <span>Show password</span>
       </label>
-      <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed cursor-pointer">
+      <label className="flex items-start gap-2 text-xs text-soft leading-relaxed cursor-pointer">
         <input
           type="checkbox"
           required
@@ -66,7 +66,7 @@ export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => 
           places no real orders.
         </span>
       </label>
-      <details className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+      <details className="text-xs text-soft leading-relaxed">
         <summary className="cursor-pointer font-medium">Read the terms and privacy notice</summary>
         <p className="pt-2">
           We store your name, email and mobile number to run your account, along with your profile and activity in PIE
@@ -76,14 +76,14 @@ export const RegisterForm: React.FC<{ onCodeSent: (state: VerificationState) => 
         </p>
       </details>
       {error && (
-        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+        <p role="alert" className="text-xs text-down font-medium">
           {error}
         </p>
       )}
       <button
         type="submit"
         disabled={busy}
-        className="w-full min-h-[48px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
+        className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-strong text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
       >
         {busy ? 'Creating your account...' : 'Create account'}
       </button>

@@ -87,9 +87,13 @@ class Setup:
 
     @property
     def score(self) -> int:
-        """Out of what is known, so a setup without volume or FII data can be compared with one that has it."""
-        known = sum(WEIGHTS[k] for k, v in self.evidence.items() if v is not None)
-        return round(100 * sum(WEIGHTS[k] for k, v in self.evidence.items() if v) / known)
+        """Out of everything. What is missing gives no points, and its weight goes to nobody; `coverage` tells how much was known."""
+        return round(100 * sum(w for k, w in WEIGHTS.items() if self.evidence.get(k)) / sum(WEIGHTS.values()))
+
+    @property
+    def coverage(self) -> int:
+        """How much of the evidence was known, out of 100."""
+        return round(100 * sum(w for k, w in WEIGHTS.items() if self.evidence.get(k) is not None) / sum(WEIGHTS.values()))
 
     @property
     def plays(self) -> list[int]:
@@ -100,7 +104,7 @@ class Setup:
         return {"entry": round(self.entry, 2), "stop": round(self.stop, 2), "order_block": [round(x, 2) for x in self.zone],
                 "timeframe": self.timeframe, "first_level": list(self.first_level), "far_level": list(self.far_level),
                 "kind": self.kind, "strike_level": self.strike_level, "quiet": self.quiet,
-                "evidence": self.evidence, "volume": self.volume, "context": self.context, "plays": self.plays}
+                "evidence": self.evidence, "coverage": self.coverage, "volume": self.volume, "context": self.context, "plays": self.plays}
 
 
 class Bars:

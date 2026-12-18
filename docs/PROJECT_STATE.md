@@ -27,11 +27,11 @@ of structure, liquidity sweeps, volume spread). Python decides, Java executes, G
 users. `docs/WHO_DOES_WHAT.md` has the split.
 
 **When to trade**
-- Direction first: day, week and month bias must agree with the opening against the last 15-minute higher high or lower low, or the day before's high or low.
+- Direction first: day, week and month bias must all three agree (owner, 19 December 2026), and the opening must not disagree with it, against the last 15-minute higher high or lower low, or the day before's high or low.
 - Nothing in the first 5 minutes; from 9:20.
 - A pullback, then a turn on the 5-minute chart, confirmed on the 3 and 1-minute charts.
-- Sessions 9:15 to 10:30, 11:30 to 1:00, 1:30 to 3:00. One trade in a session.
-- Option writers must be moving our way.
+- Sessions 9:15 to 10:30, 11:30 to 1:00, 1:30 to 3:00. One trade for each index in a session, also by hand; the Risk Engine checks it.
+- Option writers must be moving our way. When it is not known what they do, there is no trade.
 
 **What to buy**
 - In the money, at the previous 15-minute higher high (puts: lower low).
@@ -49,7 +49,7 @@ users. `docs/WHO_DOES_WHAT.md` has the split.
 
 | Play | Lots sold |
 |---|---|
-| 1:3 | 2 at 1:2, 1 at 1:3 |
+| 1:3 | 1 at 1:2, 2 at 1:3 (owner, 19 December 2026) |
 | 1:6 | 3 at 1:3, 2 at 1:5, 1 at 1:6 |
 | 1:10 | 3 at 1:3, 5 at 1:5, 1 at 1:8, 1 at 1:10 |
 
@@ -66,12 +66,7 @@ More lots than the plan: never by the system; by hand only after the owner's app
 
 ## The team's list
 
-Not received yet. Each point goes here with a state (working, partly, missing, broken by a later
-change), what "done" means, and its order.
-
-| # | Point, in their words | State | Done when |
-|---|---|---|---|
-| | | | |
+In `docs/CHECKPOINTS.md`: the steps, their order, and where we are. `docs/TRADE_PLAN_AUDIT.md` has the audit of the exit plans.
 
 ## What works, and how it was checked
 
@@ -84,6 +79,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 | Angel One login and live index prices | Working, also on the owner's PC |
 | Six months of candles, the day's side, setups | Built. A fault that cut long answers was fixed on 18 December; not yet confirmed on a live market day |
 | Option Chain, all five indices, weekly and monthly | Working, opened on the owner's PC |
+| New look, market state on every page, honest decision words | Working in the browser test; not yet seen on the owner's PC |
 | Trade cards, missed cards, past day | Built; not yet seen on a live market day |
 | Paper trading from setup to exit | Built; not yet seen on a live market day |
 | Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |

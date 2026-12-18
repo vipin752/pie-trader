@@ -3,7 +3,7 @@ import { pieApi, type MarketNews as News } from '../services/pieApiClient';
 
 const REFRESH_MS = 5 * 60 * 1000;
 const crore = (n: number) => `${n < 0 ? 'sold' : 'bought'} ₹${Math.abs(Math.round(n)).toLocaleString('en-IN')} crore`;
-const tone = (n: number) => (n < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300');
+const tone = (n: number) => (n < 0 ? 'text-down' : 'text-up');
 const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
 /** FII and DII activity, and headlines that mention the big NIFTY stocks or the whole market. */
@@ -35,19 +35,19 @@ export const MarketNews: React.FC<{ given?: News }> = ({ given }) => {
   const shown = news?.headlines.filter((h) => all || h.about.length > 0).slice(0, 12) ?? [];
   const held = news?.positions[0];
   return (
-    <section aria-labelledby="news-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4 text-sm">
+    <section aria-labelledby="news-title" className="card p-4 sm:p-5 space-y-4 text-sm">
       <div>
-        <h2 id="news-title" className="font-display text-lg font-bold">News, FII and DII</h2>
-        <p className="text-slate-600 dark:text-slate-300">FII and DII change a setup’s score. Headlines are only shown for now.</p>
+        <h2 id="news-title" className="text-base font-bold">News, FII and DII</h2>
+        <p className="text-soft">FII and DII change a setup’s score. Headlines are only shown for now.</p>
       </div>
-      {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
+      {error && <p role="alert" className="text-down">{error}</p>}
       {!error && !news && <p>Loading…</p>}
       {news && news.flows.length > 0 && (
         <table className="w-full max-w-lg text-left">
           <thead><tr><th className="py-1 font-medium">Day</th><th className="font-medium">FII</th><th className="font-medium">DII</th></tr></thead>
           <tbody>
             {news.flows.map((f) => (
-              <tr key={f.day} className="border-t border-slate-200 dark:border-slate-800">
+              <tr key={f.day} className="border-t border-line">
                 <td className="py-1.5">{day(f.day)}</td><td className={tone(f.fii_cr)}>{crore(f.fii_cr)}</td><td className={tone(f.dii_cr)}>{crore(f.dii_cr)}</td>
               </tr>
             ))}
@@ -66,7 +66,7 @@ export const MarketNews: React.FC<{ given?: News }> = ({ given }) => {
             {shown.map((h) => (
               <li key={h.url}>
                 <a href={h.url} target="_blank" rel="noopener noreferrer" className="font-medium underline">{h.title}</a>
-                <span className="block text-xs text-slate-600 dark:text-slate-300">
+                <span className="block text-xs text-soft">
                   {h.source}, {new Date(h.published_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                   {h.about.length > 0 && ` · about ${h.about.join(', ')}`}
                 </span>

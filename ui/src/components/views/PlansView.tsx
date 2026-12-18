@@ -87,7 +87,7 @@ export const PlansView: React.FC<PlansViewProps> = ({ name, email, onActivated, 
       onLogout={onLogout}
     >
         {error && (
-          <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+          <p role="alert" className="text-sm text-down">
             {error}{' '}
             {!info && (
               <button type="button" onClick={load} className="underline cursor-pointer">
@@ -96,24 +96,24 @@ export const PlansView: React.FC<PlansViewProps> = ({ name, email, onActivated, 
             )}
           </p>
         )}
-        {!info && !error && <p className="text-sm text-slate-500">Loading plans...</p>}
+        {!info && !error && <p className="text-sm text-soft">Loading plans...</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {info?.plans.map((plan) => (
             <section
               key={plan.id}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 flex flex-col gap-5"
+              className="card p-6 flex flex-col gap-5"
             >
               <div className="space-y-1">
                 <h2 className="font-display text-lg font-bold">{plan.name}</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{plan.summary}</p>
+                <p className="text-xs text-soft">{plan.summary}</p>
                 <p className="text-xl font-semibold pt-2">
                   {plan.priceInr === 0 ? 'Free' : plan.priceInr === null ? 'Coming later' : `₹${plan.priceInr.toLocaleString('en-IN')}`}
                   {plan.priceInr !== null && (
-                    <span className="text-xs font-normal text-slate-500 dark:text-slate-400"> for {plan.days} days</span>
+                    <span className="text-xs font-normal text-soft"> for {plan.days} days</span>
                   )}
                 </p>
               </div>
-              <ul className="space-y-1.5 text-sm text-slate-600 dark:text-slate-300 flex-1 list-disc pl-4">
+              <ul className="space-y-1.5 text-sm text-soft flex-1 list-disc pl-4">
                 {plan.features.map((feature) => (
                   <li key={feature}>{feature}</li>
                 ))}
@@ -122,7 +122,7 @@ export const PlansView: React.FC<PlansViewProps> = ({ name, email, onActivated, 
                 type="button"
                 disabled={!plan.available || Boolean(busyPlan)}
                 onClick={() => choose(plan)}
-                className="min-h-[48px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="min-h-[48px] rounded-xl bg-brand hover:bg-brand-strong text-white font-semibold text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busyPlan === plan.id ? 'Starting...' : plan.available ? `Start ${plan.name}` : 'Not available yet'}
               </button>

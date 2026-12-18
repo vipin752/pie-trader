@@ -10,5 +10,8 @@ public interface RiskTradeRepository extends JpaRepository<RiskTradeEntity, Stri
     List<RiskTradeEntity> findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(
         String clientId, LocalDateTime from, LocalDateTime to);
 
+    boolean existsByClientIdAndUnderlyingAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(
+        String clientId, String underlying, LocalDateTime from, LocalDateTime to);
+
     int countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(String clientId, LocalDateTime from, LocalDateTime to);
 }

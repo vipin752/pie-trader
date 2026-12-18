@@ -8,8 +8,8 @@ const STATE: Record<Person['state'], string> = {
   REMOVED: 'Removed',
 };
 const ROLE: Record<Role, string> = { USER: 'User', DEVELOPER: 'Developer', QA: 'QA' };
-const BUTTON = 'min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 px-3 font-medium cursor-pointer disabled:opacity-60';
-const FIELD = 'min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0B1120] px-3';
+const BUTTON = 'min-h-[44px] rounded-lg border border-edge px-3 font-medium cursor-pointer disabled:opacity-60';
+const FIELD = 'min-h-[44px] rounded-lg border border-edge bg-field px-3';
 
 const RoleChoice: React.FC<{ value: Role; label?: string; disabled: boolean; onChange: (role: Role) => void }> = ({ value, label, disabled, onChange }) => (
   <select value={value} aria-label={label} disabled={disabled} onChange={(e) => onChange(e.target.value as Role)} className={FIELD}>
@@ -20,7 +20,7 @@ const RoleChoice: React.FC<{ value: Role; label?: string; disabled: boolean; onC
 const Switch: React.FC<{ checked: boolean; disabled: boolean; onChange: (on: boolean) => void; title: string; note: string }> = ({ checked, disabled, onChange, title, note }) => (
   <label className="flex min-h-[44px] items-start gap-3 cursor-pointer">
     <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0" />
-    <span><span className="font-medium">{title}</span><span className="block text-slate-600 dark:text-slate-300">{note}</span></span>
+    <span><span className="font-medium">{title}</span><span className="block text-soft">{note}</span></span>
   </label>
 );
 
@@ -57,10 +57,10 @@ export const People: React.FC<{ ownerEmail: string }> = ({ ownerEmail }) => {
     change(() => pieApi.invitePerson(who, as), (emailed) => (emailed ? `${who} is invited. We sent them the link.` : `${who} may join now. The email could not be sent, so send them the link yourself.`));
 
   return (
-    <section aria-labelledby="people-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-5 text-sm">
+    <section aria-labelledby="people-title" className="card p-4 sm:p-5 space-y-5 text-sm">
       <div>
-        <h2 id="people-title" className="font-display text-lg font-bold">Who can use PIE Trader</h2>
-        <p className="text-slate-600 dark:text-slate-300">Everyone confirms their email with a code. Without a broker account they can look, but not trade. Your own broker tools are never shown to them.</p>
+        <h2 id="people-title" className="text-base font-bold">Who can use PIE Trader</h2>
+        <p className="text-soft">Everyone confirms their email with a code. Without a broker account they can look, but not trade. Your own broker tools are never shown to them.</p>
       </div>
       {list && (
         <div className="space-y-3">
@@ -91,18 +91,18 @@ export const People: React.FC<{ ownerEmail: string }> = ({ ownerEmail }) => {
           Role
           <span className="block mt-1"><RoleChoice value={role} disabled={busy} onChange={setRole} /></span>
         </label>
-        <button type="submit" disabled={busy} className="min-h-[44px] rounded-lg bg-sky-700 px-4 font-semibold text-white cursor-pointer disabled:opacity-60">Add</button>
+        <button type="submit" disabled={busy} className="min-h-[44px] rounded-lg bg-brand px-4 font-semibold text-white cursor-pointer disabled:opacity-60">Add</button>
       </form>
-      {note && <p role="status" className="text-emerald-700 dark:text-emerald-300">{note}</p>}
-      {error && <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>}
+      {note && <p role="status" className="text-up">{note}</p>}
+      {error && <p role="alert" className="text-down">{error}</p>}
       {!list && !error && <p>Loading…</p>}
       {list && (
-        <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+        <ul className="divide-y divide-line">
           {list.people.map((p) => (
             <li key={p.email} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <span className="min-w-0 break-words">
                 <span className="font-medium">{p.name || p.email}</span>
-                <span className="block text-xs text-slate-600 dark:text-slate-300">{p.name && `${p.email} · `}{p.email === ownerEmail ? 'You, the owner' : STATE[p.state]}</span>
+                <span className="block text-xs text-soft">{p.name && `${p.email} · `}{p.email === ownerEmail ? 'You, the owner' : STATE[p.state]}</span>
               </span>
               {p.email !== ownerEmail && p.state === 'REMOVED' && (
                 <button type="button" disabled={busy} onClick={() => void invite(p.email, p.role)} aria-label={`Allow ${p.email} again`} className={BUTTON}>Allow again</button>

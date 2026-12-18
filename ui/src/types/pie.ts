@@ -20,8 +20,9 @@ export type PrimaryWorkspaceTab =
   | 'dashboard'
   | 'options'
   | 'intelligence'
-  | 'basket'
+  | 'trades'
   | 'capital'
+  | 'research'
   | 'brokers'
   | 'admin';
 

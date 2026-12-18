@@ -8,9 +8,11 @@ import { GlobalTooltip } from './components/GlobalTooltip';
 import { LoginView, rememberAccount } from './components/LoginView';
 import { MemberDashboard, MemberIntel, MemberOptionChain } from './components/MemberPages';
 import { OptionChain } from './components/OptionChain';
-import { CapitalAndRisk, MarketIntel } from './components/OwnerPages';
+import { CapitalAndRisk, MarketIntel, Research } from './components/OwnerPages';
 import { People } from './components/People';
-import { TradingDesk } from './components/TradingDesk';
+import { Page } from './components/Look';
+import { MemberStatus, OwnerStatus } from './components/StatusChips';
+import { TradeManagement, TradingDesk } from './components/TradingDesk';
 import { TradingSetupDialog } from './components/TradingSetup';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { OnboardingShell } from './components/views/OnboardingShell';
@@ -96,7 +98,7 @@ export default function App() {
 
   if (restoringSession) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] text-slate-600 dark:text-slate-300 text-xs font-mono">
+      <div className="min-h-screen flex items-center justify-center bg-page text-soft text-xs font-mono">
         Opening PIE Trader...
       </div>
     );
@@ -139,11 +141,11 @@ export default function App() {
               setProblem(err instanceof Error ? err.message : 'Please try again.');
             }
           }}
-          className="min-h-[48px] px-6 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm cursor-pointer"
+          className="min-h-[48px] px-6 rounded-xl bg-brand hover:bg-brand-strong text-white font-semibold text-sm cursor-pointer"
         >
           Open my workspace
         </button>
-        {problem && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{problem}</p>}
+        {problem && <p role="alert" className="text-sm text-down">{problem}</p>}
       </OnboardingShell>
     );
   }
@@ -161,14 +163,15 @@ export default function App() {
         onToggleTheme={() => setIsDark((d) => !d)}
         activeTab={activeTab}
         onSelectTab={(tab) => { setActiveTab(tab); checkSessionSoon(); }}
+        status={(short) => (owner ? <OwnerStatus short={short} /> : <MemberStatus ownPrices={access.hasFullAccess} short={short} />)}
         homeTab={owner || access.hasFullAccess ? 'dashboard' : 'brokers'}
       >
-        {problem && <p role="alert" className="mb-4 text-sm text-rose-700 dark:text-rose-300">{problem}</p>}
+        {problem && <p role="alert" className="mb-4 text-sm text-down">{problem}</p>}
         {!access.hasFullAccess && (
-          <div role="note" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm">
+          <div role="note" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
             <span>{access.mayConnectBroker ? 'Connect your own broker account to see live prices.' : 'PIE Trader is in testing: the owner chooses who may connect a broker account.'}</span>
             {access.mayConnectBroker && activeTab !== 'brokers' && (
-              <button type="button" onClick={() => setActiveTab('brokers')} className="min-h-[44px] rounded-lg bg-sky-700 px-4 font-semibold text-white cursor-pointer">
+              <button type="button" onClick={() => setActiveTab('brokers')} className="min-h-[44px] rounded-lg bg-brand px-4 font-semibold text-white cursor-pointer">
                 Connect a broker
               </button>
             )}
@@ -178,14 +181,15 @@ export default function App() {
         {activeTab === 'dashboard' && (owner ? <TradingDesk onSetupSaved={loadAccess} /> : <MemberDashboard live={access.hasFullAccess} />)}
         {activeTab === 'options' && (owner ? <OptionChain /> : <MemberOptionChain />)}
         {activeTab === 'intelligence' && (owner ? <MarketIntel /> : <MemberIntel />)}
+        {activeTab === 'trades' && owner && <TradeManagement />}
+        {activeTab === 'research' && owner && <Research />}
         {activeTab === 'capital' && owner && <CapitalAndRisk onSetupSaved={loadAccess} />}
         {activeTab === 'brokers' && (
-          <div className="space-y-5">
-            <h1 className="font-display text-xl font-bold">Brokers</h1>
+          <Page title="Brokers">
             {owner ? <AngelOnePanel onConnected={() => setActiveTab('dashboard')} /> : <BrokerConnections allowed={access.mayConnectBroker} />}
-          </div>
+          </Page>
         )}
-        {activeTab === 'admin' && owner && <People ownerEmail={session.email} />}
+        {activeTab === 'admin' && owner && <Page title="Admin"><People ownerEmail={session.email} /></Page>}
       </WorkspaceShell>
     </>
   );

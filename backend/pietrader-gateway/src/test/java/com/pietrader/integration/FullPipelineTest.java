@@ -217,12 +217,12 @@ class FullPipelineTest {
         assertThat(at(54.9).getSl()).isEqualTo(45);
         assertThat(at(55).getSl()).as("1:1 → stop at the buying price").isEqualTo(50);
         TradeState p = at(60);
-        assertThat(p.getQuantity()).as("1:2 → 4 of 6 lots booked").isEqualTo(2 * 65);
+        assertThat(p.getQuantity()).as("1:2 → 2 of 6 lots booked").isEqualTo(4 * 65);
         assertThat(p.getSl()).as("the stop stays at the buying price").isEqualTo(50);
-        assertThat(p.getBookedPnl()).isEqualTo(2600);
-        assertThat(at(64.9).getQuantity()).isEqualTo(2 * 65);
+        assertThat(p.getBookedPnl()).isEqualTo(1300);
+        assertThat(at(64.9).getQuantity()).isEqualTo(4 * 65);
         at(65);
-        closedWith("TARGET_1_TO_3", 2600 + 15 * 130);
+        closedWith("TARGET_1_TO_3", 1300 + 15 * 260);
     }
 
     @Test
@@ -237,7 +237,7 @@ class FullPipelineTest {
         at(61); // a jump past both steps does both
         assertThat(positions.getPosition("NIFTY").getSl()).isEqualTo(50);
         at(50);
-        closedWith("STOP_AT_ENTRY", 11 * 260);
+        closedWith("STOP_AT_ENTRY", 11 * 130);
     }
 
     @Test
@@ -275,7 +275,7 @@ class FullPipelineTest {
         assertThat(r.getStatus()).isEqualTo("PAPER");
         assertThat(calls.getFirst()).contains("\"qty\":1105", "\"manual\":true", "\"approvalId\":\"yes-1\"", "\"targetPremium\":65.00");
         at(60);
-        assertThat(positions.getPosition("NIFTY").getQuantity()).as("two thirds at 1:2").isEqualTo(6 * 65);
+        assertThat(positions.getPosition("NIFTY").getQuantity()).as("five of 17 lots at 1:2").isEqualTo(12 * 65);
     }
 
     @Test
@@ -326,9 +326,9 @@ class FullPipelineTest {
         consumer.consume(plan(10));
         assertThat(calls.getFirst()).contains("\"qty\":195", "\"targetPremium\":65.00");
         assertThat(at(55).getSl()).isEqualTo(50);
-        assertThat(at(60).getQuantity()).as("two of three lots at 1:2").isEqualTo(65);
+        assertThat(at(60).getQuantity()).as("one of three lots at 1:2").isEqualTo(2 * 65);
         at(65);
-        closedWith("TARGET_1_TO_3", 10 * 130 + 15 * 65);
+        closedWith("TARGET_1_TO_3", 10 * 65 + 15 * 130);
     }
 
     @Test

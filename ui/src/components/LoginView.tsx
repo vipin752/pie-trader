@@ -99,10 +99,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
   const ready = mode === 'register' ? options?.registrationReady : options?.signInReady;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors">
-      <header className="w-full border-b border-slate-200 dark:border-slate-800/80 px-5 sm:px-8 py-4 flex items-center justify-between gap-8">
+    <div className="min-h-screen flex flex-col bg-page text-ink transition-colors">
+      <header className="w-full border-b border-line px-5 sm:px-8 py-4 flex items-center justify-between gap-8">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-sky-600 dark:bg-sky-500 text-white font-display font-bold flex items-center justify-center text-sm">
+          <div className="w-8 h-8 rounded-lg bg-brand text-white font-display font-bold flex items-center justify-center text-sm">
             π
           </div>
           <span className="font-display font-bold text-lg tracking-tight">PIE Trader</span>
@@ -111,7 +111,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
           type="button"
           onClick={onToggleTheme}
           aria-label="Toggle color theme"
-          className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+          className="min-h-[44px] min-w-[44px] rounded-lg border border-line bg-panel flex items-center justify-center text-soft cursor-pointer"
         >
           {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
@@ -123,15 +123,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
             <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight leading-tight text-balance">
               Decision-first index options intelligence built to protect capital.
             </h1>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+            <p className="text-sm sm:text-base text-soft leading-relaxed max-w-2xl">
               Set your own rules, connect your own broker for live prices, and see why a setup passes or fails before you
               risk anything.
             </p>
           </div>
-          <ol className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-slate-600 dark:text-slate-300">
+          <ol className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-soft">
             {['Register and verify your email', 'Sign in and choose a plan', 'Connect your broker, or skip', 'Set your trading limits'].map((step, i) => (
               <li key={step} className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-4 h-4 text-up shrink-0 mt-0.5" />
                 <span>
                   {i + 1}. {step}
                 </span>
@@ -141,7 +141,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
         </section>
 
         <section className="lg:col-span-5 order-1 lg:order-2">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="card p-6 sm:p-8 shadow-sm space-y-5">
             <h2 className="font-display text-xl font-bold">
               {mode === 'register' ? 'Create your account' : 'Sign in to PIE Trader'}
             </h2>
@@ -158,17 +158,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
               </Dialog>
             )}
             {problem && !offline && mode === 'signin' && (
-              <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+              <p role="alert" className="text-sm text-down">
                 {problem}
               </p>
             )}
             {offline && (
-              <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+              <p role="alert" className="text-sm text-down">
                 PIE Trader is not reachable right now. You can sign in here as soon as it is back; this page checks by itself.
               </p>
             )}
             {options && !ready && !verification && (
-              <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+              <p role="alert" className="text-sm text-down">
                 {mode === 'register' ? 'Registration' : 'Sign-in'} is not set up on this server yet. If you run it, use{' '}
                 <code>bash scripts/setup-keycloak.sh</code> and restart the UI.
               </p>
@@ -184,18 +184,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
             {ready && !verification && mode === 'signin' && (
               <a
                 href="/api/auth/login"
-                className="w-full min-h-[48px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] rounded-xl bg-brand hover:bg-brand-strong text-white font-semibold text-sm flex items-center justify-center gap-2"
               >
                 <ShieldCheck className="w-4 h-4" />
                 Sign in securely
               </a>
             )}
-            {!verification && <p className="text-sm text-slate-600 dark:text-slate-300 pt-4 border-t border-slate-200 dark:border-slate-800">
+            {!verification && <p className="text-sm text-soft pt-4 border-t border-line">
               {mode === 'register' ? 'Already registered?' : 'New to PIE Trader?'}{' '}
               <button
                 type="button"
                 onClick={() => setMode(mode === 'register' ? 'signin' : 'register')}
-                className="min-h-[44px] font-semibold text-sky-600 dark:text-sky-400 underline cursor-pointer"
+                className="min-h-[44px] font-semibold text-accent underline cursor-pointer"
               >
                 {mode === 'register' ? 'Sign in' : 'Create an account'}
               </button>

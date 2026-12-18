@@ -26,7 +26,8 @@ class DeskServiceTest {
     private final PositionManager positions = mock(PositionManager.class);
     private final TradeJournalRepository journal = mock(TradeJournalRepository.class);
     private final RiskEngineClient risk = mock(RiskEngineClient.class);
-    private final DeskService desk = new DeskService(broker, mode, positions, journal, risk, mock(com.pietrader.broker.angel.AngelHistoryService.class));
+    private final DeskService desk = new DeskService(broker, mode, positions, journal, risk, mock(com.pietrader.broker.angel.AngelHistoryService.class),
+        mock(com.pietrader.marketdata.MarketStatus.class));
 
     @BeforeEach
     void quietDay() {

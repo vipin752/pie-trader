@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { pieApi } from '../services/pieApiClient';
+import { Card, Page, Stat } from './Look';
 import { MarketNews } from './MarketNews';
+import { PastDay } from './PastDay';
+import { PastSetups } from './PlayCards';
 import { Money, noCandles, Side, usePolling } from './TradingDesk';
 import { TradingSetupDialog } from './TradingSetup';
 
@@ -11,12 +14,11 @@ export const MarketIntel: React.FC = () => {
   const desk = usePolling(pieApi.getDesk, true);
   const plays = usePolling(pieApi.getTodaysPlays, true);
   return (
-    <div className="space-y-5">
-      <h1 className="font-display text-xl font-bold">Market intel</h1>
-      {plays.error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{plays.error}</p>}
+    <Page title="Market intel">
+      {plays.error && <p role="alert" className="text-sm text-down">{plays.error}</p>}
       <Side today={plays.value} waiting={noCandles(desk.value)} />
       <MarketNews />
-    </div>
+    </Page>
   );
 };
 
@@ -26,26 +28,34 @@ export const CapitalAndRisk: React.FC<{ onSetupSaved: () => Promise<void> | void
   const funds = usePolling(pieApi.getFunds, desk.value?.brokerConnected === true, 30_000);
   const [setup, setSetup] = useState(false);
   return (
-    <div className="space-y-5">
-      <h1 className="font-display text-xl font-bold">Capital and risk</h1>
-      {desk.error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{desk.error}</p>}
-      <div className="grid gap-5 lg:grid-cols-2">
-        {desk.value && <Money desk={desk.value} onSetup={() => setSetup(true)} />}
-        <section aria-labelledby="funds-title" className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 text-sm">
-          <h2 id="funds-title" className="font-display text-lg font-bold">Your Angel One account</h2>
-          {desk.value && !desk.value.brokerConnected && <p>Connect Angel One on the dashboard to see it.</p>}
+    <Page title="Capital and risk">
+      {desk.error && <p role="alert" className="text-sm text-down">{desk.error}</p>}
+      {!desk.value && !desk.error && <p className="text-sm">Loading…</p>}
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        {desk.value && <Money desk={desk.value} onSetup={() => setSetup(true)} title="Approved for paper trading" />}
+        <Card id="funds-title" title="Your Angel One account">
+          {desk.value && !desk.value.brokerConnected && <p>Connect Angel One on the trading desk to see it.</p>}
           {funds.error && <p role="alert">{funds.error}</p>}
           {funds.value && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular-nums">
-              <dt>Available to trade</dt><dd className="font-semibold">{rupees(funds.value.net)}</dd>
-              <dt>Cash</dt><dd>{rupees(funds.value.cash)}</dd>
-              <dt>In use</dt><dd>{rupees(funds.value.used)}</dd>
+            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              <Stat label="Available to trade">{rupees(funds.value.net)}</Stat><Stat label="Cash">{rupees(funds.value.cash)}</Stat><Stat label="In use">{rupees(funds.value.used)}</Stat>
             </dl>
           )}
-          <p className="text-slate-600 dark:text-slate-300">Paper trades never touch this money.</p>
-        </section>
+          <p className="text-soft">This is your broker’s money, not the approved paper amount. Paper trades never touch it.</p>
+        </Card>
       </div>
       {setup && <TradingSetupDialog onClose={() => setSetup(false)} onSaved={async () => { setSetup(false); await Promise.all([desk.again(), onSetupSaved()]); }} />}
-    </div>
+    </Page>
+  );
+};
+
+/** Past days under the same rules. Nothing here is today's market. */
+export const Research: React.FC = () => {
+  const plays = usePolling(pieApi.getTodaysPlays, true, 60_000);
+  return (
+    <Page title="Research and replay">
+      <PastDay />
+      <PastSetups today={plays.value} error={plays.error} />
+    </Page>
   );
 };

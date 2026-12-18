@@ -38,7 +38,7 @@ public final class PlayBook {
     /** The steps before the final target, where everything left is sold. */
     public static List<Step> steps(int play, int lots) {
         return switch (play) {
-            case 3  -> List.of(new Step(1, 0, 0), new Step(2, Math.max(1, lots * 2 / 3), 0));
+            case 3  -> List.of(new Step(1, 0, 0), new Step(2, Math.max(1, lots / 3), 0)); // three lots: 1 at 1:2, 2 at the target
             case 6  -> sixOrMore(lots);
             case 10 -> tenOrMore(lots);
             default -> throw new IllegalArgumentException("Unknown play 1:" + play);

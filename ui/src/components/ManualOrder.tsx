@@ -2,14 +2,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { pieApi, type OrderAnswer, type OrderRecord } from '../services/pieApiClient';
 import { OtpDialog } from './OtpDialog';
 
-const FIELD = 'block mt-1 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2 text-sm';
+const FIELD = 'block mt-1 min-h-[44px] rounded-lg border border-edge bg-transparent px-3 py-2 text-sm';
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 const STATUS: Record<OrderRecord['status'], string> = {
   waiting: 'Waiting for your code', approved: 'Approved', placed: 'Placed', refused: 'Refused', cancelled: 'Cancelled', expired: 'Code expired',
 };
 
 /** A trade chosen by hand. More lots than usual need a code sent by email. */
-export const ManualOrder: React.FC = () => {
+/** `closed`: why no order is possible now. The gateway and the Risk Engine refuse it as well. */
+export const ManualOrder: React.FC<{ closed: string }> = ({ closed }) => {
   const [form, setForm] = useState({ symbol: 'NIFTY', strike: '', type: 'CE' as 'CE' | 'PE', lots: '3' });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -40,10 +41,10 @@ export const ManualOrder: React.FC = () => {
   const q = approval?.quote;
 
   return (
-    <section aria-labelledby="order-title" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
+    <section aria-labelledby="order-title" className="card p-4 sm:p-5 space-y-4">
       <div>
-        <h2 id="order-title" className="font-display text-lg font-bold">Order by hand</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
+        <h2 id="order-title" className="text-base font-bold">Order by hand</h2>
+        <p className="text-sm text-soft">
           A paper trade with a 10% stop and the 1:3 plan. More lots than your usual number need a code we send to your email.
         </p>
       </div>
@@ -62,9 +63,10 @@ export const ManualOrder: React.FC = () => {
         <label className="text-sm">Lots
           <input required type="number" min={1} max={100} value={form.lots} onChange={(e) => set({ lots: e.target.value })} className={`${FIELD} w-20`} />
         </label>
-        <button type="submit" disabled={busy} className="min-h-[44px] rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white cursor-pointer disabled:opacity-60">{busy ? 'Checking…' : 'Buy on paper'}</button>
+        <button type="submit" disabled={busy || Boolean(closed)} className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white cursor-pointer disabled:opacity-60">{busy ? 'Checking…' : 'Buy on paper'}</button>
       </form>
-      {notice && <p role="status" className={`text-sm ${notice.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>{notice.text}</p>}
+      {closed && <p className="text-sm text-warn">No order now. {closed}</p>}
+      {notice && <p role="status" className={`text-sm ${notice.ok ? 'text-up' : 'text-down'}`}>{notice.text}</p>}
       {past.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer font-medium">Approvals so far ({past.length})</summary>
@@ -99,12 +101,12 @@ export const ManualOrder: React.FC = () => {
             <dt>Option</dt><dd className="text-right font-semibold">{q.symbol} {q.strike}</dd>
             <dt>Price, stop</dt><dd className="text-right">₹{q.price}, ₹{q.stop}</dd>
             <dt>Cost</dt><dd className="text-right font-semibold">{inr(q.cost)}</dd>
-            <dt>Loss at the stop</dt><dd className="text-right font-semibold text-rose-700 dark:text-rose-300">{inr(q.risk)}</dd>
+            <dt>Loss at the stop</dt><dd className="text-right font-semibold text-down">{inr(q.risk)}</dd>
             <dt>Your daily loss limit</dt><dd className="text-right">{inr(q.dailyLossLimitInr)}</dd>
             <dt>You approved in total</dt><dd className="text-right">{inr(q.approvedInr)}</dd>
           </dl>
           {(q.risk > q.dailyLossLimitInr - q.lostTodayInr || q.cost > q.approvedInr) && (
-            <p className="text-rose-700 dark:text-rose-300">This is past your own limits, so the Risk Engine will refuse it even with the code. Choose fewer lots.</p>
+            <p className="text-down">This is past your own limits, so the Risk Engine will refuse it even with the code. Choose fewer lots.</p>
           )}
         </OtpDialog>
       )}

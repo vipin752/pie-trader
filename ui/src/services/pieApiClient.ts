@@ -93,7 +93,7 @@ export interface PlayCard {
   side: 'CE' | 'PE';
   found_at: string;
   score: number;
-  detail: { plays: number[]; evidence: Record<string, boolean | null>;
+  detail: { plays: number[]; evidence: Record<string, boolean | null>; coverage?: number;
     context?: { bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>; session: number | null; vix: number | null; mood: string | null } | null;
   };
   card: {
@@ -129,8 +129,13 @@ export interface MarketView {
   vix: number | null;
   mood: string | null;
 }
+/** From MarketStatus in Java: are the prices of this moment? */
+export interface Market { state: 'LIVE' | 'STALE' | 'CLOSED' | 'DISCONNECTED'; lastPriceAt: number | null; note: string | null }
 /** The owner's trading day, from com.pietrader.desk in Java. */
 export interface Desk {
+  /** Both missing while an older gateway runs. */
+  market?: Market;
+  liveOrders?: boolean;
   brokerConnected: boolean;
   mode: string;
   moneyState: 'READY' | 'NOT_APPROVED' | 'UNKNOWN';

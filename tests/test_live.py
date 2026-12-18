@@ -44,9 +44,9 @@ def follow(s, *candles):
 
 
 # ── the plays, with entry 100 and stop 90 (1R = 10) ──
-def test_play_1_to_3_books_two_lots_at_1_to_2_and_the_last_at_1_to_3():
+def test_play_1_to_3_books_one_lot_at_1_to_2_and_two_at_1_to_3():
     r = follow(setup(), (99, 111, 110), (109, 121, 120), (119, 131, 130))
-    assert r["3"] == {"r": round((2 + 2 + 3) / 3, 2), "hit": True}
+    assert r["3"] == {"r": round((2 + 3 + 3) / 3, 2), "hit": True}
 
 
 def test_the_first_stop_costs_one_r_and_after_1_to_1_nothing():
@@ -56,7 +56,7 @@ def test_the_first_stop_costs_one_r_and_after_1_to_1_nothing():
 
 
 def test_after_booking_at_1_to_2_the_stop_stays_at_the_buying_price():
-    assert follow(setup(), (99, 121, 120), (101, 119, 112), (100, 112, 105))["3"] == {"r": round(4 / 3, 2), "hit": False}
+    assert follow(setup(), (99, 121, 120), (101, 119, 112), (100, 112, 105))["3"] == {"r": round(2 / 3, 2), "hit": False}
 
 
 def test_1_to_6_books_3_2_1_lots_and_1_to_10_books_3_5_1_1():
@@ -202,7 +202,10 @@ def test_candle_bias_follows_a_close_and_turns_after_a_sweep():
     f = Flow()
     for d, (h, l, close) in ((14, (110, 100, 105)), (15, (115, 104, 112)), (16, (1, 1, 1))):
         f.update(Candle(dt.datetime(2026, 12, d, 9, 15), close, h, l, close))
-    assert f.bias == {"day": "CE", "week": None, "month": None} and f.supports("CE") and not f.supports("PE")
+    assert f.bias == {"day": "CE", "week": None, "month": None} and f.supports("CE") is None
+    for bias, calls, puts in ((("CE",) * 3, True, False), (("PE",) * 3, False, True), (("CE", "CE", "PE"), False, False), (("CE", "CE", None), None, None), (("CE", "PE", None), False, False)):
+        f.bias = dict(zip(("day", "week", "month"), bias))
+        assert (f.supports("CE"), f.supports("PE")) == (calls, puts), bias
 
 
 def test_sessions_and_vix():
@@ -243,13 +246,16 @@ def test_live_vix_is_kept_by_the_minute():
 def test_the_dashboard_gets_todays_side_with_its_reasons():
     plan = DayPlan(Flow(), Structure())
     assert plan.view()["side"] is None and plan.view()["day"] is None and plan.view()["yesterday"] is None
-    plan.flow.bias = {"day": "CE", "week": "CE", "month": None}
+    plan.flow.bias = dict.fromkeys(("day", "week", "month"), "CE")
     plan.day, plan.before, plan.box, plan.open, plan.higher_high = T.date(), (110, 100), (115, 111), 112, 108
     up = plan.view()
     assert (up["side"], up["opening"], up["agree"], up["level"]) == ("CE", "CE", True, 108) and up["today"]["high"] == 115
-    plan.flow.bias = {"day": "PE", "week": "PE", "month": None}
+    plan.flow.bias = dict.fromkeys(("day", "week", "month"), "PE")
     against = plan.view()
     assert against["side"] is None and not against["agree"], "bias and opening disagree: no trade today"
+    plan.flow.bias = {"day": "CE", "week": "CE", "month": "PE"}
+    mixed = plan.view()
+    assert mixed["side"] is None and mixed["agree"], "two of three is not enough"
 
 
 # ── probability is measured or absent ──
@@ -310,8 +316,10 @@ def test_setups_do_not_depend_on_later_candles():
     assert ids(cs) == ids(changed)
 
 
-def test_volume_is_evidence_only_when_it_is_known(year):
+def test_volume_is_evidence_only_when_it_is_known(year, monkeypatch):
     assert all(s.evidence["volume_spread"] is None and s.volume is None for s, _ in year)
+    # The majority decides here, so that random prices give enough setups of every kind.
+    monkeypatch.setattr(Flow, "supports", lambda self, side: next((v > 0 for v in [sum(1 if b == side else -1 for b in self.bias.values() if b)] if v), None))
     rnd, seen = random.Random(1), []
     for seed in range(1, 6):
         f = Finder("NIFTY")
@@ -322,7 +330,8 @@ def test_volume_is_evidence_only_when_it_is_known(year):
     assert all(s.context["vix"] is None and set(s.context["bias"]) == {"day", "week", "month"} for s in seen)
     assert {s.evidence["session_flow"] for s in seen} >= {True, False} and {s.evidence["bias"] for s in seen} <= {True, None}
     s = setup(evidence={k: None if k == "volume_spread" else True for k in WEIGHTS})
-    assert s.score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 81  # 85 of 105
+    assert (s.score, s.coverage) == (81, 81), "missing gives no points, and its weight goes to nobody"
+    assert setup(evidence={k: True for k in WEIGHTS}).score == 100 and setup(evidence={k: k != "volume_spread" for k in WEIGHTS}).score == 81  # 85 of 105
 
 
 def test_a_bar_with_one_unknown_minute_has_no_volume():
@@ -409,6 +418,13 @@ def book(spot_then, spot_now, iv=0.12, age=0, strikes=(25900, 25950, 26000, 2605
     return b
 
 
+def ready(*args, **kw):
+    """A book with both sides, where option writers moved towards calls."""
+    b = book(*args, **kw)
+    b.quotes |= book(*args, opt="PE", **kw).quotes
+    return with_oi(b, puts=120_000, calls=100_000)
+
+
 def index_setup(stop, level=None, quiet=False, side="CE"):
     s = setup(side, entry=26010.0, stop=stop)
     s.strike_level, s.quiet = level, quiet
@@ -416,9 +432,9 @@ def index_setup(stop, level=None, quiet=False, side="CE"):
 
 
 def test_picks_the_first_strike_in_the_money_whose_stop_is_within_ten_percent():
-    pick, why = book(25990, 26010).pick(index_setup(25988.0), T)
+    pick, why = ready(25990, 26010).pick(index_setup(25988.0), T)
     assert why == "" and pick.contract.strike == 25950 and 6 <= pick.risk_pct <= 10 and not pick.expiry_day
-    wide, _ = book(25980, 26010, strikes=range(25700, 26101, 50)).pick(index_setup(25971.0), T)
+    wide, _ = ready(25980, 26010, strikes=range(25700, 26101, 50)).pick(index_setup(25971.0), T)
     assert 25700 <= wide.contract.strike < 25950 and wide.risk_pct <= 10      # 25950 would risk more than 10%
 
 
@@ -440,15 +456,16 @@ def test_the_strike_comes_from_the_fifteen_minute_level(level, quiet, side, firs
 
 
 @pytest.mark.parametrize("b,stop,why", [
-    (OptionBook(), 25988.0, "No live option price"),
-    (book(25990, 26010, age=11), 25988.0, "No live option price"),
-    (book(25990, 26010), 26000.0, "ordinary movement"),
-    (book(25990, 26010, expiry=T.date()), 25988.0, "Open interest is not known"),
-    (book(26040, 26010), 25988.0, "has not risen"),
-    (book(25990, 26010), 25900.0, "the most allowed is 10%"),
+    (OptionBook, 25988.0, "No live option price"),
+    (lambda: book(25990, 26010, age=11), 25988.0, "No live option price"),
+    (lambda: ready(25990, 26010), 26000.0, "ordinary movement"),
+    (lambda: book(25990, 26010), 25988.0, "not known what option writers"),
+    (lambda: book(25990, 26010, expiry=T.date()), 25988.0, "not known what option writers"),
+    (lambda: ready(26040, 26010), 25988.0, "has not risen"),
+    (lambda: ready(25990, 26010), 25900.0, "the most allowed is 10%"),
 ])
 def test_refuses_and_says_why(b, stop, why):
-    pick, reason = b.pick(index_setup(stop), T)
+    pick, reason = b().pick(index_setup(stop), T)
     assert pick is None and why in reason
 
 
@@ -473,7 +490,7 @@ def test_option_writers_must_move_our_way():
     assert 0.5 < ok.detail["delta"] < 0.7 and ok.detail["gamma"] > 0 and ok.detail["theta_hour"] < 0 and ok.detail["vega"] > 0
     assert ask(with_oi(both(), puts=100_000, calls=120_000)) == (None, "Option writers are not moving our way.")
     assert ask(with_oi(both(), puts=100_000, calls=100_000))[0] is None
-    assert ask(with_oi(both(), puts=120_000, calls=0))[0] is not None     # one side unknown: the rest of the rules decide
+    assert "not known" in ask(with_oi(both(), puts=120_000, calls=0))[1]   # one side unknown: no trade
     assert writers(26000, {(26000, "CE"): 100, (26000, "PE"): 100, (27000, "CE"): 1}, {(26000, "CE"): 100, (26000, "PE"): 150, (27000, "CE"): 900}).shift == 0.2
 
 
@@ -534,7 +551,7 @@ def test_the_option_trade_follows_the_plan_after_costs():
     risk = t.entry - t.stop
     up = backtest._Open(t, 14)
     assert up.update(Candle(T, 26010, 26400, 26005, 26390), 14, set())
-    assert t.result[3]["hit"] and t.result[3]["r"] == pytest.approx(7 / 3 - backtest.COST / risk, abs=0.01)
+    assert t.result[3]["hit"] and t.result[3]["r"] == pytest.approx(8 / 3 - backtest.COST / risk, abs=0.01)
     lost = backtest._choose(s, 14, 25990.0)
     backtest._Open(lost, 14).update(Candle(T, 26010, 26012, 25900, 25905), 14, set())
     assert lost.result[3]["r"] == pytest.approx(-1 - backtest.COST / risk, abs=0.01)
@@ -609,7 +626,7 @@ def test_a_confirmed_setup_becomes_a_plan(store):
     s = setup(entry=26010.0, stop=25988.0, at=now)
     svc._found(s)
     assert plans == []  # no live option price yet
-    svc.book = book(25990, 26010)
+    svc.book = ready(25990, 26010)
     svc._found(s)
     plan = json.loads(json.dumps(plans[0]))
     assert plan["option"] == "25950 CE" and plan["expiry"] == "2026-12-22" and plan["play"] == 3 and plan["planId"] == s.id
@@ -694,9 +711,9 @@ def day_plan(bias, opens, levels=((25900, 25950), (25700, 25750))):
 
 
 @pytest.mark.parametrize("bias,opens,side", [
-    ("CE", 25960, "CE"), (None, 25960, "CE"), ("PE", 25960, None),       # opened above the 15-minute higher high
+    ("CE", 25960, "CE"), (None, 25960, None), ("PE", 25960, None),       # opened above the 15-minute higher high
     ("CE", 25800, "CE"), ("PE", 25800, "PE"), (None, 25800, None),       # opened inside: the bias alone
-    ("PE", 25590, "PE"), (None, 25590, "PE"), ("CE", 25590, None)])      # opened below yesterday's low
+    ("PE", 25590, "PE"), (None, 25590, None), ("CE", 25590, None)])      # opened below yesterday's low
 def test_the_days_side_needs_bias_and_opening_to_agree(bias, opens, side):
     assert day_plan(bias, opens).side() == side
 

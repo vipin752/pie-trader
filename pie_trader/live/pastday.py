@@ -41,7 +41,7 @@ def follow(chart: dict, start: dt.datetime, entry: float, stop: float, play: int
         for price_r, share, to in PLAYS[play][before:leg.next]:
             sold = round(share * lots)
             steps.append({"at": t.isoformat(), "price": at(price_r),
-                          "what": f"1:{price_r} reached. " + (f"Sell {sold} lots, stop" if sold else "Stop") + " at " + ("the buying price" if to == 0 else f"1:{to}")})
+                          "what": f"1:{price_r} reached. " + (f"Sell {sold} lot{'s' if sold > 1 else ''}, stop" if sold else "Stop") + " at " + ("the buying price" if to == 0 else f"1:{to}")})
         if done:
             left = round(leg.left * lots)
             why = f"Target 1:{play} reached" if done["hit"] else "End of the day" if over else \
@@ -132,7 +132,7 @@ def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: s
             continue
         seen = _writers(charts, s.entry, s.found_at)
         card |= {"pcr": seen and round(seen.pcr, 2), "writers": seen and round(seen.shift * 100, 1)}
-        why = writers_refuse(seen, s.side, expiry_day)
+        why = writers_refuse(seen, s.side)
         if why:
             card["reason"] = why
             continue

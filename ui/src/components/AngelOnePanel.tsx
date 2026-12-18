@@ -55,17 +55,17 @@ export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void 
   }, [connected]);
 
   return (
-    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-5 space-y-4">
+    <section className="card p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">Your Angel One account</h2>
+        <h2 className="font-display text-base font-bold text-ink">Your Angel One account</h2>
         <span
-          className={`text-xs font-semibold ${connected ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}
+          className={`text-xs font-semibold ${connected ? 'text-up' : 'text-soft'}`}
         >
           {connected ? `Connected${status?.clientId ? ` · ${status.clientId}` : ''}` : 'Not connected'}
         </span>
       </div>
       {error && (
-        <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+        <p role="alert" className="text-xs text-down">
           {error}{' '}
           {!status && (
             <button type="button" onClick={() => void loadStatus()} className="underline cursor-pointer">
@@ -91,7 +91,7 @@ export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void 
         </p>
       )}
       {status && !connected && (
-        <button type="button" onClick={() => setAskCode(true)} className="min-h-[44px] px-5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-sm font-semibold cursor-pointer">
+        <button type="button" onClick={() => setAskCode(true)} className="min-h-[44px] px-5 rounded-lg bg-brand hover:bg-brand-strong text-white text-sm font-semibold cursor-pointer">
           Connect Angel One
         </button>
       )}
@@ -111,17 +111,17 @@ export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void 
       )}
       {live && (
         <>
-          <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {live.prices.map(({ index, price }) => (
-              <div key={index} className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
-                <dt className="text-xs text-slate-500 dark:text-slate-400">{index}</dt>
-                <dd className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+              <div key={index} className="rounded-lg border border-line p-3">
+                <dt className="text-xs text-soft">{index}</dt>
+                <dd className="font-mono text-lg font-semibold tabular-nums text-ink">
                   {price === null ? 'No price' : price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </dd>
               </div>
             ))}
           </dl>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-soft">
             Last traded price from Angel One, checked at {new Date(live.fetchedAt).toLocaleTimeString('en-IN')}. After
             15:30 this is the closing price. Only you can see it.
           </p>
@@ -162,8 +162,8 @@ const LoginDetails: React.FC<{ saved: SavedBrokerLogin; onSaved: (next: SavedBro
         {field('pin', 'PIN', { required: true, type: 'password', inputMode: 'numeric', autoComplete: 'off', maxLength: 6 })}
         {field('apiKey', saved.hasApiKey ? 'SmartAPI key (empty keeps the saved one)' : 'SmartAPI key (optional)', { type: 'password', autoComplete: 'off' })}
       </div>
-      {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
-      <button type="submit" disabled={busy} className="min-h-[44px] px-5 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold cursor-pointer disabled:opacity-60">
+      {error && <p role="alert" className="text-sm text-down">{error}</p>}
+      <button type="submit" disabled={busy} className="min-h-[44px] px-5 rounded-lg border border-edge text-sm font-semibold cursor-pointer disabled:opacity-60">
         {busy ? 'Saving…' : 'Save securely'}
       </button>
     </form>

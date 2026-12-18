@@ -64,7 +64,7 @@ actual setup invalidation above normal noise: structure, swings, range
 distribution, multi-TF ATR, premium behaviour, spread, IV, theta, costs.
 Smallest stop ≠ best stop: optimise net expectancy. Record underlying
 invalidation, premium exit level, planned risk, executed risk, realised P&L
-separately. Minimum net R:R 1:2; prefer 1:3/1:5 only with evidence.
+separately. The decided plans are 1:3, 1:6 and 1:10 (`PROJECT_STATE.md`).
 
 ## 8. Decision outputs
 BULLISH / BEARISH / SIDEWAYS / VOLATILITY_EXPANSION / VOLATILITY_CONTRACTION /
@@ -92,7 +92,7 @@ combination. No promotion to paper on training performance alone.
 ## 12. Standing configuration
 Capital ₹2,00,000 · risk budget 5% of applicable basis (final basis TBC) ·
 3 lots below ₹2 lakh approved, 6 from there · max 3 trades/day · stop after 2 losing trades ·
-min net R:R 1:2 · tick-based trailing · no averaging losers · re-entry only
+min R:R 1:3 · exits on live prices · no averaging losers · re-entry only
 with higher later-setup confidence and all risk checks · live contract
 specs/lot sizes · reject the trade if the minimum position cannot fit inside
 risk and margin · BTST separate from intraday.
@@ -109,7 +109,7 @@ Central / npm on that date — re-check before trusting this file months later.
 | **Messaging** | Kafka, `kafka-clients` **4.4.0**, `spring-kafka` **4.1.2** | Latest stable on Maven Central. Topics as listed in §9. |
 | **Datastores** | PostgreSQL (driver **42.7.14**), Redis | Postgres for the audit trail / journal / configs (spec §9); Redis for live state and the shared "what's open right now" the Guard/Portfolio layer needs across instances. |
 | **Quant/research/ML** | Python, FastAPI | Unchanged — this is still where `pie_trader/` lives today. Python analytics **never** bypasses the Java risk engine; it proposes, Java approves (spec §13's own rule, kept). |
-| **Frontend** | Next.js **16.4.6**, React, TypeScript | Latest stable on npm as of this date. |
+| **Frontend** | React 19, Vite, TypeScript, served by the Express website server | As in `ui/package.json`. |
 | **CI/CD** | Docker + whatever CI the team already runs | Not re-decided here; nothing version-specific to ground. |
 
 ### AI/ML — where it fits and where it is kept out

@@ -308,7 +308,7 @@ It creates its own tables in the `intelligence` schema.
 
    | Play | Lots | 1:1 | Then | Target |
    |---|---|---|---|---|
-   | 1:3 | 3 | stop to the buying price | 2 lots at 1:2 | 1 lot at 1:3 |
+   | 1:3 | 3 | stop to the buying price | 1 lot at 1:2 | 2 lots at 1:3 |
    | 1:6 | 6 | stop to the buying price | 3 at 1:3, 2 at 1:5 | 1 at 1:6 |
    | 1:10 | 10 | stop to the buying price | 3 at 1:3, 5 at 1:5, 1 at 1:8 | 1 at 1:10 |
 

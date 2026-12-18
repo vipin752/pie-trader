@@ -2,6 +2,7 @@ package com.pietrader.risk;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -84,9 +85,15 @@ public class RiskEngineService {
             why.add("On a contract's expiry day only a 1:10 trade is allowed.");
         }
 
-        if (!rules.canEnterAt(c.now())) {
-            why.add("New trades only Monday to Friday, from %s to %s.".formatted(rules.firstEntry(), rules.lastEntry()));
-        }
+        // Also for orders by hand: the rule belongs to the client, not to who found the trade.
+        rules.sessionAt(c.now()).ifPresentOrElse(
+            s -> {
+                LocalDate day = c.now().toLocalDate();
+                if (trades.existsByClientIdAndUnderlyingAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.clientId(), c.underlying(), day.atTime(s.from()), day.atTime(s.to()))) {
+                    why.add("This session already had its %s trade.".formatted(c.underlying()));
+                }
+            },
+            () -> why.add("New trades only Monday to Friday, in the sessions %s.".formatted(rules.sessionsInWords())));
 
         if (c.risk().signum() <= 0) {
             why.add("The stop must be below the entry price.");
