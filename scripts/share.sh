@@ -41,7 +41,7 @@ on)
   set_env "$INFRA_ENV" PIE_PUBLIC_URL "https://$NAME"
   bash "$ROOT/scripts/setup-keycloak.sh"
   cd "$ROOT/ui"
-  [ -d node_modules ] || npm install
+  [ -d node_modules ] || npm install --no-save
   npm run build
   "$TS" funnel --bg --yes $PORT || fail "Tailscale refused. On Windows, open Git Bash with 'Run as administrator' and run this again."
   trap '"$TS" funnel --https=443 off >/dev/null 2>&1 || echo "Run: bash scripts/share.sh off"; echo "Sharing stopped."' EXIT

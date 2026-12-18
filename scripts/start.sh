@@ -144,7 +144,7 @@ else
   cd "$ROOT/ui"
   if [ ! -d node_modules ] || changed website package.json package-lock.json; then
     echo "   Installing packages..."
-    npm install >"$LOGS/website.log" 2>&1 || { tail -n 15 "$LOGS/website.log" >&2; fail "The website packages could not be installed."; }
+    npm install --no-save >"$LOGS/website.log" 2>&1 || { tail -n 15 "$LOGS/website.log" >&2; fail "The website packages could not be installed."; }
     remember website package.json package-lock.json
   fi
   node --import tsx server.ts >"$LOGS/website.log" 2>&1 </dev/null &
