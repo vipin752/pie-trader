@@ -94,4 +94,5 @@ Open 25,709.60, high 25,819.60, low 25,543.30. No setup, so no card.
 | 11:30 to 1:00 | Charts up at first, 25,773 at 11:50 | Yesterday's high was already taken, and there was no pullback yet. From 11:54 the charts did not agree |
 | 1:30 to 3:00 | Rose slowly to 25,788 | Charts agreed only briefly; still at the top without a pullback |
 
-NIFTY rose from 25,566 at 9:17 to 25,788 at 2:35. The rules missed this move: its strongest part, 10:38 to 11:15, was between the sessions.
+The rules missed the rise. From 9:45 to 10:38 NIFTY gained about 115 points while the larger charts still pointed down, and from 10:38 to 11:08 about 85 more
+between the sessions. An option price for that day was not available here, so nothing is said about what an option would have made.
