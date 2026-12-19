@@ -1,5 +1,7 @@
 # Plan selector and PAT script: what five years of NIFTY show
 
+**The plan figures here are replaced by `OPTION_PLAN_SELECTOR_VALIDATION.md`.** The PAT part still holds.
+
 19 December 2026. NIFTY, 15 November 2021 to 13 November 2026, one-minute index and option prices, one trade a session, the rules of
 `PROJECT_STATE.md`. Entry at the next minute's opening price, one rupee a unit for charges. No spread or slippage: they are not in the prices, and
 real results would be a little worse. R is the amount risked. "±" is the 95% range. Training 2021 to 2023, checking 2024, unseen 2025 and 2026.

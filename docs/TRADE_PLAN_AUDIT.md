@@ -32,7 +32,7 @@ unit for charges). It earns more when 1:3 is reached and less when the price tur
 | Condition | State | Where, and what is missing |
 |---|---|---|
 | Room up to the next opposing level for 3, 6 or 10 R | Implemented | `finder.py` offers only plans that have room |
-| Plan chosen | Partly | The one that earned most in past setups; 1:3 until there are 30 |
+| Plan chosen | Implemented | `selector.py`: 1:3, until 30 finished option trades prove a bigger one better |
 | Stronger evidence for 1:6 and 1:10 (trend, displacement, writers, volume, time left) | Missing as a rule for each plan | The evidence is found, but does not decide between plans. Steps 3A, 3B and 12 |
 
 ## Tests asked for

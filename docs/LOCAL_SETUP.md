@@ -357,10 +357,14 @@ PostgreSQL. They are not checked against the exchange, and may not be shown to
 clients without a data licence. If you loaded a year before December 18, run it
 again: it adds the open interest, which the rules now need.
 
-On these prices, November 2021 to November 2026, the rules as they are now about
-break even: 129 normal trades with 3 lots made ₹11,754 in all (30% winners), and
-30 expiry-day 1:10 trades with 10 lots made ₹20,416 (4 winners). That is too few
-trades to call it an edge, and the checks were chosen on the same five years.
+After loading, restart the analytics service, so that it learns from the new days: `docker restart pietrader-analytics`. The figures of every plan on
+your own prices:
+
+```bash
+docker exec pietrader-analytics python -m pie_trader.live.plan_report
+```
+
+What five years showed, and why no plan is proven to make a profit: `docs/OPTION_PLAN_SELECTOR_VALIDATION.md`.
 
 To run the engine again over every stored day, with option prices modelled from
 the index and India VIX: `pie past`. One-minute candles of every live strike are

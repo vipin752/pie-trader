@@ -47,7 +47,7 @@ users. `docs/WHO_DOES_WHAT.md` has the split.
 | ₹1 lakh to below ₹2 lakh | 3 | 5% |
 | From ₹2 lakh | 6, and 10 for a 1:10 play | 5% |
 
-**Which plan.** 1:3, and 1:10 on an expiry day. A bigger plan on a normal day only when finished setups prove that it earns more (`docs/SELECTOR_STUDY.md`).
+**Which plan.** 1:3, and 1:10 on an expiry day. A bigger plan on a normal day only when finished setups prove that it earns more on the option's own prices; none has so far (`docs/OPTION_PLAN_SELECTOR_VALIDATION.md`).
 
 **When to sell.** At 1:1 the stop moves to the buying price and stays there.
 
@@ -85,7 +85,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 | Option Chain, all five indices, weekly and monthly | Working, opened on the owner's PC |
 | New look, market state on every page, honest decision words | Working in the browser test; not yet seen on the owner's PC |
 | Both charts, liquidity map, opening outlook, sectors, gamma exposure, journal, capital curve, weekly limit, other indices (watch), PIE Intelligence | Built on 19 December, tested against the stand-in; not yet on the owner's PC or a live day |
-| Past trades on both charts with replay, plan selector, evidence states, card in rupees with the Risk Engine's answer | Built on 19 December, tested against the stand-in and real past prices; not yet on the owner's PC or a live day |
+| Past trades on both charts with replay, plan selector on option prices (phases 1 to 5 of the correction), evidence states, card in rupees with the Risk Engine's answer | Built on 19 December, tested against the stand-in and real past prices; not yet on the owner's PC or a live day |
 | Trade cards, missed cards, past day | Built; not yet seen on a live market day |
 | Paper trading from setup to exit | Built; not yet seen on a live market day |
 | Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |

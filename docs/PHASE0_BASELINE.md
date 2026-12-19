@@ -53,6 +53,8 @@ Baseline result, NIFTY, November 2021 to November 2026, 217 normal-day trades wi
 
 ## 3. Defect map
 
+**State on 19 December, evening: D1 to D13 are corrected** (`OPTION_PLAN_SELECTOR_VALIDATION.md`). D14 and D15 are open.
+
 "Confirmed" means shown with a number or a line of code, not taken over from the feedback.
 
 | No. | Priority | Defect | Proof | Expected | Phase |
