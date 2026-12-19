@@ -35,6 +35,7 @@ class Store:
     def __init__(self): self.cash, self.held, self.saved = {}, {}, []
     def save_news(self, rows): self.saved += rows
     def news(self): return []
+    def official_closes(self, _): return {}
     def fii_dii(self): return dict(self.cash)
     def save_fii_dii(self, day, f, d): self.cash[day] = (f, d)
     def fii_positions(self): return dict(self.held)

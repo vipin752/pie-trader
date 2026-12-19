@@ -1,19 +1,21 @@
 package com.pietrader.kafka;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pietrader.audit.AuditLog;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import java.util.Map;
 
-/** Publishes alerts to pie.alerts Kafka topic. */
+/** Every alert is kept in the audit log; the critical ones are emailed to the owner from there. The Kafka topic is for other programs. */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class AlertProducer {
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper                  objectMapper;
+    private final AuditLog                      audit;
 
     public void info(String type, String message)     { send(type, message, "INFO"); }
     public void warn(String type, String message)     { send(type, message, "WARN"); }
@@ -23,6 +25,7 @@ public class AlertProducer {
     }
 
     private void send(String type, String message, String severity) {
+        audit.add(type, AuditLog.Severity.valueOf(severity), null, null, message, Map.of());
         try {
             String json = objectMapper.writeValueAsString(Map.of(
                 "type", type, "message", message, "severity", severity,

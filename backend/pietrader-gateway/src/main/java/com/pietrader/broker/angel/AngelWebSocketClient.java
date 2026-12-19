@@ -175,6 +175,11 @@ public class AngelWebSocketClient {
         });
     }
 
+    /** A connection can look open and bring nothing. Opens a new one for everything followed. */
+    public void renew() {
+        if (client != null) open();
+    }
+
     public boolean isConnected() {
         WebSocketClient c = client;
         return c != null && c.isOpen();

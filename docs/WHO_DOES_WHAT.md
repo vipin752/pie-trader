@@ -18,6 +18,7 @@ One rule, one place. A rule is never written twice, and a screen never decides.
 | `access` | Java gateway, package `com.pietrader.access`, Flyway |
 | `public` | Java gateway: signals, executions, journal |
 | `history` | Java gateway, package `com.pietrader.history`, Flyway: each person's broker trades |
+| `audit` | Java gateway, package `com.pietrader.audit`, Flyway: the record of every decision, market days, holidays. It can only grow |
 | `risk` | Risk Engine, Flyway |
 | `intelligence` | Python |
 | `app` | Website server |
@@ -43,6 +44,8 @@ Done in this order, one page at a time, so that everything keeps working between
 | Admin | Real, from Java |
 | Brokers | Real, once Angel One is connected |
 | Performance, own broker account | Real: broker's API and statements (`docs/BROKER_HISTORY_INTEGRATION.md`) |
+| Performance, Paper test | The owner only: real records of the paper trades (`docs/PAPER_TEST.md`) |
+| System health | Owner, Developer, QA: which parts work. No money, no prices |
 | Performance, PIE Trader's results | Past, paper and live apart. Public address closed (`docs/PUBLIC_PERFORMANCE_TRANSPARENCY.md`) |
 | Owner: Dashboard, Option Chain, Market Intel, Capital & Risk | Real, once Angel One is connected |
 | Everyone else: Dashboard, Option Chain, Market Intel | A real market day, at least 30 days old, with its date. `pie_trader/live/delayed.py` decides the day; nothing can ask for a newer one |

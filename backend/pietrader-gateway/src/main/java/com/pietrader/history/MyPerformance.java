@@ -1,7 +1,6 @@
 package com.pietrader.history;
 
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -32,11 +31,12 @@ public class MyPerformance {
 
     private final HistoryRepository history;
     private final Reconciliation reconciliation;
+    private final com.pietrader.audit.Holidays holidays;
     Clock clock = Clock.system(HistoryImport.INDIA);
 
     public record Gap(LocalDate from, LocalDate to, int weekdays) {}
 
-    /** {@code missing}: weekdays from the first covered day until now without a full record. Market holidays are among them. */
+    /** {@code missing}: market days from the first covered day until now without a full record. */
     public record Coverage(LocalDate from, LocalDate to, int missingWeekdays, List<Gap> missing, Instant lastRead, Instant lastStatement, int unreadableRows) {}
 
     public record Account(String id, String provider, String mask, Coverage coverage) {}
@@ -161,8 +161,7 @@ public class MyPerformance {
         LocalDate start = null, end = null;
         int count = 0, all = 0;
         for (LocalDate d = first; !d.isAfter(until.plusDays(1)); d = d.plusDays(1)) {
-            boolean weekend = d.getDayOfWeek() == DayOfWeek.SATURDAY || d.getDayOfWeek() == DayOfWeek.SUNDAY;
-            if (!d.isAfter(until) && weekend) continue;
+            if (!d.isAfter(until) && !holidays.isTradingDay(d)) continue;
             if (!d.isAfter(until) && !days.contains(d)) {
                 start = start == null ? d : start;
                 end = d;

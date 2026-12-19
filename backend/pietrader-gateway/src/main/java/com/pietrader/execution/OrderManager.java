@@ -20,6 +20,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Map;
 
 /**
  * The only way to open a position. Automatic, manual and forced orders all end
@@ -107,8 +108,21 @@ public class OrderManager {
             .entryTime(System.currentTimeMillis())
             .mode(req.getMode()).confidence(req.getConfidence())
             .tradeType("INTRADAY")
+            .lastPrice(option.ltp()).spreadPercent(option.bid() > 0 && option.ask() > 0 ? Math.round((option.ask() - option.bid()) / option.ltp() * 10_000) / 100.0 : null).limits(limitsNow())
             .strategy(plan == null ? "MANUAL" : "ORDER_BLOCK_1_TO_" + play)
             .success(true).build();
+    }
+
+    /** What the Risk Engine says right after a purchase, for the record. The trade stands whatever happens here. */
+    private Map<String, Object> limitsNow() {
+        try {
+            var t = riskEngine.today();
+            return Map.of("approved", t.approvedInr(), "dailyLimit", t.dailyLossLimitInr(), "today", t.realisedInr(), "openRisk", t.openRiskInr(), "weeklyLimit", t.weeklyLossLimitInr(),
+                "week", t.realisedInWeekInr(), "trades", t.trades(), "maxTrades", t.maxTrades());
+        } catch (RuntimeException e) {
+            log.warn("⚠️ The limits after the purchase are not recorded: {}", e.getMessage());
+            return Map.of();
+        }
     }
 
     /** What a manual order would cost and could lose at the price now. */

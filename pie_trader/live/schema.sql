@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS setups (
     PRIMARY KEY (source, id)
 );
 
+-- The exchange's own closing price. Since 7 December 2026 it comes from the closing auction after 15:30, so it is not the
+-- last candle of the day.
+CREATE TABLE IF NOT EXISTS official_close (
+    symbol TEXT NOT NULL, day DATE NOT NULL, close DOUBLE PRECISION NOT NULL CHECK (close > 0),
+    PRIMARY KEY (symbol, day)
+);
+
 -- Net cash-market buying in ₹ crore, as published after each session.
 CREATE TABLE IF NOT EXISTS fii_dii (
     day     DATE PRIMARY KEY,

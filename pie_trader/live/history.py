@@ -31,7 +31,7 @@ def _walk(store, symbol: str, first: dt.date | None, last: dt.date | None = None
         return
     start = start or candles[0].ts + OLD_ENOUGH
     vix = Vix(store.candles("INDIA VIX", candles[0].ts))
-    finder = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions())
+    finder = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions(), closes=store.official_closes(symbol))
     found, broken, day = [], {"CE": set(), "PE": set()}, None
     for c in candles:
         if c.ts.date() != day:
@@ -123,7 +123,8 @@ def replay(store, symbol: str, at: dt.datetime) -> dict:
     s, card = setups[place], decide(symbol, setups, book, broken, store.option_evidence(symbol))[place]
     candles = [c for c in store.candles(symbol, dt.datetime.combine(day, dt.time()) - dt.timedelta(days=65)) if c.ts.date() <= day]
     today, before = [c for c in candles if c.ts.date() == day], [c for c in candles if c.ts < at]
-    then, whole = read_map(symbol, before, day), read_map(symbol, candles, day)
+    closes = store.official_closes(symbol)
+    then, whole = read_map(symbol, before, day, closes), read_map(symbol, candles, day, closes)
     rows = lambda cs: [[c.ts.isoformat(), round(c.open, 2), round(c.high, 2), round(c.low, 2), round(c.close, 2)] for c in cs]
     way = 1 if s.side == "CE" else -1
     trade, option, bought = card.get("trade"), None, card["purchase"]

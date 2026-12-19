@@ -139,7 +139,7 @@ def review(store, symbol: str, day: dt.date, strike: float | None = None, opt: s
     if candles[0].ts > start - dt.timedelta(days=40):
         return {"error": "At least 40 days of earlier prices are needed to find the direction of that day."}
     vix = Vix(store.candles("INDIA VIX", start))
-    finder, setups, broken, refused = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions()), [], {"CE": set(), "PE": set()}, Counter()
+    finder, setups, broken, refused = Finder(symbol, fii_dii=store.fii_dii(), vix=vix, fii_positions=store.fii_positions(), closes=store.official_closes(symbol)), [], {"CE": set(), "PE": set()}, Counter()
     for c in candles:
         if c.ts == today[0].ts:
             finder.why_not.clear()

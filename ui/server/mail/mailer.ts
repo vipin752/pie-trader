@@ -19,7 +19,7 @@ export async function sendMail(to: string, subject: string, lines: string[], cod
     greetingTimeout: 10_000,
     socketTimeout: 15_000,
   });
-  const paragraph = (line: string) => `<p style="margin:0 0 12px">${line}</p>`;
+  const paragraph = (line: string) => `<p style="margin:0 0 12px">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`;
   const big = code ? `<p style="font-size:32px;letter-spacing:8px;font-weight:700;margin:20px 0">${code}</p>` : '';
   await transport.sendMail({
     from: { name: 'PIE Trader', address: read('FROM') },

@@ -372,6 +372,7 @@ class Memory:
     def __init__(self): self.saved = []
     def save_candles(self, _, cs): self.saved += cs
     def candles(self, *_): return []
+    def official_closes(self, _): return {}
     def fii_dii(self): return {}
     def fii_positions(self): return {}
     def outcomes(self, _): return []

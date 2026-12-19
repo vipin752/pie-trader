@@ -76,6 +76,7 @@ class Memory:
     def option_evidence(self, symbol):
         return list(self.records)
 
+    def official_closes(self, _): return {}
     def fii_dii(self):
         return {}
 
@@ -234,6 +235,7 @@ def test_people_without_a_broker_never_see_anything_younger_than_30_days(checked
     last = cs[-1].ts.date()
 
     class Day(Memory):
+        def official_closes(self, _): return {}
         def fii_dii(self): return {last: (9.0, 9.0), last - LAG: (1.0, 1.0), last - LAG - dt.timedelta(days=1): (2.0, 2.0)}
         def news(self): return []
         def open_interest_before(self, *_): return {}

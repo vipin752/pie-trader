@@ -1,5 +1,6 @@
 package com.pietrader.service;
 
+import com.pietrader.audit.AuditLog;
 import com.pietrader.broker.model.OrderResponse;
 import com.pietrader.execution.Charges;
 import com.pietrader.execution.PlayBook;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** The only way out of a position, in part or in full. One sale at a time. */
 @Service
@@ -29,6 +31,7 @@ public class SquareOffService {
     private final TradeJournalFacade   journal;
     private final PositionSizingEngine sizing;
     private final LiveStrikes          strikes;
+    private final AuditLog             audit;
 
     public synchronized OrderResponse squareOff(String symbol, String reason) {
         TradeState p = positionManager.getPosition(symbol);
@@ -42,6 +45,7 @@ public class SquareOffService {
             double pnl  = p.getBookedPnl() + (exit - p.getEntryPrice()) * p.getQuantity();
             double charges = chargesOf(p, pnl);
             positionManager.closePosition(symbol, exit, reason, pnl, charges);
+            sold(p, p.getQuantity(), exit, reason, levelOf(p, reason), Map.of("gross", Math.round(pnl * 100) / 100.0, "charges", charges, "last", true));
             journal.recordExit(symbol, exit, reason, pnl);
             journal.recordCosts(p, charges);
             alertProducer.warn("SQUAREOFF", symbol + " closed → " + reason + " pnl=₹" + String.format("%.2f", pnl));
@@ -56,6 +60,25 @@ public class SquareOffService {
         if (!positionManager.hasActivePosition(symbol)) return false;
         positionManager.updatePnl(symbol, price);
         return true;
+    }
+
+    /** The price at which this sale was planned; null when it was the clock, the chart or a person that ended the trade. */
+    private static Double levelOf(TradeState p, String reason) {
+        if (reason.startsWith("STOP")) return p.getSl();
+        if (reason.startsWith("TARGET")) return p.getTarget();
+        return null;
+    }
+
+    /** For the record only. Never throws: it stands in the middle of a sale, and the sale has to be finished. */
+    private void sold(TradeState p, int quantity, double price, String reason, Double level, Map<String, Object> more) {
+        try {
+            Map<String, Object> d = new java.util.LinkedHashMap<>(more);
+            d.put("option", p.getStrike()); d.put("orderId", p.getOrderId()); d.put("quantity", quantity); d.put("price", price); d.put("level", level);
+            d.put("lastPrice", p.getCurrentPrice()); d.put("reason", reason);
+            audit.add("SOLD", AuditLog.Severity.INFO, p.getSymbol(), p.getTradeId(), "Sold %d %s at %.2f: %s.".formatted(quantity, p.getStrike(), price, reason.toLowerCase().replace('_', ' ')), d);
+        } catch (RuntimeException e) {
+            log.error("❌ Sale of {} not recorded: {}", p.getSymbol(), e.getMessage());
+        }
     }
 
     /** Never throws: the position is already sold, and must be closed whatever happens here. */
@@ -87,6 +110,7 @@ public class SquareOffService {
                     alertProducer.critical("BOOKING_FAILED", symbol + ": " + resp.getErrorMessage());
                     return false;
                 }
+                sold(p, quantity, priceOf(resp, p), "BOOK_AT_" + step.label(), p.getEntryPrice() + step.atR() * p.getRiskPerUnit(), Map.of("last", false));
                 p.setBookedPnl(p.getBookedPnl() + (priceOf(resp, p) - p.getEntryPrice()) * quantity);
                 p.setQuantity(p.getQuantity() - quantity);
             }

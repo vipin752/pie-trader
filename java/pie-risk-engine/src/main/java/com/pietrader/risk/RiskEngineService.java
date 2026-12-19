@@ -187,7 +187,15 @@ public class RiskEngineService {
     public record Today(BigDecimal approvedInr, BigDecimal dailyLossLimitInr, BigDecimal realisedInr, BigDecimal openRiskInr,
                         int trades, int maxTrades, int lots,
                         BigDecimal tenLotsFromInr, BigDecimal tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes,
-                        TradingStyle style, BigDecimal weeklyLossLimitInr, BigDecimal realisedInWeekInr) {}
+                        TradingStyle style, BigDecimal weeklyLossLimitInr, BigDecimal realisedInWeekInr, BigDecimal inUseInr) {}
+
+    /** Money and risk kept for one trade that is not closed here. */
+    public record Reserved(String tradeId, String underlying, LocalDateTime openedAt, BigDecimal costInr, BigDecimal riskInr) {}
+
+    @Transactional(readOnly = true)
+    public List<Reserved> reserved(String clientId) {
+        return trades.findByClientIdAndClosedAtIsNull(clientId).stream().map(t -> new Reserved(t.getTradeId(), t.getUnderlying(), t.getOpenedAt(), t.getCostInr(), t.getRiskInr())).toList();
+    }
 
     @Transactional(readOnly = true)
     public Optional<Today> today(String clientId, LocalDateTime now) {
@@ -195,11 +203,12 @@ public class RiskEngineService {
             LocalDateTime start = now.toLocalDate().atStartOfDay();
             var closed = trades.findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(
                 clientId, start, start.plusDays(1));
+            var open = trades.findByClientIdAndClosedAtIsNull(clientId);
             return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getNetInr),
-                sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
+                sum(open, RiskTradeEntity::getRiskInr),
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
                 a.maxTrades(rules.maxTradesPerDay()), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now),
-                a.getStyle(), rules.weeklyLossLimit(a.getApprovedInr()), realisedInWeek(clientId, now));
+                a.getStyle(), rules.weeklyLossLimit(a.getApprovedInr()), realisedInWeek(clientId, now), sum(open, RiskTradeEntity::getCostInr));
         });
     }
 

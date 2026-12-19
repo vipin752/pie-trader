@@ -113,7 +113,7 @@ class AngelFeedTest {
             assertThat(q.path("fromdate").asText()).as("only while it is the near month").isGreaterThanOrEqualTo(LocalDate.now().minusDays(17).toString());
         });
         var sent = ArgumentCaptor.forClass(String.class);
-        verify(kafka, times(3)).send(eq("pie.market.candles"), eq("NIFTY"), sent.capture());
+        verify(kafka, times(4)).send(eq("pie.market.candles"), eq("NIFTY"), sent.capture());
         assertThat(json.readTree(sent.getAllValues().get(1)).path("candles").toString()).isEqualTo("[[\"T1\",1,2,0.5,1.5,4200],[\"T2\",1,2,0.5,1.5,0]]");
     }
 
@@ -134,12 +134,13 @@ class AngelFeedTest {
         ReflectionTestUtils.setField(history, "pauseMs", 0L);
         history.send("NIFTY");
 
-        assertThat(asked).hasSize(3);
+        assertThat(asked).hasSize(4);
+        assertThat(asked.getLast().path("interval").asText()).as("the closing prices, also after a failure").isEqualTo("ONE_DAY");
         assertThat(asked.getFirst().path("symboltoken").asText()).isEqualTo("99926000");
         assertThat(asked.getFirst().path("interval").asText()).isEqualTo("ONE_MINUTE");
         assertThat(asked.get(1).path("fromdate").asText()).isGreaterThan(asked.get(0).path("todate").asText());
         var sent = ArgumentCaptor.forClass(String.class);
-        verify(kafka, times(3)).send(eq("pie.market.candles"), eq("NIFTY"), sent.capture());
+        verify(kafka, times(4)).send(eq("pie.market.candles"), eq("NIFTY"), sent.capture());
         assertThat(json.readTree(sent.getAllValues().get(0)).path("candles").get(0).get(0).asText()).startsWith("2026-12-15T09:15");
         assertThat(json.readTree(sent.getValue()).path("last").asBoolean()).isTrue();
     }
@@ -186,8 +187,9 @@ class AngelFeedTest {
         assertThat(asked.getLast().path("symboltoken").asText()).isEqualTo("54321");
         assertThat(asked.getLast().path("fromdate").asText()).isEqualTo("2026-12-18 09:15");
         var sent = ArgumentCaptor.forClass(String.class);
-        verify(kafka, times(3)).send(anyString(), anyString(), sent.capture());
-        assertThat(json.readTree(sent.getAllValues().get(1)).path("last").asBoolean()).isTrue();
+        verify(kafka, times(4)).send(anyString(), anyString(), sent.capture());
+        assertThat(json.readTree(sent.getAllValues().get(2)).path("last").asBoolean()).isTrue();
+        assertThat(json.readTree(sent.getAllValues().get(1)).path("closes").toString()).isEqualTo("[[\"2026-12-18T15:29:00+05:30\",26010.0]]");
         assertThat(json.readTree(sent.getValue()).path("option").toString()).contains("2026-12-22", "26000", "CE");
     }
 }

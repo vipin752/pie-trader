@@ -63,7 +63,7 @@ class PeopleControllerTest {
 
     @Test
     void theAccessQuestionIsForTheWebsiteOnly() throws Exception {
-        when(people.accessOf("a@b.in")).thenReturn(new PeopleService.Access(true, false));
+        when(people.accessOf("a@b.in")).thenReturn(new PeopleService.Access(true, false, false));
         mvc.perform(get("/api/access/a@b.in").with(as("trader.read", "trader.admin"))).andExpect(status().isForbidden());
         mvc.perform(get("/api/access/a@b.in").with(as("access.check"))).andExpect(status().isOk())
             .andExpect(jsonPath("$.mayRegister").value(true)).andExpect(jsonPath("$.mayConnectBroker").value(false));

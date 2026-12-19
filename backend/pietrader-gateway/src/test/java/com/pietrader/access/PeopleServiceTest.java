@@ -41,7 +41,7 @@ class PeopleServiceTest {
     private final PeopleService people = new PeopleService(new MemberRepository(db), users);
 
     private Flyway flyway() {
-        return Flyway.configure().dataSource(database).schemas("access", "history").cleanDisabled(false).load();
+        return Flyway.configure().dataSource(database).schemas("access", "history", "audit").cleanDisabled(false).load();
     }
 
     @BeforeEach
@@ -64,7 +64,7 @@ class PeopleServiceTest {
 
     @Test
     void anyoneMayRegisterUntilTheOwnerClosesIt() {
-        assertThat(people.accessOf("new@b.in")).isEqualTo(new PeopleService.Access(true, false));
+        assertThat(people.accessOf("new@b.in")).isEqualTo(new PeopleService.Access(true, false, false));
         people.changeSettings(false, null, OWNER);
         assertThat(people.accessOf("new@b.in").mayRegister()).isFalse();
         people.add(" New@B.in ", MemberRole.QA, OWNER);
@@ -93,7 +93,7 @@ class PeopleServiceTest {
         people.changeSettings(true, true, OWNER);
         people.remove("dev@b.in", OWNER);
         verify(users).setEnabled("id-dev@b.in", false);
-        assertThat(people.accessOf("dev@b.in")).isEqualTo(new PeopleService.Access(false, false));
+        assertThat(people.accessOf("dev@b.in")).isEqualTo(new PeopleService.Access(false, false, false));
         assertThat(person("dev@b.in").state()).isEqualTo(State.REMOVED);
 
         registered("dev@b.in", true, false);
@@ -133,7 +133,7 @@ class PeopleServiceTest {
         }
         flyway().migrate();
         assertThat(person("old@b.in").role()).isEqualTo(MemberRole.QA);
-        assertThat(people.accessOf("old@b.in")).isEqualTo(new PeopleService.Access(true, true));
+        assertThat(people.accessOf("old@b.in")).isEqualTo(new PeopleService.Access(true, true, true));
         assertThat(people.list().openRegistration()).isFalse();
     }
 }

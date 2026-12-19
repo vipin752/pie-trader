@@ -100,6 +100,10 @@ class ChartIntelligence:
             return
         while not self._engines:
             time.sleep(1)  # messages keep their order, so wait for the database here
+        if message.get("closes"):
+            if symbol in self._engines:
+                self._engines[symbol].on_official_closes({dt.date.fromisoformat(d[:10]): c for d, c in message["closes"]})
+            return
         candles = [Candle(dt.datetime.fromisoformat(t).replace(tzinfo=None), o, h, l, c, v) for t, o, h, l, c, v in message["candles"]]
         if message.get("option"):
             o = message["option"]
@@ -107,6 +111,8 @@ class ChartIntelligence:
             self._engines[symbol].store.save_option_candles([(contract, OptionCandle(c.ts, c.open, c.high, c.low, c.close)) for c in candles])
         elif symbol == VIX:  # sent before the indices, so their replay already has it
             next(iter(self._engines.values())).store.save_candles(VIX, candles)
+        elif message.get("mend"):
+            self._engines[symbol].mend(candles)
         else:
             self._engines[symbol].on_history(candles, message["last"])
 
@@ -189,6 +195,14 @@ class ChartIntelligence:
             return {"state": "WORKING" if engine.learning and engine.learning.is_alive() else "FAILED"}
         return {"state": "READY", **history.trades(engine.past, engine.symbol, now_india().date() - dt.timedelta(days=days))}
 
+    def validation(self, symbol: str, first: dt.date, last: dt.date) -> dict | None:
+        engine = self._engines.get(symbol.upper())
+        return engine and engine.validation(first, last)
+
+    def last_candle(self, symbol: str) -> str | None:
+        engine = self._engines.get(symbol.upper())
+        return engine.last.isoformat() if engine and engine.last else None
+
     def performance(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())
         return None if engine is None or engine.past is None else performance.rows(engine.past, engine.symbol)
@@ -199,7 +213,7 @@ class ChartIntelligence:
 
     def outlook(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())
-        return engine and (outlook(engine.symbol, engine.store.candles(engine.symbol, now_india() - dt.timedelta(days=12))) or {"error": "No prices are stored yet. Connect Angel One once."})
+        return engine and (outlook(engine.symbol, engine.store.candles(engine.symbol, now_india() - dt.timedelta(days=12)), engine.store.official_closes(engine.symbol)) or {"error": "No prices are stored yet. Connect Angel One once."})
 
     def watched(self) -> list[dict] | None:
         """The indices that are only looked at: today's side and setups."""

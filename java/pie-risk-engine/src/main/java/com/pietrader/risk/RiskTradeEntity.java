@@ -52,6 +52,8 @@ public class RiskTradeEntity {
         this.closedAt = at;
     }
 
+    public String getTradeId() { return tradeId; }
+    public LocalDateTime getOpenedAt() { return openedAt; }
     public String getClientId() { return clientId; }
     public String getUnderlying() { return underlying; }
     public BigDecimal getCostInr() { return costInr; }

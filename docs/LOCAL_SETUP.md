@@ -416,6 +416,8 @@ Everything is in one PostgreSQL server:
 |---|---|---|
 | `pietrader`, `app` | website (`ui/`) | accounts, email codes, profiles, plans, payments, brokers, workspaces |
 | `pietrader`, `public` | Java gateway | signals, executions, exits, journal |
+| `pietrader`, `audit` | Java gateway | record of every decision, market days, holidays |
+| `pietrader`, `history` | Java gateway | each person's broker trades |
 | `pietrader`, `risk` | Risk Engine | approved amounts, decisions, daily loss |
 | `pietrader`, `intelligence` | Python | candles, setups, FII/DII |
 | `keycloak`, `public` | Keycloak | logins and password hashes |
@@ -426,6 +428,18 @@ for `POSTGRES_PASSWORD` once. Any other PostgreSQL tool, such as DBeaver, can us
 `localhost:5432`, database `pietrader`, user `pietrader`.
 
 `bash scripts/show-db.sh` lists every table without pgAdmin.
+
+### Backups
+
+`start.sh` saves all databases once a day to the folder `backups` and keeps 14 days. Copy that folder to a USB disk or your own drive now and then.
+
+```bash
+cd /e/pie_trader_system/pie-trader
+bash scripts/backup.sh     # save now
+bash scripts/restore.sh    # test the newest backup; your data is not touched
+```
+
+To bring one back: `bash scripts/restore.sh 2026-12-21_091500 --replace`, with everything else stopped.
 
 ### Test the backend with Postman
 

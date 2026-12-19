@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { pieApi, type BrokerResults, type Figures, type HistoryTaken, type PublicResults, type ResultGroup, type ResultPeriod, type ResultSection, type ResultStudy } from '../services/pieApiClient';
 import { Dialog } from './Dialog';
+import { PaperTest } from './PaperTest';
 import { Card, Chip, Page, Stat, Tabs, type Tone } from './Look';
 
 const whole = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString('en-IN')}`;
@@ -135,7 +136,7 @@ const Mine: React.FC<{ owner: boolean; mayRead: boolean }> = ({ owner, mayRead }
               </dl>
               {c.missingWeekdays > 0 && (
                 <p className="text-warn">
-                  {count(c.missingWeekdays, 'weekday')} without a full record: {c.missing.slice(0, 4).map((g) => (g.from === g.to ? day(g.from) : `${day(g.from)} to ${day(g.to)}`)).join(', ')}{c.missing.length > 4 && ` and ${c.missing.length - 4} more`}. Market holidays are among them.
+                  {count(c.missingWeekdays, 'market day')} without a full record: {c.missing.slice(0, 4).map((g) => (g.from === g.to ? day(g.from) : `${day(g.from)} to ${day(g.to)}`)).join(', ')}{c.missing.length > 4 && ` and ${c.missing.length - 4} more`}.
                 </p>
               )}
               {c.unreadableRows > 0 && <p className="text-warn">{count(c.unreadableRows, 'row')} of the last reading could not be read, so that day does not count as covered.</p>}
@@ -373,11 +374,11 @@ const OpenResults: React.FC = () => {
 };
 
 export const PerformancePage: React.FC<{ owner: boolean; mayRead: boolean }> = ({ owner, mayRead }) => {
-  const [tab, setTab] = useState<'mine' | 'pie'>('mine');
+  const [tab, setTab] = useState<'mine' | 'pie' | 'test'>('mine');
   return (
     <Page title="Performance">
-      <Tabs label="Whose results" active={tab} onSelect={setTab} tabs={[{ id: 'mine', name: 'My broker account' }, { id: 'pie', name: 'PIE Trader’s results' }]}>
-        {tab === 'mine' ? <Mine owner={owner} mayRead={mayRead} /> : owner ? <PublicSwitch /> : <OpenResults />}
+      <Tabs label="Whose results" active={tab} onSelect={setTab} tabs={[{ id: 'mine', name: 'My broker account' }, { id: 'pie', name: 'PIE Trader’s results' }, ...(owner ? [{ id: 'test' as const, name: 'Paper test' }] : [])]}>
+        {tab === 'mine' ? <Mine owner={owner} mayRead={mayRead} /> : tab === 'test' ? <PaperTest /> : owner ? <PublicSwitch /> : <OpenResults />}
       </Tabs>
     </Page>
   );

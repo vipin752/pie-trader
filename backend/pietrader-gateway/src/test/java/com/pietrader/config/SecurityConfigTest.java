@@ -81,6 +81,8 @@ class SecurityConfigTest {
         @PostMapping("/api/broker/mirae/login") ResponseEntity<String> miraeLogin() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/broker/test/order") ResponseEntity<String> brokerTestOrder() { return ResponseEntity.ok("ok"); }
 
+        @GetMapping({"/api/audit/paper-test", "/api/audit/events", "/api/audit/plans", "/api/audit/alerts", "/api/team-health"}) ResponseEntity<String> auditRead() { return ResponseEntity.ok("ok"); }
+        @PostMapping({"/api/audit/paper-test/start", "/api/audit/alerts/sent"}) ResponseEntity<String> auditWrite() { return ResponseEntity.ok("ok"); }
         @GetMapping({"/api/history/mine", "/api/history/public", "/api/history/preview", "/api/history/study"}) ResponseEntity<String> historyRead() { return ResponseEntity.ok("ok"); }
         @PostMapping({"/api/history/mine/consent", "/api/history/intake/today", "/api/history/intake/statement", "/api/history/open", "/api/history/read"}) ResponseEntity<String> historyWrite() { return ResponseEntity.ok("ok"); }
         @org.springframework.web.bind.annotation.DeleteMapping("/api/history/mine/{account}") ResponseEntity<String> historyDelete(@PathVariable String account) { return ResponseEntity.ok("ok"); }
@@ -126,23 +128,23 @@ class SecurityConfigTest {
     static Stream<Arguments> protectedRoutes() {
         return Stream.of(
             // read
-            Arguments.of(HttpMethod.GET, "/api/dashboard", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/trade-card", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/positions", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/risk", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/journal", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/stats", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/stats/today", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/options/summary", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/options/dashboard/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/options/python/health", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/execution/position/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/execution/risk/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/signals/latest/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/signals/history/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/signals/live/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/signals/cached/NIFTY", "PERM_trader.read"),
-            Arguments.of(HttpMethod.GET, "/api/signals/summary/NIFTY", "PERM_trader.read"),
+            Arguments.of(HttpMethod.GET, "/api/dashboard", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/trade-card", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/positions", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/risk", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/journal", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/stats", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/stats/today", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/options/summary", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/options/dashboard/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/options/python/health", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/execution/position/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/execution/risk/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/signals/latest/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/signals/history/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/signals/live/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/signals/cached/NIFTY", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/signals/summary/NIFTY", "PERM_trader.ops"),
 
             // broker history: a person's own, the website's intake, and the owner's
             Arguments.of(HttpMethod.GET, "/api/history/mine", "PERM_trader.read"),
@@ -155,6 +157,15 @@ class SecurityConfigTest {
             Arguments.of(HttpMethod.GET, "/api/history/study", "PERM_trader.admin"),
             Arguments.of(HttpMethod.POST, "/api/history/open", "PERM_trader.admin"),
             Arguments.of(HttpMethod.POST, "/api/history/read", "PERM_trader.admin"),
+
+            // the record
+            Arguments.of(HttpMethod.GET, "/api/audit/paper-test", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/audit/events", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.GET, "/api/audit/plans", "PERM_trader.ops"),
+            Arguments.of(HttpMethod.POST, "/api/audit/paper-test/start", "PERM_trader.admin"),
+            Arguments.of(HttpMethod.GET, "/api/audit/alerts", "PERM_access.check"),
+            Arguments.of(HttpMethod.GET, "/api/team-health", "PERM_access.check"),
+            Arguments.of(HttpMethod.POST, "/api/audit/alerts/sent", "PERM_access.check"),
 
             // execute
             Arguments.of(HttpMethod.POST, "/api/options/trigger", "PERM_trader.execute"),

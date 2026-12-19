@@ -176,8 +176,20 @@ public class RiskEngineClient {
     public record Today(double approvedInr, double dailyLossLimitInr, double realisedInr, double openRiskInr,
                         int trades, int maxTrades, int lots,
                         double tenLotsFromInr, double tenLotsFromOnExpiryInr, Map<String, Long> coolingDownMinutes, String style,
-                        double weeklyLossLimitInr, double realisedInWeekInr) {
+                        double weeklyLossLimitInr, double realisedInWeekInr, double inUseInr) {
         public boolean scalping() { return "SCALP".equals(style); }
+    }
+
+    /** Money and risk the engine keeps for a trade it has not been told the end of. */
+    public record Reserved(String tradeId, String underlying, LocalDateTime openedAt, double costInr, double riskInr) {}
+
+    public boolean isConfigured() { return configured; }
+
+    /** Without the trades whose result is still on its way. @throws RuntimeException if the engine or Redis cannot be asked. */
+    public List<Reserved> reserved() {
+        var onTheWay = redis.opsForHash().keys(WAITING);
+        Reserved[] all = http.get().uri("/api/risk/clients/{id}/reserved", clientId).retrieve().body(Reserved[].class);
+        return all == null ? List.of() : java.util.Arrays.stream(all).filter(r -> !onTheWay.contains(r.tradeId())).toList();
     }
 
     /** Empty: the client has not approved an amount yet. @throws RuntimeException if the engine cannot be asked. */

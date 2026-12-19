@@ -20,6 +20,7 @@ from .selector import WAIT, select
 log = logging.getLogger(__name__)
 INDIA = ZoneInfo("Asia/Kolkata")
 OPEN, CLOSE = dt.time(9, 15), dt.time(15, 30)
+CLOSE_IS_FINAL = dt.time(16, 0)    # the closing auction ends at 15:40
 WARM_UP = dt.timedelta(days=120)   # enough weeks for the weekly trend
 VIX = "INDIA VIX"
 VALID_FOR = dt.timedelta(minutes=5)
@@ -31,9 +32,9 @@ def now_india() -> dt.datetime:
 
 
 def replay(symbol: str, candles: list[Candle], fii_dii: dict | None = None, vix: Vix | None = None,
-           fii_positions: dict | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
+           fii_positions: dict | None = None, closes: dict | None = None) -> tuple[list[tuple[Setup, dict]], Finder]:
     """Every setup the finder would have taken over these candles, with its outcome."""
-    finder, running, finished = Finder(symbol, fii_dii=fii_dii, vix=vix, fii_positions=fii_positions), [], []
+    finder, running, finished = Finder(symbol, fii_dii=fii_dii, vix=vix, fii_positions=fii_positions, closes=closes), [], []
     for c in candles:
         new, still = finder.on_candle(c), []
         for o in running:
@@ -71,22 +72,60 @@ class Intelligence:
         """Start again from the stored candles; used at start and after a backfill."""
         with self.lock:
             fii_dii, vix, held = self.store.fii_dii(), Vix(self.store.candles(VIX)), self.store.fii_positions()
-            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii, vix, held)
+            finished, _ = replay(self.symbol, self.store.candles(self.symbol), fii_dii, vix, held, self.store.official_closes(self.symbol))
             self.store.replace_history(self.symbol, finished)
-            self.finder = Finder(self.symbol, fii_dii=fii_dii, vix=vix, fii_positions=held)
-            recent = self.store.candles(self.symbol, self.clock() - WARM_UP)
-            for c in recent:
-                self.finder.on_candle(c)
-            self.last = recent[-1].ts if recent else None
+            self._read_recent()
             self.outcomes = self.store.outcomes(self.symbol)
             # One trade per session, also after a restart.
             for c in self.store.cards(self.symbol, self.clock().date()):
                 if (c["card"] or {}).get("traded"):
                     at = dt.datetime.fromisoformat(c["found_at"])
                     self.traded_in.add((at.date(), session(at.time())))
-            log.info("%s: %d candles read, %d finished setups in history", self.symbol, len(recent), len(self.outcomes))
+            log.info("%s: %d finished setups in history", self.symbol, len(self.outcomes))
 
         self.learn()
+
+    def _read_recent(self) -> None:
+        """The charts of now, from the stored candles of the last months. Setups in them are not traded: their moment has passed."""
+        vix = Vix(self.store.candles(VIX))
+        self.finder = Finder(self.symbol, fii_dii=self.store.fii_dii(), vix=vix, fii_positions=self.store.fii_positions(), closes=self.store.official_closes(self.symbol))
+        recent = self.store.candles(self.symbol, self.clock() - WARM_UP)
+        for c in recent:
+            self.finder.on_candle(c)
+        self.last = recent[-1].ts if recent else None
+
+    def mend(self, candles: list[Candle]) -> None:
+        """Minutes that the live feed missed today, from the broker. Only the charts are read again: that takes seconds, the whole
+        history minutes."""
+        with self.lock:
+            current = self.clock().replace(second=0, microsecond=0)
+            self.store.save_candles(self.symbol, [c for c in candles if OPEN <= c.ts.time() < CLOSE and c.ts < current])
+            before = self.last
+            self._read_recent()
+            log.warning("%s: gap in the live prices filled, charts read from %s to %s", self.symbol, before, self.last)
+
+    def on_official_closes(self, closes: dict[dt.date, float]) -> None:
+        """A day counts only once its closing price is final."""
+        now = self.clock()
+        final = {d: c for d, c in closes.items() if c > 0 and (d < now.date() or d == now.date() and now.time() >= CLOSE_IS_FINAL)}
+        with self.lock:
+            self.store.save_official_closes(self.symbol, final)
+            self.finder.flow.closes.update(final)
+
+    def validation(self, first: dt.date, last: dt.date) -> dict:
+        """What the paper test compares with: every live decision, the setups that the finished candles show, and what each plan should have made."""
+        expected = {r["setup_id"]: r for r in self.evidence}
+        seen: dict[str, dict] = {}
+        for x in self.store.live_and_replayed(self.symbol, first, last):
+            card, row = x["card"] or {}, seen.setdefault(x["id"], {"id": x["id"], "at": x["at"], "side": x["side"], "live": False, "replayed": False})
+            if x["source"] == "history":
+                row["replayed"] = True
+                continue
+            row |= {"live": True, "sent": bool(card.get("traded")), "reason": card.get("reason") or None, "option": card.get("option"), "entry": card.get("entry"), "stop": card.get("stop"), "plan": card.get("play")}
+            past = expected.get(x["id"])
+            if past and card.get("play") and card.get("option") == f"{past['strike']:g} {past['opt']}":
+                row |= {"expectedR": past["plans"][str(card["play"])]["r"], "expectedEnd": past["plans"][str(card["play"])]["how"]}
+        return {"symbol": self.symbol, "ready": self.past is not None, "setups": list(seen.values())}
 
     def learn(self) -> None:
         """Reads every stored day again beside the live prices. Until it is done, the evidence of the last start counts."""

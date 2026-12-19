@@ -80,4 +80,10 @@ public class RiskController {
     public ResponseEntity<RiskEngineService.Today> today(@PathVariable String clientId) {
         return ResponseEntity.of(engine.today(clientId, LocalDateTime.now(INDIA)));
     }
+
+    /** For the gateway, to compare with the positions it really has. */
+    @GetMapping("/api/risk/clients/{clientId}/reserved")
+    public java.util.List<RiskEngineService.Reserved> reserved(@PathVariable String clientId) {
+        return engine.reserved(clientId);
+    }
 }

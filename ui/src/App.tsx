@@ -11,6 +11,7 @@ import { MemberDashboard, MemberIntel, MemberOptionChain } from './components/Me
 import { OptionChain } from './components/OptionChain';
 import { CapitalAndRisk, MarketIntel, Research } from './components/OwnerPages';
 import { People } from './components/People';
+import { SystemHealthPage } from './components/SystemHealth';
 import { PerformancePage, PublicResultsPage } from './components/Performance';
 import { Page } from './components/Look';
 import { MemberStatus, OwnerStatus } from './components/StatusChips';
@@ -166,6 +167,7 @@ function Workspace() {
         session={session}
         onLogout={handleLogout}
         isOwner={owner}
+        seesHealth={access.seesHealth}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         activeTab={activeTab}
@@ -198,6 +200,7 @@ function Workspace() {
           </Page>
         )}
         {activeTab === 'performance' && <PerformancePage owner={owner} mayRead={access.mayConnectBroker} />}
+        {activeTab === 'health' && access.seesHealth && <SystemHealthPage />}
         {activeTab === 'admin' && owner && <Page title="Admin"><People ownerEmail={session.email} /></Page>}
       </WorkspaceShell>
     </>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
+import { Activity, BarChart3, BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
 import type { PrimaryWorkspaceTab, UserSession } from '../types/pie';
 
 interface WorkspaceShellProps {
@@ -10,6 +10,7 @@ interface WorkspaceShellProps {
   activeTab: PrimaryWorkspaceTab;
   onSelectTab: (tab: PrimaryWorkspaceTab) => void;
   isOwner: boolean;
+  seesHealth: boolean;
   /** Where a click on the logo leads. */
   homeTab: PrimaryWorkspaceTab;
   /** Market, paper and order state; `short` for the phone's narrow bar. */
@@ -27,6 +28,7 @@ const NAV: { id: PrimaryWorkspaceTab; label: string; mobileLabel: string; ownerO
   { id: 'research', label: 'Research & Replay', mobileLabel: 'Research', ownerOnly: true, icon: History },
   { id: 'brokers', label: 'Brokers', mobileLabel: 'Brokers', icon: Link2 },
   { id: 'performance', label: 'Performance', mobileLabel: 'Results', icon: BarChart3 },
+  { id: 'health', label: 'System health', mobileLabel: 'Health', icon: Activity },
   { id: 'admin', label: 'Admin', mobileLabel: 'Admin', ownerOnly: true, icon: Users },
 ];
 
@@ -41,8 +43,8 @@ function wasFolded(): boolean {
 
 const Mark: React.FC = () => <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-base font-bold text-white">π</span>;
 
-export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogout, isDark, onToggleTheme, activeTab, onSelectTab, isOwner, homeTab, status, children }) => {
-  const nav = NAV.filter((item) => isOwner || !item.ownerOnly);
+export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogout, isDark, onToggleTheme, activeTab, onSelectTab, isOwner, seesHealth, homeTab, status, children }) => {
+  const nav = NAV.filter((item) => (isOwner || !item.ownerOnly) && (item.id !== 'health' || seesHealth));
   // Four places in the phone's bar; the rest is under More.
   const bar = nav.filter((item) => item.id !== 'ai').slice(0, 4);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);

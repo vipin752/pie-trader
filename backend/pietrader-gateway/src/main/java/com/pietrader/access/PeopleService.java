@@ -32,7 +32,8 @@ public class PeopleService {
 
     public record People(boolean openRegistration, boolean brokerForEveryone, List<Person> people) {}
 
-    public record Access(boolean mayRegister, boolean mayConnectBroker) {}
+    /** {@code seesHealth}: Developer and QA see how the system is, never the owner's money, positions or prices. */
+    public record Access(boolean mayRegister, boolean mayConnectBroker, boolean seesHealth) {}
 
     /** registered: this email already has an account, so the invitation can say "sign in". */
     public record Added(boolean registered) {}
@@ -56,8 +57,8 @@ public class PeopleService {
         String email = checked(typed);
         var settings = members.settings();
         return members.find(email)
-            .map(m -> new Access(!m.removed(), !m.removed() && (settings.brokerForEveryone() || m.brokerAllowed())))
-            .orElseGet(() -> new Access(settings.openRegistration(), settings.brokerForEveryone()));
+            .map(m -> new Access(!m.removed(), !m.removed() && (settings.brokerForEveryone() || m.brokerAllowed()), !m.removed() && m.role() != MemberRole.USER))
+            .orElseGet(() -> new Access(settings.openRegistration(), settings.brokerForEveryone(), false));
     }
 
     // If Keycloak refuses, the transaction takes the change in the tables back.

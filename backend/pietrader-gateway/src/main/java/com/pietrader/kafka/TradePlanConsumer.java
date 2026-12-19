@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pietrader.execution.TradePlan;
 import com.pietrader.execution.TradingOrchestrator;
+import com.pietrader.audit.AuditLog;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -21,6 +23,7 @@ public class TradePlanConsumer {
         .configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, true);
 
     private final TradingOrchestrator orchestrator;
+    private final AuditLog audit;
 
     // Plans live for minutes, so one sent while the gateway was down must not be picked up later.
     @KafkaListener(topics = "pie.trade.plans", groupId = "pietrader-plans", properties = "auto.offset.reset=latest")
@@ -31,6 +34,7 @@ public class TradePlanConsumer {
             orchestrator.execute(plan);
         } catch (Exception e) {
             log.error("❌ Trade plan not used: {}", e.getMessage());
+            audit.add("PLAN_UNREADABLE", AuditLog.Severity.CRITICAL, null, null, "A trade plan could not be used: " + e.getMessage(), Map.of("plan", String.valueOf(message)));
         }
     }
 }

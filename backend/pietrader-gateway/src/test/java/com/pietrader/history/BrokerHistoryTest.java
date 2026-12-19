@@ -42,14 +42,14 @@ class BrokerHistoryTest {
     private final HistoryRepository stored = new HistoryRepository(db);
     private final HistoryImport intake = new HistoryImport(stored);
     private final Reconciliation reconciliation = new Reconciliation(db, OWNER);
-    private final MyPerformance mine = new MyPerformance(stored, reconciliation);
+    private final MyPerformance mine = new MyPerformance(stored, reconciliation, new com.pietrader.audit.Holidays(new com.pietrader.audit.AuditLog(db, new ObjectMapper())));
     private final PythonAnalyticsClient python = mock(PythonAnalyticsClient.class);
     private final PublicPerformance everybody = new PublicPerformance(db, stored, reconciliation, python, OWNER);
     private final HistoryController web = new HistoryController(intake, mine, everybody, null, stored);
 
     @BeforeEach
     void emptyTables() {
-        var flyway = Flyway.configure().dataSource(database).schemas("access", "history").cleanDisabled(false).load();
+        var flyway = Flyway.configure().dataSource(database).schemas("access", "history", "audit").cleanDisabled(false).load();
         flyway.clean();
         db.sql("DROP SCHEMA IF EXISTS app CASCADE").update();
         flyway.migrate();
@@ -127,6 +127,8 @@ class BrokerHistoryTest {
         assertThat(c.unreadableRows()).isEqualTo(1);
         now(MON.plusDays(7).atTime(9, 0)); // the weekend is not a gap
         assertThat(see(ASHA).accounts().getFirst().coverage().missingWeekdays()).isEqualTo(4);
+        now(LocalDate.of(2026, 12, 28).atTime(9, 0));
+        assertThat(see(ASHA).accounts().getFirst().coverage().missingWeekdays()).as("four more market days; Christmas is none").isEqualTo(8);
     }
 
     @Test

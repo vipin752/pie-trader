@@ -60,6 +60,26 @@ public class PythonAnalyticsClient {
         }
     }
 
+    /** The newest finished minute in Python's charts; empty when it has none or does not answer. */
+    public java.util.Optional<java.time.LocalDateTime> lastCandle(String symbol) {
+        try {
+            JsonNode at = quick.getForObject(baseUrl + "/last-candle/" + symbol, JsonNode.class);
+            return at == null || !at.path("at").isTextual() ? java.util.Optional.empty() : java.util.Optional.of(java.time.LocalDateTime.parse(at.path("at").asText()));
+        } catch (Exception e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    /** Python's side of the paper test; null when it does not answer. */
+    public JsonNode validation(String symbol, java.time.LocalDate first, java.time.LocalDate last) {
+        try {
+            return quick.getForObject(baseUrl + "/validation/" + symbol + "?first=" + first + "&last=" + last, JsonNode.class);
+        } catch (Exception e) {
+            log.warn("⚠️ Python's side of the paper test is not available: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /** The past trades of the rules as rows; null while Python is reading them or when it does not answer. */
     public JsonNode performance(String symbol) {
         try {

@@ -4,7 +4,7 @@ import { Chip, type Tone } from './Look';
 import { usePolling } from './TradingDesk';
 
 const WORDS: Record<Market['state'], [string, Tone]> = {
-  LIVE: ['Prices live', 'up'], STALE: ['Prices old', 'warn'], CLOSED: ['Market closed', 'warn'], DISCONNECTED: ['Broker not connected', 'down'],
+  LIVE: ['Prices live', 'up'], STALE: ['Prices old', 'warn'], OPTIONS_ONLY: ['Index closed, options until 3:45', 'warn'], CLOSED: ['Market closed', 'warn'], DISCONNECTED: ['Broker not connected', 'down'],
 };
 
 /** Whether prices are of this moment (Java decides), and that no order is real. On every page of the owner. */

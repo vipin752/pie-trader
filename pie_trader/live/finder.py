@@ -249,14 +249,14 @@ def _key(z) -> tuple:
 
 class Finder:
     def __init__(self, symbol: str, cfg: FinderConfig | None = None, fii_dii: dict | None = None, vix: Vix | None = None,
-                 fii_positions: dict | None = None):
+                 fii_positions: dict | None = None, closes: dict | None = None):
         self.symbol, self.cfg = symbol, cfg or FinderConfig()
         self.fii_dii = fii_dii if fii_dii is not None else {}
         self.fii_positions = fii_positions if fii_positions is not None else {}
         self.bars = {tf: Bars(tf) for tf in (3, 5, 15, 30)}
         self.chart = {tf: Structure(2, 2) for tf in (1, 3, 5, 15, 30)}
         self.smc = SMC(self.chart[15], gap_required=True)
-        self.flow, self.today, self.vix = Flow(), Today(), vix or Vix()
+        self.flow, self.today, self.vix = Flow(closes), Today(), vix or Vix()
         self.plan = DayPlan(self.flow, self.chart)
         self.direction = MarketDirectionEngine(timeframes=("D", "W"))
         self.vsa = {tf: VolumeSpread() for tf in (3, 5)}

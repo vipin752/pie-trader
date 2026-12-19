@@ -82,6 +82,7 @@ public class AngelHistoryService {
             log.error("❌ {} history stopped after {} candles: {}", symbol, total, e.getMessage());
             problem = e.getMessage();
         }
+        sendCloses(symbol); // before the end mark, because Python then reads all days
         try {
             // Sent even after a failure: Python then works with what it has.
             publish(symbol, List.of(), true);
@@ -115,6 +116,41 @@ public class AngelHistoryService {
             }
         }
         log.info("📚 {}: past prices of {} options sent", symbol, sent);
+    }
+
+    /**
+     * The exchange's own closing prices. They differ from the last one-minute candle: since 7 December 2026 the closing auction
+     * after 15:30 makes them. Python takes today's only after 16:00.
+     */
+    public void sendCloses(String symbol) {
+        String token = tokens.getIndexToken(symbol);
+        if (token == null) return;
+        LocalDateTime now = LocalDateTime.now(INDIA);
+        try {
+            Thread.sleep(pauseMs);
+            List<JsonNode> days = fetch(tokens.getTokenInfo(token).getExchSeg(), token, "ONE_DAY", now.toLocalDate().minusDays(this.days).atTime(9, 15), now);
+            if (!days.isEmpty()) publish(symbol, Map.of("symbol", symbol, "last", false, "closes", days.stream().map(d -> List.of(d.path(0).asText(), d.path(4).asDouble())).toList()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            log.warn("⚠️ {}: closing prices not loaded, the last candle stands in: {}", symbol, e.getMessage());
+        }
+    }
+
+    /** Today's minutes again, after the live prices had stopped. @return false if the broker gave none. */
+    public boolean mend(String symbol) {
+        String token = tokens.getIndexToken(symbol);
+        if (token == null) return false;
+        LocalDateTime now = LocalDateTime.now(INDIA);
+        try {
+            List<JsonNode> candles = fetch(tokens.getTokenInfo(token).getExchSeg(), token, now.toLocalDate().atTime(9, 15), now);
+            if (candles.isEmpty()) return false;
+            publish(symbol, Map.of("symbol", symbol, "candles", candles, "last", false, "mend", true));
+            return true;
+        } catch (Exception e) {
+            log.error("❌ {}: the missed minutes could not be loaded: {}", symbol, e.getMessage());
+            return false;
+        }
     }
 
     /** How far the past prices of an index are; null before the first login. */
@@ -151,8 +187,12 @@ public class AngelHistoryService {
 
     /** Each candle is [time, open, high, low, close, volume]. */
     private List<JsonNode> fetch(String exchange, String token, LocalDateTime from, LocalDateTime to) throws Exception {
+        return fetch(exchange, token, "ONE_MINUTE", from, to);
+    }
+
+    private List<JsonNode> fetch(String exchange, String token, String interval, LocalDateTime from, LocalDateTime to) throws Exception {
         JsonNode answer = angel.post("/rest/secure/angelbroking/historical/v1/getCandleData", json.writeValueAsString(Map.of(
-            "exchange", exchange, "symboltoken", token, "interval", "ONE_MINUTE",
+            "exchange", exchange, "symboltoken", token, "interval", interval,
             "fromdate", MINUTE.format(from), "todate", MINUTE.format(to))));
         if (answer == null || !answer.path("status").asBoolean()) {
             throw new IllegalStateException(answer == null ? "no answer" : answer.path("message").asText("refused"));

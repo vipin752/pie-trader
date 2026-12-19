@@ -206,3 +206,8 @@ postman/*.postman_environment.json
 deploy/server/*.env
 deploy/server/.env
 deploy/server/backups/
+
+############################################
+# PRIVATE DATA
+############################################
+/backups/

@@ -119,7 +119,7 @@ public class SecurityConfig {
 
                 // ── People: who may register, sign in and connect a broker ─
                 .requestMatchers("/api/admin/**").hasAuthority("PERM_trader.admin")
-                .requestMatchers(HttpMethod.GET, "/api/access/*").hasAuthority("PERM_access.check")
+                .requestMatchers(HttpMethod.GET, "/api/access/*", "/api/team-health").hasAuthority("PERM_access.check")
 
                 // ── Broker history: each person's own, and the results of PIE Trader ─
                 .requestMatchers(HttpMethod.GET, "/api/history/mine").hasAuthority("PERM_trader.read")
@@ -130,14 +130,20 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/history/preview", "/api/history/study").hasAuthority("PERM_trader.admin")
                 .requestMatchers(HttpMethod.POST, "/api/history/open", "/api/history/read").hasAuthority("PERM_trader.admin")
 
-                // ── Read-only ──────────────────────────────────────────────
+                // ── The record of the trading days ────────────────────────
+                .requestMatchers(HttpMethod.GET, "/api/audit/paper-test", "/api/audit/events", "/api/audit/plans").hasAuthority("PERM_trader.ops")
+                .requestMatchers(HttpMethod.POST, "/api/audit/paper-test/start").hasAuthority("PERM_trader.admin")
+                .requestMatchers(HttpMethod.GET, "/api/audit/alerts").hasAuthority("PERM_access.check")
+                .requestMatchers(HttpMethod.POST, "/api/audit/alerts/sent").hasAuthority("PERM_access.check")
+
+                // ── The owner's prices, positions and results. Every user has trader.read, so it is not enough ─
                 .requestMatchers(HttpMethod.GET,
                     "/api/dashboard", "/api/trade-card", "/api/positions", "/api/risk",
                     "/api/journal", "/api/stats", "/api/stats/today",
                     "/api/options/summary", "/api/options/dashboard/{symbol}", "/api/options/python/health",
                     "/api/execution/position/{symbol}", "/api/execution/risk/{symbol}",
                     "/api/signals/**"
-                ).hasAuthority("PERM_trader.read")
+                ).hasAuthority("PERM_trader.ops")
 
                 // No accidental public/authenticated-but-unlisted routes.
                 .anyRequest().denyAll()

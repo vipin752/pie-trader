@@ -52,6 +52,9 @@ class Memory:
     def candles(self, symbol, since=None):
         return [c for c in self.cs if c.ts >= since]
 
+    def official_closes(self, _):
+        return {}
+
     def option_day(self, symbol, day):
         return self.options
 

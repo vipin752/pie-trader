@@ -68,6 +68,22 @@ class Store:
             return [Candle(*r) for r in cur.fetchall()]
         return self._run(work)
 
+    def save_official_closes(self, symbol: str, closes: dict[dt.date, float]) -> None:
+        if closes:
+            self._run(lambda cur: execute_values(cur, """INSERT INTO official_close VALUES %s
+                ON CONFLICT (symbol, day) DO UPDATE SET close = EXCLUDED.close""", [(symbol, d, c) for d, c in closes.items()]))
+
+    def official_closes(self, symbol: str) -> dict[dt.date, float]:
+        return self._run(lambda cur: cur.execute("SELECT day, close FROM official_close WHERE symbol = %s", (symbol,)) or dict(cur.fetchall()))
+
+    def live_and_replayed(self, symbol: str, first: dt.date, last: dt.date) -> list[dict]:
+        """Every setup of these days, as it was found live and as the broker's finished candles show it."""
+        def work(cur):
+            cur.execute("""SELECT id::text, source, side, found_at, card FROM setups WHERE symbol = %s AND found_at >= %s AND found_at < %s
+                           ORDER BY found_at, source""", (symbol, first, last + dt.timedelta(days=1)))
+            return [{"id": i, "source": s, "side": side, "at": at.isoformat(), "card": card} for i, s, side, at, card in cur.fetchall()]
+        return self._run(work)
+
     def save_option_candles(self, rows: list[tuple]) -> None:
         """(contract, candle) pairs."""
         if rows:

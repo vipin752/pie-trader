@@ -401,6 +401,21 @@ def trade_history(symbol: str, days: int = Query(default=180, ge=1, le=2200)):
     return result
 
 
+@app.get("/last-candle/{symbol}")
+def last_candle(symbol: str):
+    """The newest finished minute in the charts. Asked every minute while the market is open."""
+    return {"at": chart.last_candle(symbol)}
+
+
+@app.get("/validation/{symbol}")
+def validation(symbol: str, first: date, last: date):
+    """The live decisions of these days beside what the finished candles show. For the paper test."""
+    result = chart.validation(symbol, first, last)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
+    return result
+
+
 @app.get("/performance/{symbol}")
 def performance(symbol: str):
     """The past trades of the rules, as rows. 503 while they are being read."""

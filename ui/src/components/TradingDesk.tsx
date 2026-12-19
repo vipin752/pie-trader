@@ -141,7 +141,7 @@ export const Prices: React.FC<{ live: LivePrices | null; error: string; source?:
       })}
     </dl>
     {error && <p role="alert" className="text-sm text-down">{error}</p>}
-    <p className="text-xs text-soft">{live ? `${state === 'CLOSED' ? 'Market closed: these are the last prices of the session, ' : state === 'STALE' ? 'Not live: no new price from the exchange. Last prices ' : 'Prices '}from ${source}, checked at ${new Date(live.fetchedAt).toLocaleTimeString('en-IN')}.` : !error && 'Loading prices…'}</p>
+    <p className="text-xs text-soft">{live ? `${state === 'CLOSED' ? 'Market closed: these are the last prices of the session, ' : state === 'OPTIONS_ONLY' ? 'The index has closed, options trade until 3:45. Prices ' : state === 'STALE' ? 'Not live: no new price from the exchange. Last prices ' : 'Prices '}from ${source}, checked at ${new Date(live.fetchedAt).toLocaleTimeString('en-IN')}.` : !error && 'Loading prices…'}</p>
   </section>
 );
 
@@ -236,6 +236,7 @@ export const Money: React.FC<{ desk: Desk; onSetup: () => void; title?: string }
   const total = m ? m.booked + m.open : 0;
   const rows: [string, React.ReactNode][] = m ? [
     ['Approved amount', rupees(m.approved)],
+    ...(m.inUse !== undefined ? [['In use', rupees(m.inUse)], ['Free', rupees(Math.max(0, m.approved - m.inUse))]] as [string, React.ReactNode][] : []),
     ['Closed trades, after charges', <span className={tone(m.booked)}>{signed(m.booked)}</span>],
     ['Open trades', <span className={tone(m.open)}>{signed(m.open)}</span>],
     ['Daily loss limit', rupees(m.lossLimit)],

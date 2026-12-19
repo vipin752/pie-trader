@@ -73,6 +73,10 @@ for try in $(seq 40); do
   sleep 3
 done
 echo "   PostgreSQL, Redis and Kafka are ready"
+if ! ls -d "$ROOT/backups/$(date +%Y-%m-%d)"_?????? >/dev/null 2>&1; then
+  # Before the update below changes anything. Without a backup the start goes on, but you are told.
+  bash "$ROOT/scripts/backup.sh" >"$LOGS/backup.log" 2>&1 && echo "   $(tail -n 1 "$LOGS/backup.log")" || echo "   WARNING: today's backup failed. See logs/backup.log"
+fi
 
 say "Login (Keycloak)"
 bash "$ROOT/scripts/setup-keycloak.sh" >"$LOGS/login.log" 2>&1 || { tail -n 15 "$LOGS/login.log" >&2; fail "The login could not be set up."; }

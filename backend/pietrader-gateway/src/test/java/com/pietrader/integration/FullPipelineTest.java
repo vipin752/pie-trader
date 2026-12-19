@@ -63,6 +63,7 @@ class FullPipelineTest {
     private volatile int approved = 250_000;
     private AngelWebSocketClient feed;
     private AlertProducer alerts;
+    private com.pietrader.audit.AuditLog audit;
     private SquareOffService squareOff;
     private ModeManager mode;
     private TradingOrchestrator orchestrator;
@@ -129,6 +130,7 @@ class FullPipelineTest {
         var indices = new WatchedIndices(new MockEnvironment().withProperty("angel.watch.symbols", "NIFTY").withProperty("trading.lot-size.NIFTY", "65"));
         feed = mock(AngelWebSocketClient.class);
         alerts = mock(AlertProducer.class);
+        audit = mock(com.pietrader.audit.AuditLog.class);
         prices = new MarketStateBuilder(mock(MarketStateKafkaProducer.class), tokens, indices);
 
         strikes = new LiveStrikes(tokens, feed, prices, indices);
@@ -142,11 +144,11 @@ class FullPipelineTest {
         orders = new OrderManager(new BrokerOrderService(broker), new PaperTradeService(), sizing, strikes, risk);
         ReflectionTestUtils.setField(orders, "maxRiskPercent", 10.0);
         squareOff = new SquareOffService(positions, new BrokerOrderService(broker), paper, alerts,
-            journal, sizing, strikes);
+            journal, sizing, strikes, audit);
         exits = new ExitEngine(positions, squareOff, strikes, alerts);
         ReflectionTestUtils.setField(exits, "timeExit", "23:59:59");
-        orchestrator = new TradingOrchestrator(mode, orders, positions, journal, stateMachine, squareOff);
-        consumer = new TradePlanConsumer(orchestrator);
+        orchestrator = new TradingOrchestrator(mode, orders, positions, journal, stateMachine, squareOff, audit);
+        consumer = new TradePlanConsumer(orchestrator, audit);
     }
 
     private static AngelInstrument contract(int days) { return listed(days == 0 ? "today" : "near", days); }

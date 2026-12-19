@@ -38,7 +38,7 @@ def _what_happened(price: float, top: bool, later: list[Candle]) -> dict:
     return {"state": "OPEN"}
 
 
-def _levels(minutes: list[Candle], five: list[Candle], day: dt.date) -> list[dict]:
+def _levels(minutes: list[Candle], five: list[Candle], day: dt.date, closes: dict[dt.date, float]) -> list[dict]:
     earlier, now = [c for c in minutes if c.ts.date() < day], [c for c in minutes if c.ts.date() == day]
     week_of, month_of = lambda d: d.isocalendar()[:2], lambda d: (d.year, d.month)
     start = dt.datetime.combine(day, dt.time(9, 15))
@@ -68,7 +68,7 @@ def _levels(minutes: list[Candle], five: list[Candle], day: dt.date) -> list[dic
     out = [{"name": n, "price": round(p, 2), "side": "BSL" if top else "SSL", **_what_happened(p, top, [c for c in today if c.ts >= since])}
            for n, p, top, since in found]
     if earlier:
-        out.append({"name": "Previous day close", "price": round(earlier[-1].close, 2), "side": None, "state": "REFERENCE"})
+        out.append({"name": "Previous day close", "price": round(closes.get(earlier[-1].ts.date(), earlier[-1].close), 2), "side": None, "state": "REFERENCE"})
     return out
 
 
@@ -138,7 +138,7 @@ def _sequence(chart: Structure) -> str:
     return ("expanding" if lower else "higher highs and higher lows") if higher else ("lower highs and lower lows" if lower else "narrowing")
 
 
-def read_map(symbol: str, minutes: list[Candle], day: dt.date) -> dict | None:
+def read_map(symbol: str, minutes: list[Candle], day: dt.date, closes: dict[dt.date, float] | None = None) -> dict | None:
     """`minutes`: one-minute candles of the weeks before and of this day, oldest first, and none later."""
     if not minutes or minutes[-1].ts.date() != day:
         return None
@@ -153,7 +153,7 @@ def read_map(symbol: str, minutes: list[Candle], day: dt.date) -> dict | None:
         charts[tf] = chart, smc
     chart, smc = charts[15]
     near = lambda p: abs(p - price)
-    levels, pools = _levels(minutes, closed[5], day), sorted(_pools(chart), key=lambda p: near(p["price"]))[:12]
+    levels, pools = _levels(minutes, closed[5], day, closes or {}), sorted(_pools(chart), key=lambda p: near(p["price"]))[:12]
     ahead = lambda side: sorted({x["price"] for x in pools + levels if x["side"] == side and x.get("state", "OPEN") == "OPEN"
                                  and (x["price"] > price if side == "BSL" else x["price"] < price)}, key=near)[:3]
     return {"symbol": symbol, "day": day.isoformat(), "at": end.isoformat(), "price": round(price, 2),
@@ -182,7 +182,7 @@ def two_charts(store, symbol: str, now: dt.datetime, contract: OptionContract | 
     if not minutes:
         return {"error": f"No {symbol} prices are stored yet. Connect Angel One once, and this page fills."}
     day = minutes[-1].ts.date()
-    view, options = read_map(symbol, minutes, day), store.option_day(symbol, day)
+    view, options = read_map(symbol, minutes, day, store.official_closes(symbol)), store.option_day(symbol, day)
     if contract is None and options:
         side = next((e["side"] for e in reversed(view["events"]) if e["kind"] != "Liquidity sweep"), "CE")
         expiry = min(c.expiry for c in options)

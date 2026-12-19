@@ -4,11 +4,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import {
   ActivePosition,
-  BackendConnectionConfig,
   BasketLeg,
-  IndexSymbol,
-  ProductFeedbackCategory,
-  ProductFeedbackStatus,
   PsychologyLog,
   RiskProfile,
   TradeOpportunity,
@@ -58,6 +54,7 @@ import {
   finishConnection,
   livePricesFor,
 } from './server/broker/connections';
+import { alertPost, paperTest, planAnswers, recordedEvents, startPaperTest, teamHealth } from './server/audit/record';
 import { addStatement, consent, deleteHistory, myResults, openResults, previewResults, publicResults, readAfterTheMarket, readNow, readOwner, study } from './server/history/brokerHistory';
 import { describeLogin, forgetLogin, saveLogin } from './server/broker/savedLogin';
 import { approve, cancel, history, order, quoteOrder } from './server/broker/manualOrders';
@@ -91,18 +88,9 @@ import {
   SubscriptionError,
   type Account,
 } from './server/subscription/subscriptionService';
-import {
-  productDevelopmentAgent,
-  tradingIntelligenceAgent,
-} from './server/ai/agentOrchestrator';
 import { accessOf, addPerson, changePerson, changeSettings, listPeople, mayConnectBroker, removePerson } from './server/identity/people';
 import { signInPages } from './server/auth/signInPages';
 import { answer, findModel } from './server/ai/companion';
-import { chatWithPlatform, platformHealth } from './server/ai/pieGenAiPlatformBridge';
-import {
-  fetchSyncedMarketContracts,
-  probeBackendServices,
-} from './server/connectors/backendBridge';
 
 dotenv.config();
 
@@ -227,6 +215,10 @@ async function hasFullAccess(session: UserSession, access: SessionAccess): Promi
 
 const brokerAllowed = async (session: UserSession, access: SessionAccess) =>
   isOwner(access.permissions) || (await mayConnectBroker(session.email.trim().toLowerCase()));
+
+/** The owner, and whom the owner tagged Developer or QA. */
+const seesHealth = async (session: UserSession, access: SessionAccess) =>
+  isOwner(access.permissions) || (await accessOf(session.email.trim().toLowerCase()).then((a) => a.seesHealth === true, () => false));
 
 async function requirePlan(req: Request, res: Response, next: NextFunction): Promise<void> {
   const { authSession, access } = req as AuthenticatedRequest;
@@ -444,6 +436,7 @@ app.get('/api/auth/session', async (req: Request, res: Response) => {
     hasProfile: Boolean(onboarding.profiles.at(-1)?.approvedCapitalInr),
     brokerStepDone: onboarding.brokerStepDone,
     mayConnectBroker: await brokerAllowed(check.session, check.access),
+    seesHealth: await seesHealth(check.session, check.access),
     hasFullAccess: await hasFullAccess(check.session, check.access),
   });
 });
@@ -454,17 +447,10 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Require verified session token for ALL financial, desk, AI, and backend bridge routes
+// Every one of these needs a session and a plan
 app.use(
   [
     '/api/desk',
-    '/api/stories',
-    '/api/product',
-    '/api/research-brief',
-    '/api/experience-chat',
-    '/api/experience-insights',
-    '/api/ai',
-    '/api/backend',
     '/api/profile',
     '/api/brokers',
     '/api/market',
@@ -752,6 +738,12 @@ app.post('/api/people/change', handle(async (req, res) => void res.json(await ch
 app.post('/api/people/remove', handle(async (req, res) => void res.json(await removePerson(ownerToken(req), req.body?.email))));
 app.post('/api/people/settings', handle(async (req, res) => void res.json(await changeSettings(ownerToken(req), req.body ?? {}))));
 
+app.get('/api/system/health', requireAuthMiddleware, handle(async (req, res) => {
+  const { authSession, access } = req as AuthenticatedRequest;
+  if (!(await seesHealth(authSession!, access!))) throw new GatewayError(403, 'Only the owner, Developers and QA can see this.');
+  res.json(await teamHealth());
+}));
+
 // ---------- The owner's own broker account: live prices, no orders ----------
 app.use('/api/broker', requireAuthMiddleware, requireOwner);
 const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
@@ -770,16 +762,20 @@ app.post(
 // The cards are built from the owner's own Angel One prices, so only the owner sees them.
 app.get(
   '/api/broker/plays',
-  handle(async (_req, res) => {
+  handle(async (req, res) => {
     const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
-    const answer = await fetch(`${base}/plays/NIFTY`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+    const [answer, answers] = await Promise.all([fetch(`${base}/plays/NIFTY`, { signal: AbortSignal.timeout(4000) }).catch(() => null), planAnswers(ownerToken(req))]);
     if (!answer?.ok) {
       res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
       return;
     }
-    res.json(await answer.json());
+    const today = (await answer.json()) as { cards?: { id: string }[] };
+    res.json({ ...today, cards: (today.cards ?? []).map((c) => ({ ...c, answer: answers?.[c.id] })) });
   })
 );
+app.get('/api/broker/paper-test', handle(async (req, res) => void res.json(await paperTest(ownerToken(req)))));
+app.post('/api/broker/paper-test/start', handle(async (req, res) => void res.json(await startPaperTest(ownerToken(req)))));
+app.get('/api/broker/events', handle(async (req, res) => void res.json(await recordedEvents(ownerToken(req)))));
 app.get(
   '/api/broker/missed',
   handle(async (_req, res) => {
@@ -2032,232 +2028,6 @@ app.post('/api/desk/watchlist/toggle', async (req: Request, res: Response) => {
   res.json({ desk });
 });
 
-// ---------- Collective Stories & Product Intelligence Governance ----------
-app.post('/api/stories', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const body = req.body ?? {};
-  const created = {
-    id: `story-user-${Date.now()}`,
-    scope: 'Internal PIE Desk' as const,
-    traderAlias: String(body.traderAlias || 'PIE Desk Trader').slice(0, 50),
-    regionOrDesk: String(body.regionOrDesk || 'NSE · Options'),
-    marketFocus: String(body.marketFocus || 'NIFTY 50'),
-    strategyUsed: String(body.strategyUsed || 'Intraday SMC'),
-    capitalDeployedLabel: String(body.capitalDeployedLabel || 'Authorized Ring-Fenced Pool'),
-    riskPerTradePct: Number(body.riskPerTradePct) || 1.0,
-    winRatePct: Number(body.winRatePct) || 55,
-    maxDrawdownPct: Number(body.maxDrawdownPct) || 3.0,
-    netReturnLabel: String(body.netReturnLabel || '+8.0%'),
-    adherenceScore: Number(body.adherenceScore) || 90,
-    keyLesson: String(body.keyLesson || '').slice(0, 220),
-    fullExperience: String(body.fullExperience || '').slice(0, 1000),
-    verifiedByDesk: false,
-    createdAt: 'Today',
-  };
-
-  if (!created.keyLesson || !created.fullExperience) {
-    res.status(400).json({ error: 'Key lesson and full experience are required.' });
-    return;
-  }
-
-  const stories = await authoritativeDb.addSuccessStory(created);
-  await authoritativeDb.updateUserDesk(userId, (s) => ({
-    ...s,
-    auditLogs: [
-      {
-        id: `aud-${Date.now()}`,
-        timestamp: nowIst(),
-        actor: 'USER',
-        action: 'EXPERIENCE_STORY_PUBLISHED',
-        detail: `Published anonymized cohort experience "${created.traderAlias}" (${created.marketFocus}).`,
-        outcome: 'INFO',
-      },
-      ...s.auditLogs,
-    ],
-  }));
-  res.json({ stories });
-});
-
-app.post('/api/product/feedback', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const body = req.body ?? {};
-  const title = String(body.title || '').trim();
-  const description = String(body.description || '').trim();
-  const category = (body.category as ProductFeedbackCategory) || 'Execution & Risk';
-  if (!title || !description) {
-    res.status(400).json({ error: 'Title and description are required.' });
-    return;
-  }
-  const items = await authoritativeDb.addProductFeedback({
-    id: `fb-${Date.now()}`,
-    title: title.slice(0, 120),
-    category,
-    description: description.slice(0, 700),
-    submittedBy: String(body.submittedBy || userId),
-    source: body.source === 'AI Chat Synthesis' ? 'AI Chat Synthesis' : 'User Submission',
-    upvotes: 1,
-    status: 'Under Review',
-    createdAt: 'Today',
-    testsVerified: false,
-  });
-  res.json({ productFeedback: items });
-});
-
-app.post('/api/product/feedback/:id/upvote', async (req: Request, res: Response) => {
-  const items = await authoritativeDb.upvoteProductFeedback(String(req.params.id));
-  res.json({ productFeedback: items });
-});
-
-app.post('/api/product/feedback/:id/transition', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const { nextStatus, testsVerified, versionTag, note } = req.body ?? {};
-  const result = await authoritativeDb.transitionProductFeedback({
-    id: String(req.params.id),
-    nextStatus: nextStatus as ProductFeedbackStatus,
-    actor: userId,
-    testsVerified: typeof testsVerified === 'boolean' ? testsVerified : undefined,
-    versionTag: typeof versionTag === 'string' ? versionTag : undefined,
-    note: typeof note === 'string' ? note : undefined,
-  });
-  if (!result.ok) {
-    res.status(409).json({ error: result.reason, productFeedback: result.items });
-    return;
-  }
-  res.json({ productFeedback: result.items });
-});
-
-// ---------- Agentic GenAI Endpoints (Delegated to AgentOrchestrator & LlmGateway) ----------
-app.post('/api/research-brief', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const { opportunity, marketContext, globalNews, model } = req.body ?? {};
-  if (!opportunity || !marketContext) {
-    res.status(400).json({ error: 'Missing verified opportunity or marketContext payload.' });
-    return;
-  }
-
-  try {
-    const result = await tradingIntelligenceAgent.generateResearchBrief({
-      userId,
-      opportunity,
-      marketContext,
-      globalNews: Array.isArray(globalNews) ? globalNews : [],
-      model,
-    });
-    res.json(result);
-  } catch (err) {
-    const status = (err as Error & { statusCode?: number }).statusCode || 502;
-    const message = err instanceof Error ? err.message : 'Failed to generate AI research synthesis.';
-    res.status(status).json({ error: message });
-  }
-});
-
-app.post('/api/experience-chat', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const { message, history = [], model = 'gemini-4-hydrogen', userDeskContext = {} } = req.body ?? {};
-  if (!message || typeof message !== 'string' || !message.trim()) {
-    res.status(400).json({ error: 'Please enter a trading experience or question to send.' });
-    return;
-  }
-
-  try {
-    const activeIndex = (userDeskContext?.activeIndex as IndexSymbol) || 'NIFTY 50';
-    const result = await tradingIntelligenceAgent.handleExperienceChat({
-      userId,
-      message,
-      history,
-      model,
-      activeIndex,
-      userDeskContext,
-    });
-    res.json({
-      ...result,
-      telemetry: await authoritativeDb.getTelemetrySnapshot(userId),
-    });
-  } catch (err) {
-    const status = (err as Error & { statusCode?: number }).statusCode || 502;
-    const messageErr = err instanceof Error ? err.message : 'Failed to reach TradingIntelligenceAgent.';
-    res.status(status).json({ error: messageErr });
-  }
-});
-
-app.post('/api/experience-insights', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const { model = 'gemini-4-hydrogen' } = req.body ?? {};
-
-  try {
-    const result = await productDevelopmentAgent.synthesizeProductPriorities({
-      userId,
-      model,
-    });
-    res.json({
-      ...result,
-      telemetry: await authoritativeDb.getTelemetrySnapshot(userId),
-    });
-  } catch (err) {
-    const status = (err as Error & { statusCode?: number }).statusCode || 502;
-    const messageErr = err instanceof Error ? err.message : 'Failed to synthesize product insights.';
-    res.status(status).json({ error: messageErr });
-  }
-});
-
-app.get('/api/ai/telemetry', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  res.json(await authoritativeDb.getTelemetrySnapshot(userId));
-});
-
-// ---------- Real PIE GenAI Platform bridge (self-hosted, Ollama-backed) ----------
-// Separate from the Gemini/OwnGenAi-based agents above: this talks to the
-// actual standalone pie-genai-platform service's own conversation/run
-// lifecycle (CR-005's canonical backend), not another LlmGateway adapter.
-app.post('/api/ai/platform-chat', async (req: Request, res: Response) => {
-  const { userId } = getAuthenticatedUserId(req);
-  const { message } = req.body ?? {};
-  if (!message || typeof message !== 'string' || !message.trim()) {
-    res.status(400).json({ error: 'Please enter a message to send to the PIE GenAI Platform.' });
-    return;
-  }
-
-  try {
-    const result = await chatWithPlatform(userId, message.trim());
-    res.json(result);
-  } catch (err) {
-    const status = (err as Error & { statusCode?: number }).statusCode || 502;
-    const messageErr = err instanceof Error ? err.message : 'Failed to reach the PIE GenAI Platform.';
-    res.status(status).json({ error: messageErr });
-  }
-});
-
-app.get('/api/ai/platform-chat/health', async (_req: Request, res: Response) => {
-  res.json(await platformHealth());
-});
-
-// ---------- External Backend Bridge (Java Gateway :8080, Risk Engine :8081, Python FastAPI :8000) ----------
-// Addresses come from this server's settings only. They used to come from the
-// request, which let a caller send a user's access token to any address.
-function backendConfig(req: Request): BackendConnectionConfig {
-  return {
-    javaGatewayUrl: process.env.PIE_GATEWAY_URL?.trim() || 'http://localhost:8080',
-    javaRiskEngineUrl: process.env.PIE_RISK_ENGINE_URL?.trim() || 'http://localhost:8081',
-    pythonAnalyticsUrl: process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000',
-    preferExternalData: Boolean(req.body?.preferExternalData),
-  };
-}
-
-app.post('/api/backend/probe', async (req: Request, res: Response) => {
-  const config = backendConfig(req);
-  const gatewayAccessToken = (req as AuthenticatedRequest).access!.token;
-  const results = await probeBackendServices(config, gatewayAccessToken);
-  res.json({ results });
-});
-
-app.post('/api/backend/sync', async (req: Request, res: Response) => {
-  const config = backendConfig(req);
-  const symbol = (req.body?.symbol as IndexSymbol) || 'NIFTY 50';
-  const gatewayAccessToken = (req as AuthenticatedRequest).access!.token;
-  const synced = await fetchSyncedMarketContracts(config, symbol, gatewayAccessToken);
-  res.json(synced);
-});
-
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   const status = (err as { status?: number })?.status ?? 500; // A request Express could not read has its own.
   if (status >= 500) console.error(`${req.method} ${req.path} failed:`, err instanceof Error ? err.message : err);
@@ -2296,6 +2066,13 @@ async function startServer() {
   const brokerDay = () => void readAfterTheMarket().catch((err) => console.error('Broker histories not read, will retry:', err instanceof Error ? err.message : err));
   brokerDay();
   setInterval(brokerDay, 10 * 60 * 1000).unref();
+  const lookForAlerts = alertPost();
+  let looking = false; // a slow mail server must not start a second email
+  setInterval(() => {
+    if (looking) return;
+    looking = true;
+    void lookForAlerts().catch((err) => console.error('Alert email not sent, will retry:', err instanceof Error ? err.message : err)).finally(() => (looking = false));
+  }, 30_000).unref();
 
   // On a developer machine, only that machine can connect. Set HOST to change it.
   const host = process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');

@@ -26,4 +26,8 @@ public class Trade {
     private boolean   success;
     private String    failureReason;
     private String    strategy;
+    /** For the record: the last price and the spread in percent when it was bought, and the Risk Engine's figures right after. */
+    private Double    lastPrice;
+    private Double    spreadPercent;
+    private java.util.Map<String, Object> limits;
 }

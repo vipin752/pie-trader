@@ -2,14 +2,10 @@ import { sealForm } from './sealForm';
 import {
   IndexSymbol,
   AgentTaskRecord,
-  BackendConnectionConfig,
-  BackendServiceProbeResult,
   BrokerConnection,
   CapitalDeploymentConfig,
   LlmBenchmarkStats,
-  ProductFeedbackCategory,
   ProductFeedbackItem,
-  ProductFeedbackStatus,
   PsychologyLog,
   RiskLimits,
   RiskProfile,
@@ -84,6 +80,8 @@ export interface SessionInfo {
   brokerStepDone: boolean;
   /** False while testing, until the owner allows this user. */
   mayConnectBroker: boolean;
+  /** The owner, Developer and QA. */
+  seesHealth: boolean;
   /** False until a broker account is connected: the user can look, not trade. */
   hasFullAccess: boolean;
 }
@@ -128,8 +126,42 @@ export interface Replay {
   pat: { marks: { at: string; known: string; kind: string; side: 'CE' | 'PE'; level: number }[]; blocks: { side: 'CE' | 'PE'; top: number; bottom: number; since: string }[] };
   decision: { charts: Record<string, 'CE' | 'PE' | null>; confidence: Confidence; score: number; coverage: number; items: EvidenceItem[]; writers: number | null; pcr: number | null; selector: Selector };
 }
+/** From com.pietrader.audit.TeamHealth in Java; null while it does not answer. */
+export interface SystemHealth {
+  websiteSince: string;
+  email: boolean;
+  gateway: {
+    since: string; parts: Record<string, { up: boolean; note: string | null }>;
+    market: Market['state']; tradingDay: boolean; liveOrders: boolean;
+    today: { liveMinutes: number; gaps: number; longestGap: number } | null;
+    warnings: { kind: string; severity: 'WARN' | 'CRITICAL'; times: number; last: string }[];
+  } | null;
+}
+
+export interface AuditEvent { id: number; at: string; kind: string; severity: 'INFO' | 'WARN' | 'CRITICAL'; symbol: string | null; planId: string | null; message: string }
+/** From com.pietrader.audit.PaperTest in Java. */
+export interface PaperTestView {
+  verdict: 'NOT_STARTED' | 'RUNNING' | 'EXTEND' | 'READY_FOR_REVIEW';
+  says: string;
+  from: string | null;
+  to: string | null;
+  sessionsNeeded: number;
+  sessionsCounted: number;
+  sessions: { day: string; liveMinutes: number; gaps: number; longestGap: number; counts: boolean; setups: number; plans: number; trades: number }[];
+  signals: { ready: boolean; found: number; refusedByRules: number; sent: number; bought: number; refusedAfterwards: number; reasons: Record<string, number>; missed: number; notConfirmed: number } | null;
+  result: Figures | null;
+  averageR: number | null;
+  plans: { play: number; rupees: Figures; averageR: number | null }[];
+  trades: { day: string; option: string; play: number; lots: number; net: number; r: number | null; reason: string | null; byHand: boolean; expectedR: number | null; expectedEnd: string | null }[];
+  costs: { averageSpreadPercent: number | null; averageEntrySlip: number | null; averageExitSlip: number | null; worstExitSlip: number | null } | null;
+  checks: { name: string; ok: boolean | null; detail: string }[];
+  problems: AuditEvent[];
+}
+
 export interface PlayCard {
   id: string;
+  /** What Java did with the plan; not there while it has not answered, or when it cannot be asked. */
+  answer?: { state: 'OPENED' | 'REFUSED' | 'UNREADABLE'; message: string };
   side: 'CE' | 'PE';
   found_at: string;
   score: number;
@@ -177,7 +209,7 @@ export interface MarketView {
   mood: string | null;
 }
 /** From MarketStatus in Java: are the prices of this moment? */
-export interface Market { state: 'LIVE' | 'STALE' | 'CLOSED' | 'DISCONNECTED'; lastPriceAt: number | null; note: string | null }
+export interface Market { state: 'LIVE' | 'STALE' | 'OPTIONS_ONLY' | 'CLOSED' | 'DISCONNECTED'; lastPriceAt: number | null; note: string | null }
 /** The owner's trading day, from com.pietrader.desk in Java. */
 export interface Desk {
   /** Both missing while an older gateway runs. */
@@ -188,7 +220,7 @@ export interface Desk {
   moneyState: 'READY' | 'NOT_APPROVED' | 'UNKNOWN';
   money: {
     approved: number; booked: number; open: number; lossLimit: number; canStillLose: number;
-    trades: number; maxTrades: number; lots: number; weekLossLimit?: number; week?: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
+    trades: number; maxTrades: number; lots: number; weekLossLimit?: number; week?: number; inUse?: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
   } | null;
   positions: { symbol: string; option: string; quantity: number; bought: number; entry: number; price: number; stop: number; target: number; play: number; pnl: number; since: number }[];
   /** How far the past prices are on their way to the intelligence engine; null before the first login. */
@@ -489,6 +521,10 @@ export const pieApi = {
   getPublicResults: () => apiRequest<PublicResults>('/api/public/performance'),
   previewPublicResults: () => apiRequest<PublicResults>('/api/history/preview'),
   openPublicResults: (open: boolean) => apiRequest<PublicResults>('/api/history/open', { method: 'POST', body: JSON.stringify({ open }) }),
+  getPaperTest: () => apiRequest<PaperTestView>('/api/broker/paper-test'),
+  startPaperTest: () => apiRequest<PaperTestView>('/api/broker/paper-test/start', { method: 'POST' }),
+  getEvents: () => apiRequest<AuditEvent[]>('/api/broker/events'),
+  getSystemHealth: () => apiRequest<SystemHealth>('/api/system/health'),
   getResultStudy: () => apiRequest<ResultStudy>('/api/history/study'),
   getAi: () => apiRequest<{ model: string | null }>('/api/broker/ai'),
   askAi: (question: string) => apiRequest<AiAnswer>('/api/broker/ai', { method: 'POST', body: JSON.stringify({ question }) }),
@@ -627,62 +663,5 @@ export const pieApi = {
     apiRequest<{ desk: UserDeskState }>('/api/desk/watchlist/toggle', {
       method: 'POST',
       body: JSON.stringify({ id }),
-    }),
-
-  addSuccessStory: (story: Omit<SuccessStory, 'id' | 'createdAt' | 'verifiedByDesk'>) =>
-    apiRequest<{ stories: SuccessStory[] }>('/api/stories', {
-      method: 'POST',
-      body: JSON.stringify(story),
-    }),
-
-  addProductFeedback: (item: {
-    title: string;
-    category: ProductFeedbackCategory;
-    description: string;
-    source: ProductFeedbackItem['source'];
-    submittedBy?: string;
-  }) =>
-    apiRequest<{ productFeedback: ProductFeedbackItem[] }>('/api/product/feedback', {
-      method: 'POST',
-      body: JSON.stringify(item),
-    }),
-
-  upvoteProductFeedback: (id: string) =>
-    apiRequest<{ productFeedback: ProductFeedbackItem[] }>(
-      `/api/product/feedback/${encodeURIComponent(id)}/upvote`,
-      { method: 'POST' }
-    ),
-
-  transitionProductFeedback: (
-    id: string,
-    payload: {
-      nextStatus: ProductFeedbackStatus;
-      testsVerified?: boolean;
-      versionTag?: string;
-      note?: string;
-    }
-  ) =>
-    apiRequest<{ productFeedback: ProductFeedbackItem[] }>(
-      `/api/product/feedback/${encodeURIComponent(id)}/transition`,
-      { method: 'POST', body: JSON.stringify(payload) }
-    ),
-
-  getAiTelemetry: () => apiRequest<AiTelemetrySnapshot>('/api/ai/telemetry'),
-
-  probeBackends: (config: BackendConnectionConfig) =>
-    apiRequest<{ results: BackendServiceProbeResult[] }>('/api/backend/probe', {
-      method: 'POST',
-      body: JSON.stringify(config),
-    }),
-
-  syncBackendContracts: (config: BackendConnectionConfig, symbol: string) =>
-    apiRequest<{
-      marketContext: Record<string, unknown>;
-      optionAnalytics: Record<string, unknown>;
-      usedExternal: boolean;
-      note: string;
-    }>('/api/backend/sync', {
-      method: 'POST',
-      body: JSON.stringify({ ...config, symbol }),
     }),
 };

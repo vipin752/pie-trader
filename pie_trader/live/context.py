@@ -32,9 +32,11 @@ def candle_bias(before: Candle, last: Candle) -> str | None:
 
 
 class Flow:
-    """Bias of the last finished day, week and month."""
+    """Bias of the last finished day, week and month. `closes`: the exchange's closing price by day; where it is not known, the
+    last candle of the day stands in."""
 
-    def __init__(self):
+    def __init__(self, closes: dict[dt.date, float] | None = None):
+        self.closes, self._day = closes if closes is not None else {}, None
         self._bars = {"day": PeriodAggregator(daily_key), "week": PeriodAggregator(weekly_key), "month": PeriodAggregator(monthly_key)}
         self._last: dict[str, Candle] = {}
         self.bias: dict[str, str | None] = dict.fromkeys(self._bars)
@@ -52,9 +54,13 @@ class Flow:
         for name, bars in self._bars.items():
             done = bars.update(c)
             if done:
+                close = self.closes.get(self._day)          # of the last day in this day, week or month
+                if close:
+                    done.high, done.low, done.close = max(done.high, close), min(done.low, close), close
                 if name in self._last:
                     self.bias[name] = candle_bias(self._last[name], done)
                 self._last[name] = done
+        self._day = c.ts.date()
 
     def running(self) -> dict:
         """The day, week and month candles as they stand, and which end came first: open-low-high-close or open-high-low-close."""

@@ -61,6 +61,8 @@ export async function addPerson(token: string, person: { email?: unknown; role?:
 export interface UserAccess {
   mayRegister: boolean;
   mayConnectBroker: boolean;
+  /** Missing from an older gateway: then no. */
+  seesHealth?: boolean;
 }
 
 export const accessOf = async (email: string) => ask<UserAccess>(`/api/access/${encodeURIComponent(email)}`, await serviceToken());

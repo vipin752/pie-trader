@@ -69,11 +69,12 @@ More lots than the plan: never by the system; by hand only after the owner's app
 - Anyone registers with an emailed code. The owner decides on the Admin page who joins, their role, and who may connect a broker while we test.
 - The owner's live prices, money and positions are for the owner.
 - Everybody sees their own broker history and nobody else's. PIE Trader's results are public only when the owner opens them; first ask a SEBI lawyer.
+- Developer and QA: a member's pages and System health, never the owner's money, positions or live prices.
 - Others see a real market day at least 30 days old, and live index prices after connecting their own broker.
 
 ## The team's list
 
-In `docs/CHECKPOINTS.md`: the steps, their order, and where we are. `docs/TRADE_PLAN_AUDIT.md` has the audit of the exit plans.
+In `docs/CHECKPOINTS.md`: the steps, their order, and where we are. `docs/PAPER_TEST.md`: the two weeks of paper trading. `docs/READINESS.md`: security, operation, release. `docs/TRADE_PLAN_AUDIT.md` has the audit of the exit plans.
 
 ## What works, and how it was checked
 
@@ -90,6 +91,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 | Both charts, liquidity map, opening outlook, sectors, gamma exposure, journal, capital curve, weekly limit, other indices (watch), PIE Intelligence | Built on 19 December, tested against the stand-in; not yet on the owner's PC or a live day |
 | Past trades on both charts with replay, plan selector on option prices (phases 1 to 5 of the correction), evidence states, card in rupees with the Risk Engine's answer | Built on 19 December, tested against the stand-in and real past prices; not yet on the owner's PC or a live day |
 | Performance: own broker history, PIE Trader's results (public page closed) | Built on 19 December, tested with the stand-in and two real statements; not yet with Angel One's real answers |
+| Official close, options until 3:45, feed watch, emailed alerts, record of every decision, paper test, System health, backup and restore | Built on 19 December, tested with stand-ins; not yet on a live day |
 | Trade cards, missed cards, past day | Built; not yet seen on a live market day |
 | Paper trading from setup to exit | Built; not yet seen on a live market day |
 | Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |
@@ -100,10 +102,10 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 
 - Only **NIFTY** is traded. The other four indices show side and setups, watch only, until each has its own past-day test.
 - Other users have no live desk, even with their own broker.
-- All roles open the same pages. Which pages Developer and QA may open is not decided.
 - PIE Intelligence explains from stored facts, in words that follow the owner's profile. The separate GenAI repository is not connected, and no real model was tried yet.
 - GIFT NIFTY is not in Angel One's contract list, so there is no value for it.
 - News comes from newspaper feeds only; no Twitter, Telegram or WhatsApp.
+- Real orders: filled quantity, the broker's order book and lost answers are not built. They come before any live order.
 - No server yet: Oracle's free tier in Mumbai has no capacity. The domain is on registry hold.
 
 ## Later

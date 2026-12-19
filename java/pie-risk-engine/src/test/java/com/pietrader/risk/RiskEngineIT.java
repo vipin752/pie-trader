@@ -125,6 +125,23 @@ class RiskEngineIT {
     }
 
     @Test
+    void an_open_trade_keeps_its_money_until_its_result_is_known() {
+        String id = client(200_000);
+        var c = good(id, TEN);
+        engine.approve(c);
+        assertThat(engine.reserved(id)).singleElement().satisfies(r -> {
+            assertThat(r.tradeId()).isEqualTo(c.tradeId());
+            assertThat(r.costInr()).isEqualByComparingTo(c.cost());
+            assertThat(r.openedAt()).isEqualTo(TEN);
+        });
+        assertThat(engine.today(id, TEN).orElseThrow().inUseInr()).isEqualByComparingTo(c.cost());
+        assertThat(engine.reserved(client(200_000))).as("another client").isEmpty();
+        engine.close(c.tradeId(), BigDecimal.ZERO, BigDecimal.ZERO, TEN.plusMinutes(3));
+        assertThat(engine.reserved(id)).isEmpty();
+        assertThat(engine.today(id, TEN).orElseThrow().inUseInr()).isEqualByComparingTo("0");
+    }
+
+    @Test
     void below_one_to_three_there_is_no_trade() {
         refused(trade(client(200_000), 6, 5, 14.95, TEN), "below 1:3");
         assertThat(engine.approve(trade(client(200_000), 6, 5, 15, TEN)).allowed()).isTrue();
@@ -392,6 +409,9 @@ class RiskEngineIT {
         assertThat(send("POST", "/api/risk/decision", order.formatted(tradeId, id, "null"), KEY).statusCode()).isEqualTo(400);
         assertThat(send("POST", "/api/risk/decision", order.formatted(tradeId, id, "65"), KEY).body())
             .isEqualTo("{\"allowed\":true,\"reasons\":[]}");
+        String kept = path.replace("/approval", "/reserved");
+        assertThat(send("GET", kept, null, null).statusCode()).isEqualTo(401);
+        assertThat(send("GET", kept, null, KEY).body()).contains(tradeId);
         String close = "{\"pnlInr\":-100,\"closedAt\":\"2026-12-16T10:05:00\"}";
         assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close, KEY).body()).as("a report without charges, kept from before the update").contains("APPLIED");
         assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close.replace("}", ",\"chargesInr\":-5}"), KEY).statusCode()).isEqualTo(400);

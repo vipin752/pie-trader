@@ -46,7 +46,7 @@ const idp = {
   angel: { up: true, ended: false, account: 'A100200', ltp: 24650.4, calls: 0, logouts: 0 },
 };
 /** Stands in for com.pietrader.access in the Java gateway. Its rules are tested there. */
-const java = { openRegistration: true, brokerForEveryone: false, brokerAllowed: new Set<string>(), removed: new Set<string>(), seen: [] as string[], down: false, stuck: false };
+const java = { openRegistration: true, brokerForEveryone: false, brokerAllowed: new Set<string>(), removed: new Set<string>(), team: new Set<string>(), seen: [] as string[], down: false, stuck: false };
 const javaHistory = { open: false, calls: [] as { what: string; body: any; who: string }[] };
 function resetIdp() {
   Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, signsInAs: { email: 'user@example.com', sub: 'kc-user-1' }, down: false, roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100200', ltp: 24650.4, calls: 0, logouts: 0 } });
@@ -109,7 +109,7 @@ before(async () => {
         if (q.get('day') === '2020-01-01') return send(404, { detail: 'No NIFTY prices are stored for 01 Jan 2020.' });
         return send(200, { day: q.get('day'), asked: [q.get('strike'), q.get('type')] });
       }
-      if (req.url === '/plays/NIFTY') return send(200, { symbol: 'NIFTY', history: 0, last_candle: null, cards: [] });
+      if (req.url === '/plays/NIFTY') return send(200, { symbol: 'NIFTY', history: 0, last_candle: null, cards: [{ id: 'p1' }, { id: 'p2' }] });
       if (req.url?.startsWith('/api/risk/')) {
         risk.approvals.push({ path: req.url, key: req.headers['x-risk-key'], body });
         return send(risk.status, {});
@@ -164,7 +164,7 @@ before(async () => {
         if (java.down) return send(503, {});
         const email = decodeURIComponent(url.slice('/api/access/'.length));
         const removed = java.removed.has(email);
-        return send(200, { mayRegister: !removed && java.openRegistration, mayConnectBroker: !removed && (java.brokerForEveryone || java.brokerAllowed.has(email)) });
+        return send(200, { mayRegister: !removed && java.openRegistration, mayConnectBroker: !removed && (java.brokerForEveryone || java.brokerAllowed.has(email)), seesHealth: !removed && java.team.has(email) });
       }
       if (url.startsWith('/api/admin/')) {
         java.seen.push(`${req.method} ${url} ${body}`);
@@ -173,6 +173,9 @@ before(async () => {
         if (req.method === 'POST') return send(200, { registered: false });
         return send(200, { openRegistration: java.openRegistration, brokerForEveryone: java.brokerForEveryone, people: [] });
       }
+      if (url === '/api/team-health') return send(200, { parts: { redis: { up: true, note: null } } });
+      if (url === '/api/audit/plans') return send(200, { p1: { state: 'REFUSED', message: 'The price has already moved away from the plan.' } });
+      if (url === '/api/audit/paper-test') return send(200, { verdict: 'RUNNING' });
       if (url === '/api/desk') return send(200, { brokerConnected: true, mode: 'PAPER', moneyState: 'NOT_APPROVED', money: null, positions: [], closedToday: [] });
       if (url.startsWith('/api/options/chain')) return send(200, { asked: url });
       if (url === '/api/broker/funds') return send(200, { net: 5 });
@@ -369,7 +372,7 @@ test('LOGIN-3: a verified user without a plan can sign in but not open the works
   const token = await login();
   const info = (await (await call('/api/auth/session', token)).json()) as Record<string, unknown>;
   assert.equal(info.hasWorkspace, false);
-  for (const url of ['/api/desk/state', '/api/ai/telemetry']) assert.equal((await call(url, token)).status, 402, url);
+  for (const url of ['/api/desk/state', '/api/brokers']) assert.equal((await call(url, token)).status, 402, url);
   assert.equal((await call('/api/subscription', token)).status, 200);
 });
 
@@ -757,21 +760,11 @@ test('ORDER-1: the usual lots go straight through; more need the emailed code', 
   assert.doesNotMatch(JSON.stringify(kept), /code_hash/);
 });
 
-test('BROKER-2: a caller cannot redirect a user token to another address', async () => {
+test('BROKER-2: the old test routes that asked the gateway with a user token are gone', async () => {
   resetIdp();
   const token = await login();
-  let leaked = 0;
-  const thief = createServer((_req, res) => {
-    leaked += 1;
-    res.end('{}');
-  });
-  await new Promise<void>((r) => thief.listen(0, '127.0.0.1', r));
-  const address = thief.address();
-  const evil = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
-  const body = { javaGatewayUrl: evil, javaRiskEngineUrl: evil, pythonAnalyticsUrl: evil, preferExternalData: true, symbol: 'NIFTY 50' };
-  for (const url of ['/api/backend/probe', '/api/backend/sync']) assert.equal((await call(url, token, 'POST', body)).status, 200);
-  thief.close();
-  assert.equal(leaked, 0);
+  for (const url of ['/api/backend/probe', '/api/backend/sync', '/api/ai/platform-chat', '/api/stories', '/api/product/feedback', '/api/research-brief', '/api/experience-chat'])
+    assert.equal((await call(url, token, 'POST', {})).status, 404, url);
 });
 
 test('SESSION-1: each device has its own login; signing out one keeps the other', async () => {
@@ -1071,6 +1064,25 @@ test('DESK-2: the desk and "close all" are for the owner, and a position that st
   java.stuck = false;
   assert.equal(stuck.status, 502);
   assert.match(String((await json(stuck)).error), /Not closed: NIFTY/);
+});
+
+test('HEALTH-1: Developers and QA see the state of the system, and nothing of the owner; the owner sees what became of each plan', async () => {
+  resetIdp();
+  const user = await login();
+  assert.equal((await call('/api/system/health', user)).status, 403);
+  assert.equal((await call('/api/system/health')).status, 401);
+  java.team.add('user@example.com');
+  assert.equal((await json(await call('/api/auth/session', user))).seesHealth, true);
+  const seen = await json(await call('/api/system/health', user));
+  assert.deepEqual(Object.keys(seen).sort(), ['email', 'gateway', 'websiteSince']);
+  for (const url of ['/api/broker/desk', '/api/broker/paper-test', '/api/broker/events', '/api/people']) assert.equal((await call(url, user)).status, 403, url);
+  assert.equal((await call('/api/broker/paper-test/start', user, 'POST')).status, 403);
+  java.team.clear();
+  Object.assign(idp, OWNER_LOGIN);
+  const owner = await login();
+  const { cards } = (await json(await call('/api/broker/plays', owner))) as unknown as { cards: { id: string; answer?: { state: string } }[] };
+  assert.deepEqual(cards.map((c) => c.answer?.state), ['REFUSED', undefined]);
+  assert.equal((await json(await call('/api/broker/paper-test', owner))).verdict, 'RUNNING');
 });
 
 test('CHAIN-1: the option chain comes from Java, for the owner only, and only a plain index and date are passed on', async () => {

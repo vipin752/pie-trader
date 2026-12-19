@@ -91,6 +91,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
   const { card, detail } = c;
   const past = card.probability;
   const known = Object.values(detail.evidence).filter((v) => v != null).length;
+  const refused = c.answer && c.answer.state !== 'OPENED' ? c.answer.message : null;
   const over = new Date(card.valid_until).getTime() < Date.now();
   return (
     <article className="card space-y-4 p-4 sm:p-5">
@@ -99,14 +100,14 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
           <div className="flex flex-wrap items-center gap-2">
             <Chip tone={c.side === 'CE' ? 'up' : 'down'}>{c.side === 'CE' ? '▲ Bullish' : '▼ Bearish'}</Chip>
             {card.play && <Chip tone="accent">1:{card.play} plan</Chip>}
-            <Chip tone={filled ? 'up' : !card.traded ? 'soft' : over ? 'warn' : 'accent'}>{filled ? 'Filled on paper' : !card.traded ? 'Rejected' : over ? `Expired at ${time(card.valid_until)}` : `Candidate until ${time(card.valid_until)}`}</Chip>
+            <Chip tone={filled ? 'up' : !card.traded || refused ? 'soft' : c.answer ? 'up' : over ? 'warn' : 'accent'}>{filled ? 'Filled on paper' : !card.traded || refused ? 'Rejected' : c.answer ? 'Bought on paper, finished' : over ? `Expired at ${time(card.valid_until)}` : `Candidate until ${time(card.valid_until)}`}</Chip>
           </div>
           <h3 className="text-lg font-bold">{card.option ? `${symbol} ${card.option}` : `${symbol} ${c.side === 'CE' ? 'call' : 'put'} setup`}</h3>
           <p className="text-xs text-soft">Found at {time(c.found_at)}</p>
         </div>
         <dl className="sm:text-right"><Stat label="Evidence score" note={detail.coverage != null ? `${detail.coverage}% of the evidence known` : `${known} of 12 checks known`}>{c.score}/100</Stat></dl>
       </div>
-      {!card.traded && <p>Why not: {card.reason}</p>}
+      {(!card.traded || refused) && <p>Why not: {refused ?? card.reason}</p>}
       {card.selector && <PlanChoice s={card.selector} />}
       {card.entry && card.stop && (
         <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 sm:grid-cols-5">
