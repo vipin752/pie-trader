@@ -95,7 +95,7 @@ public class SecurityConfig {
                     "/api/system/**", "/actuator/**"
                 ).hasAuthority("PERM_trader.ops")
                 .requestMatchers(HttpMethod.POST, "/api/options/test-kafka/{symbol}").hasAuthority("PERM_trader.ops")
-                .requestMatchers(HttpMethod.GET, "/api/desk", "/api/desk/modes", "/api/desk/journal", "/api/desk/card", "/api/market/wide", "/api/options/chain", "/api/broker/funds", "/api/broker/mirae/status", "/api/broker/mirae/quotes", "/api/broker/status", "/api/broker/test/ltp", "/api/broker/option", "/api/broker/strikes").hasAuthority("PERM_trader.ops")
+                .requestMatchers(HttpMethod.GET, "/api/desk", "/api/desk/modes", "/api/desk/cards", "/api/desk/journal", "/api/desk/card", "/api/market/wide", "/api/options/chain", "/api/broker/funds", "/api/broker/mirae/status", "/api/broker/mirae/quotes", "/api/broker/status", "/api/broker/test/ltp", "/api/broker/option", "/api/broker/strikes").hasAuthority("PERM_trader.ops")
                 .requestMatchers(HttpMethod.POST, "/api/broker/test/order").hasAuthority("PERM_trader.ops")
 
                 // ── Option analytics execution trigger (CR-002 command) ──
@@ -114,7 +114,7 @@ public class SecurityConfig {
                 // ── Administrative (broker login, emergency unlock/reset, mode) ─
                 .requestMatchers(HttpMethod.POST,
                     "/api/execution/unlock/{symbol}", "/api/execution/reset/{symbol}",
-                    "/api/mode", "/api/broker/login", "/api/broker/mirae/login"
+                    "/api/mode", "/api/desk/cards/{id}/skip", "/api/broker/login", "/api/broker/mirae/login"
                 ).hasAuthority("PERM_trader.admin")
 
                 // ── People: who may register, sign in and connect a broker ─

@@ -749,6 +749,45 @@ app.use('/api/broker', requireAuthMiddleware, requireOwner);
 const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
 
 app.get('/api/broker/status', handle(async (req, res) => void res.json(await brokerStatus(ownerToken(req)))));
+app.get(
+  '/api/broker/cards',
+  handle(async (req, res) => {
+    const week = String(req.query.week ?? '');
+    if (week && !/^\d{4}-\d{2}-\d{2}$/.test(week)) {
+      res.status(400).json({ error: 'Choose a week by one of its days.' });
+      return;
+    }
+    res.json(await gateway(`/api/desk/cards${week && `?week=${week}`}`, ownerToken(req), {}, 12_000));
+  })
+);
+app.get(
+  '/api/broker/cards/:id/plan',
+  handle(async (req, res) => {
+    const id = String(req.params.id);
+    if (/^[0-9a-f-]{36}$/.test(id)) await fromAnalytics(res, `/card-plan/${id}`, 30_000);
+    else res.status(400).json({ error: 'That is not a card.' });
+  })
+);
+app.get(
+  '/api/broker/structure',
+  handle(async (req, res) => {
+    const frame = String(req.query.frame ?? '15');
+    if (['3', '5', '15', '30', '60', 'day'].includes(frame)) await fromAnalytics(res, `/structure/NIFTY?frame=${frame}`, 30_000);
+    else res.status(400).json({ error: 'Choose 3, 5, 15, 30 or 60 minutes, or the day.' });
+  })
+);
+app.post(
+  '/api/broker/cards/:id/skip',
+  handle(async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^[0-9a-f-]{36}$/.test(id)) {
+      res.status(400).json({ error: 'That is not a card.' });
+      return;
+    }
+    await gateway(`/api/desk/cards/${id}/skip`, ownerToken(req), { method: 'POST' });
+    res.json({ ok: true });
+  })
+);
 app.get('/api/broker/modes', handle(async (req, res) => void res.json(await gateway('/api/desk/modes', ownerToken(req)))));
 app.get('/api/broker/desk', handle(async (req, res) => void res.json(await gateway('/api/desk', ownerToken(req)))));
 app.post(

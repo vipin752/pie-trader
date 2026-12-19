@@ -210,6 +210,46 @@ export interface MarketView {
 }
 /** From MarketStatus in Java: are the prices of this moment? */
 export interface Market { state: 'LIVE' | 'STALE' | 'OPTIONS_ONLY' | 'CLOSED' | 'DISCONNECTED'; lastPriceAt: number | null; note: string | null }
+export type CardStatus = 'AVAILABLE' | 'EXECUTED_PAPER' | 'EXECUTED_LIVE' | 'SKIPPED' | 'MISSED' | 'REFUSED' | 'INVALIDATED' | 'EXPIRED';
+/** A stored card with what became of it, from com.pietrader.desk.CardBoard. */
+export interface BoardCard {
+  card: PlayCard & { symbol: string };
+  status: CardStatus; why: string; since: string; maySkip: boolean;
+  execution: { open: boolean; option: string; entry: number | null; lots: number; quantity: number; sold: number; exit: number | null; gross: number | null; charges: number | null; net: number | null } | null;
+  steps: { at: string; what: string; note: string }[];
+}
+export interface CardWeek { monday: string; today: string; selected: string | null; days: { day: string; trading: boolean; cards: BoardCard[] }[]; earlier: string | null; later: string | null }
+export interface Tier {
+  tier: string; available: boolean; reason: string; price?: number; names?: string[]; points?: number; r?: number;
+  past?: { days: number; reached: number; share: number | null; minutes: number | null };
+  premium?: number; gross?: number; net?: number; net_r?: number; book?: number; left?: number;
+}
+export interface StrikeRow {
+  option: string; where: string; chosen: boolean; verdict: string; price?: number; oi?: number | null; oi_change_pct?: number | null;
+  delta?: number; gamma?: number; theta_hour?: number; vega?: number; iv?: number; stop?: number; risk_pct?: number; at_target?: number; reward?: number | null;
+}
+/** Research for one card, from pie_trader/live/tiers.py. It changes no plan and no order. */
+export interface CardPlan {
+  error?: string; minutes_left: number; rows: Tier[]; in_the_way: { price: number; names: string[] }[]; beyond: { price: number; names: string[]; r: number } | null;
+  option: { name: string; lots: number; lot: number; iv: number | null } | null; approved_plan: number | null; warning: string | null;
+  pullback: { kind: string; why: string[] }; vwap: { price: number; source: string } | null;
+  strikes: { rows: StrikeRow[]; expiry?: string; note: string };
+}
+export interface ZoneView {
+  frame: string; kind: string; side: 'CE' | 'PE'; top: number; bottom: number; state: string; created: string; known: string; madeBy: string; touches: number;
+  firstTouch: string | null; lastTouch: string | null; depthPct: number; reaction: number; turned: string | null; reclaimed: string | null; inParent?: string | null;
+}
+export interface LongLevel { name: string; price: number; side: 'BSL' | 'SSL'; state: 'OPEN' | 'SWEPT' | 'BROKEN'; at: string | null; confirmed: string | null; frame: string; from: string; to: string; whole: boolean }
+/** One chart with everything on it, from pie_trader/live/zones.py. */
+export interface StructureView {
+  error?: string; frame: string; parent: string | null; at: string; price: number; candles: Bar[]; zones: ZoneView[]; parentZones: ZoneView[];
+  swings: { at: string; price: number; name: string; top: boolean; taken: boolean }[];
+  events: { at: string; kind: string; side: 'CE' | 'PE'; level: number; displacement: boolean }[];
+  inducement: { side: 'CE' | 'PE'; price: number; at: string; block: [number, number] }[];
+  trend: 'CE' | 'PE' | null; parentTrend: 'CE' | 'PE' | null; long: LongLevel[]; side: 'CE' | 'PE' | null; bias: Record<'day' | 'week' | 'month', 'CE' | 'PE' | null>;
+  sequence: Record<'15' | '5', string>;
+  story: { lean: 'CE' | 'PE' | null; sentences: string[]; scenarios: { side: 'CE' | 'PE'; if: string; then: string; not: string; trap: string | null }[] };
+}
 export interface BrokerStatus { connected: boolean; clientId: string; endedAt: number | null }
 /** Paper or live, and what live still needs, from com.pietrader.desk.LiveGate. Nothing on a screen can open the lock. */
 export interface Modes {
@@ -228,14 +268,14 @@ export interface Desk {
     approved: number; booked: number; open: number; lossLimit: number; canStillLose: number;
     trades: number; maxTrades: number; lots: number; weekLossLimit?: number; week?: number; inUse?: number; scalping: boolean; coolingDownMinutes: Record<string, number>;
   } | null;
-  positions: { symbol: string; option: string; quantity: number; bought: number; entry: number; price: number; stop: number; target: number; play: number; pnl: number; since: number }[];
+  positions: { symbol: string; option: string; quantity: number; bought: number; entry: number; price: number; stop: number; target: number; play: number; pnl: number; since: number; priceAt?: number | null }[];
   /** How far the past prices are on their way to the intelligence engine; null before the first login. */
   pastPrices?: { state: 'LOADING' | 'SENT' | 'FAILED'; candles: number; problem: string | null } | null;
   closedToday: { symbol: string; option: string | null; entry: number | null; exit: number | null; pnl: number | null; reason: string | null; at: number | null }[];
 }
 /** [minute, open, high, low, close] */
 export type Bar = [string, number, number, number, number];
-export interface Level { name: string; price: number; side: 'BSL' | 'SSL' | null; state: 'OPEN' | 'SWEPT' | 'TESTING' | 'BROKEN' | 'REFERENCE'; at?: string }
+export interface Level { swept_at?: string; name: string; price: number; side: 'BSL' | 'SSL' | null; state: 'OPEN' | 'SWEPT' | 'TESTING' | 'BROKEN' | 'REFERENCE'; at?: string }
 /** From pie_trader/live/liquidity.py: both charts of a trade, and the liquidity map. */
 export interface Charts {
   error?: string;
@@ -244,7 +284,7 @@ export interface Charts {
   pools: { side: 'BSL' | 'SSL'; price: number; touches: number; equal: boolean; since: string }[];
   zones: { kind: string; side: 'CE' | 'PE'; top: number; bottom: number; state: string; since: string }[];
   events: { at: string; kind: string; side: 'CE' | 'PE'; level: number; displacement: boolean }[];
-  range: { low: number; high: number; middle: number; where: 'DISCOUNT' | 'PREMIUM'; ote_calls: [number, number]; ote_puts: [number, number] } | null;
+  range: { low: number; high: number; middle: number; where: 'DISCOUNT' | 'PREMIUM' | 'ABOVE' | 'BELOW'; ote_calls: [number, number]; ote_puts: [number, number] } | null;
   structure: Record<'15' | '5', string>;
   targets: Record<'CE' | 'PE', number[]>;
   index: Bar[];
@@ -499,6 +539,10 @@ export const pieApi = {
   approveOrder: (id: string, code: string) => postSealed<OrderAnswer>(`/api/broker/orders/${id}/approve`, { code }),
   cancelOrder: (id: string) => post<{ ok: true }>(`/api/broker/orders/${id}/cancel`),
   getOrders: () => apiRequest<OrderRecord[]>('/api/broker/orders'),
+  getCardWeek: (week: string) => apiRequest<CardWeek>(`/api/broker/cards${week && `?week=${week}`}`),
+  getCardPlan: (id: string) => apiRequest<CardPlan>(`/api/broker/cards/${id}/plan`),
+  getStructure: (frame: string) => apiRequest<StructureView>(`/api/broker/structure?frame=${frame}`),
+  skipCard: (id: string) => post<{ ok: true }>(`/api/broker/cards/${id}/skip`),
   getModes: () => apiRequest<Modes>('/api/broker/modes'),
   getDesk: () => apiRequest<Desk>('/api/broker/desk'),
   closeAllPositions: () => post<object>('/api/broker/close-all'),

@@ -81,6 +81,16 @@ public class PythonAnalyticsClient {
         }
     }
 
+    /** Every stored trade card of these days; null when Python does not answer. */
+    public JsonNode cards(java.time.LocalDate first, java.time.LocalDate last) {
+        try {
+            return quick.getForObject(baseUrl + "/cards?first=" + first + "&last=" + last, JsonNode.class);
+        } catch (Exception e) {
+            log.warn("⚠️ The trade cards are not available: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /** Python's side of the paper test; null when it does not answer. */
     public JsonNode validation(String symbol, java.time.LocalDate first, java.time.LocalDate last) {
         try {

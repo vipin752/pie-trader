@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { pieApi, type Desk, type PlayCard, type TodaysPlays } from '../services/pieApiClient';
+import { CardResearch } from './CardResearch';
 import { TwoCharts, type Line } from './Charts';
 import { Evidence, InRupees, itemsOf, PlanChoice } from './Decision';
 import { Card as Box, Chip, Stat } from './Look';
@@ -86,8 +87,10 @@ function ending({ plays, outcome }: NonNullable<TodaysPlays['past']>[number]): s
   return hit ? `1:${hit} reached` : r > 0 ? `ended early, +${r}R` : r < 0 ? `stopped, ${r}R` : 'ended at the buying price';
 }
 
-const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, filled, symbol = 'NIFTY' }) => {
+/** `history`: from the board. Such a card tells what happened, asks the Risk Engine nothing and can order nothing. */
+export const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string; history?: { chip: React.ReactNode; why: string; children: React.ReactNode } }> = ({ c, filled, symbol = 'NIFTY', history }) => {
   const [charts, setCharts] = useState(false);
+  const [research, setResearch] = useState(false);
   const { card, detail } = c;
   const past = card.probability;
   const known = Object.values(detail.evidence).filter((v) => v != null).length;
@@ -100,14 +103,15 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
           <div className="flex flex-wrap items-center gap-2">
             <Chip tone={c.side === 'CE' ? 'up' : 'down'}>{c.side === 'CE' ? '▲ Bullish' : '▼ Bearish'}</Chip>
             {card.play && <Chip tone="accent">1:{card.play} plan</Chip>}
-            <Chip tone={filled ? 'up' : !card.traded || refused ? 'soft' : c.answer ? 'up' : over ? 'warn' : 'accent'}>{filled ? 'Filled on paper' : !card.traded || refused ? 'Rejected' : c.answer ? 'Bought on paper, finished' : over ? `Expired at ${time(card.valid_until)}` : `Candidate until ${time(card.valid_until)}`}</Chip>
+            {history ? history.chip : <Chip tone={filled ? 'up' : !card.traded || refused ? 'soft' : c.answer ? 'up' : over ? 'warn' : 'accent'}>{filled ? 'Filled on paper' : !card.traded || refused ? 'Rejected' : c.answer ? 'Bought on paper, finished' : over ? `Expired at ${time(card.valid_until)}` : `Candidate until ${time(card.valid_until)}`}</Chip>}
           </div>
           <h3 className="text-lg font-bold">{card.option ? `${symbol} ${card.option}` : `${symbol} ${c.side === 'CE' ? 'call' : 'put'} setup`}</h3>
-          <p className="text-xs text-soft">Found at {time(c.found_at)}</p>
+          <p className="text-xs text-soft">Found at {time(c.found_at)} · setup {c.id.slice(0, 8)}</p>
         </div>
         <dl className="sm:text-right"><Stat label="Evidence score" note={detail.coverage != null ? `${detail.coverage}% of the evidence known` : `${known} of 12 checks known`}>{c.score}/100</Stat></dl>
       </div>
-      {(!card.traded || refused) && <p>Why not: {refused ?? card.reason}</p>}
+      {history ? <p>{history.why}</p> : (!card.traded || refused) && <p>Why not: {refused ?? card.reason}</p>}
+      {history?.children}
       {card.selector && <PlanChoice s={card.selector} />}
       {card.entry && card.stop && (
         <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 sm:grid-cols-5">
@@ -115,7 +119,7 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
           {Object.entries(card.targets ?? {}).map(([n, at]) => <Stat key={n} label={`Target 1:${n}`} tone="text-up">{rupees(at)}</Stat>)}
         </dl>
       )}
-      {card.option && card.entry && card.stop && card.play && !over && <InRupees symbol={symbol} card={card} />}
+      {card.option && card.entry && card.stop && card.play && !over && !history && <InRupees symbol={symbol} card={card} />}
       {card.option_detail?.delta != null && (
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5">
           <Stat label="Delta">{card.option_detail.delta}</Stat><Stat label="Gamma">{card.option_detail.gamma ?? '–'}</Stat>
@@ -154,7 +158,11 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
           {detail.context.vix == null ? 'not known' : `${detail.context.vix.toFixed(2)} (${detail.context.mood})`}
         </p>
       )}
-      <button type="button" aria-expanded={charts} onClick={() => setCharts((v) => !v)} className="min-h-[44px] rounded-lg border border-edge px-4 font-semibold cursor-pointer hover:bg-raised">{charts ? 'Hide the charts' : 'Show both charts of this moment'}</button>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" aria-expanded={charts} onClick={() => setCharts((v) => !v)} className="min-h-[44px] rounded-lg border border-edge px-4 font-semibold cursor-pointer hover:bg-raised">{charts ? 'Hide the charts' : 'Show both charts of this moment'}</button>
+        <button type="button" aria-expanded={research} onClick={() => setResearch((v) => !v)} className="min-h-[44px] rounded-lg border border-edge px-4 font-semibold cursor-pointer hover:bg-raised">{research ? 'Hide targets and strikes' : 'Targets and strikes'}</button>
+      </div>
+      {research && <CardResearch id={c.id} />}
       {charts && <TwoCharts symbol={symbol} option={card.option} expiry={card.expiry} until={c.found_at.slice(0, 19)} plan={planLines(card)} />}
       <Evidence items={itemsOf(detail)} />
     </article>
