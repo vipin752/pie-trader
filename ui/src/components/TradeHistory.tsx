@@ -43,7 +43,7 @@ export const TradeHistory: React.FC = () => {
         </select>
       </label>
     }>
-      <p className="text-soft">What today’s rules would have done on past days. These are not your own orders; those are in the journal. Your rupee limits are not applied here: the Risk Engine would refuse some of these trades, such as a 1:10 whose stop costs more than your daily limit.</p>
+      <p className="text-soft">What today’s rules would have done on past days. These are not your own orders; those are in the journal. The first figures are without your money limits; the line below shows what the limits would have left.</p>
       {error && !h && <p role="alert" className="text-down">{error}</p>}
       {h?.state === 'FAILED' && <p role="alert" className="text-down">The past days could not be read. Look at the Python window for the reason.</p>}
       {(!h || h.state === 'WORKING') && !error && <p>Reading the past days. Five years take about a minute.</p>}
@@ -51,12 +51,17 @@ export const TradeHistory: React.FC = () => {
         <>
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-7">
             <Stat label="Traded" note={`${s.rejected} refused`}>{s.taken}</Stat><Stat label="Won">{s.wins}</Stat><Stat label="Lost">{s.losses}</Stat><Stat label="Break-even">{s.even}</Stat>
-            <Stat label="Average result" note={s.range_r === null ? undefined : `give or take ${s.range_r.toFixed(2)} R`}>{s.average_r === null ? 'None' : `${s.average_r > 0 ? '+' : ''}${s.average_r.toFixed(2)} R`}</Stat>
+            <Stat label="Average result" note={s.range_r === null ? undefined : `after charges, give or take ${s.range_r.toFixed(2)} R`}>{s.average_r === null ? 'None' : `${s.average_r > 0 ? '+' : ''}${s.average_r.toFixed(2)} R`}</Stat>
             <Stat label="After charges" tone={tone(s.net)}>{inr(s.net)}</Stat><Stat label="Deepest fall">{s.fall_r.toFixed(1)} R</Stat>
           </dl>
           {s.average_r !== null && s.range_r !== null && Math.abs(s.average_r) <= s.range_r && <p className="text-warn">This range includes zero, so these trades prove neither a profit nor a loss.</p>}
           {s.average_r !== null && s.range_r !== null && s.average_r < -s.range_r && <p className="text-down">In this period the rules lost money, by more than chance explains.</p>}
           {h!.days_with_prices! < h!.days_with_setups! && <p className="text-warn">Option prices are stored for {h!.days_with_prices} of the {h!.days_with_setups} days with a setup. On the others no trade can be shown, and none is made up.</p>}
+          {h!.limits && s.taken > 0 && (
+            <ul className="grid gap-3 sm:grid-cols-3">
+              {h!.limits.map((l) => <li key={l.approved} className="well p-3"><span className="text-xs text-soft">With ₹{(l.approved / 100000).toLocaleString('en-IN')} lakh and the Risk Engine’s limits</span><span className="block"><strong className={`num ${tone(l.net)}`}>{inr(l.net)}</strong>, {l.taken} trades, deepest fall ₹{l.fall.toLocaleString('en-IN')}</span></li>)}
+            </ul>
+          )}
           <div className="flex flex-wrap gap-3">
             {FILTERS.map((f) => (
               <label key={f.name} className="text-xs text-soft">{f.name}

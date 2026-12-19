@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { pieApi, type EvidenceItem, type PlayCard, type Selector } from '../services/pieApiClient';
+import { pieApi, type EvidenceItem, type PlayCard, type PlanTime, type Selector } from '../services/pieApiClient';
 import { Chip, Stat, type Tone } from './Look';
 import { usePolling } from './TradingDesk';
 
@@ -32,6 +32,14 @@ export const Evidence: React.FC<{ items: EvidenceItem[] }> = ({ items }) => (
   </details>
 );
 
+const percent = (n: number) => `${Math.round(n * 100)}%`;
+const inTime = (t: PlanTime): string => t.state === 'NOT_ENOUGH_DATA' ? `Time to the target: not enough data (${t.trades} trades).`
+  : `${percent(t.in_time!)} of ${t.trades} earlier trades reached the last target within ${t.minutes_left} minutes. Stopped first: ${percent(t.stop_first!)}.`;
+const left = (l: Record<string, number>): string => {
+  const out = Object.entries(l).filter(([, n]) => n > 0).map(([why, n]) => `${n} ${why}`);
+  return out.length ? ` Not counted: ${out.join(', ')}.` : '';
+};
+
 export const PlanChoice: React.FC<{ s: Selector }> = ({ s }) => (
   <details className="well p-3">
     <summary className="cursor-pointer"><span className="font-semibold">Plan chosen: {s.plan === 'WAIT' ? 'wait' : `1:${s.plan}`}.</span> {s.why}</summary>
@@ -40,10 +48,14 @@ export const PlanChoice: React.FC<{ s: Selector }> = ({ s }) => (
         {Object.entries(s.plans).map(([n, p]) => (
           <div key={n} className="space-y-1">
             <p className="flex items-center gap-2 font-semibold">1:{n} <Chip tone={p.fits ? 'up' : 'soft'}>{p.fits ? 'Fits' : 'Does not fit'}</Chip></p>
+            {p.eligibility?.cost != null && <p className="text-xs text-soft">{p.eligibility.lots} lots, {inr(p.eligibility.cost)}</p>}
             <ul className="space-y-1 text-xs">{p.for.map((t) => <li key={t}><span className="text-up">For:</span> {t}</li>)}{p.against.map((t) => <li key={t}><span className="text-warn">Against:</span> {t}</li>)}</ul>
+            {p.time && <p className="text-xs text-soft">{inTime(p.time)}</p>}
           </div>
         ))}
       </div>
+      {s.evidence && <p className="text-xs">{s.evidence.trades ? `Evidence: ${s.evidence.trades} finished option trades, ${s.evidence.from} to ${s.evidence.to}, each on its own option’s prices.` : 'Evidence: no finished option trade yet, so 1:3 stays the standard.'}{left(s.evidence.left_out)}</p>}
+      {s.contract && <p className="text-xs">Option: {s.contract.underlying} {s.contract.strike} {s.contract.opt}, ends {s.contract.expiry}, lot of {s.contract.lot}. Entry {price(s.contract.entry)}, stop {price(s.contract.stop)}.</p>}
       <p className="text-xs"><strong>The setup is over if:</strong> {s.invalid_if.join(' ')}</p>
       <p className="text-xs text-soft">A recommendation, not a permission. The Risk Engine decides.</p>
     </div>
@@ -60,6 +72,7 @@ export const InRupees: React.FC<{ symbol: string; card: PlayCard['card'] }> = ({
   return (
     <div className="space-y-3 border-b border-line pb-4">
       <div className="flex flex-wrap items-center gap-2"><Chip tone={c.allowed ? 'up' : 'down'}>{c.allowed ? 'Risk Engine: allowed now' : 'Risk Engine: refused'}</Chip>{!c.live && <span className="text-xs text-warn">No live price now. Worked out from the card’s entry price.</span>}</div>
+      {c.play !== play && <p className="text-warn">The selector recommends 1:{play}. With your approved money and style this is traded as 1:{c.play}.</p>}
       {c.reasons.length > 0 && <ul className="list-disc pl-5">{c.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {c.lots > 0 && c.risk > 0 && (
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">

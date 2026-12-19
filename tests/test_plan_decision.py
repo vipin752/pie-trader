@@ -2,6 +2,8 @@
 import dataclasses
 import datetime as dt
 import json
+import os
+import uuid
 
 import pytest
 
@@ -10,8 +12,10 @@ from pie_trader.live import history
 from pie_trader.live.evidence import MIN_TRADES, advantage, chances
 from pie_trader.live.option_outcomes import Purchase
 from pie_trader.live.pastday import decide, option_charts, review
+from pie_trader.live.plan_report import report
 from pie_trader.live.plays import LOTS
 from pie_trader.live.selector import WAIT, select
+from pie_trader.live.store import Store
 from test_live import T, setup
 from test_pastday import Memory
 
@@ -142,3 +146,23 @@ def test_list_past_day_and_replay_show_the_same_decision(market):
     assert there["trade"]["play"] == there["selector"]["plan"] == again["decision"]["selector"]["plan"] == again["card"]["plan"] == x["plan"]
     assert again["decision"]["selector"]["contract"]["expiry"] == x["expiry"] and there["trade"]["result"] == x["net"]
     assert there["selector"]["evidence"]["trades"] == x["evidence"] == sum(r["known"] <= x["at"] for r in run["records"])
+
+
+@pytest.mark.skipif(not os.getenv("PIE_TEST_DB_URL"), reason="needs a Postgres database")
+def test_evidence_survives_a_restart_and_is_replaced_as_a_whole():
+    store, index = Store(os.environ["PIE_TEST_DB_URL"]), "TEST" + uuid.uuid4().hex[:8].upper()
+    records = [{**r, "setup_id": str(uuid.uuid4())} for r in past(3)]
+    store.replace_option_evidence(index, records[::-1])
+    assert Store(os.environ["PIE_TEST_DB_URL"]).option_evidence(index) == records, "oldest first, with the whole contract"
+    with pytest.raises(Exception):
+        store.replace_option_evidence(index, [{**records[0], "opt": "SPOT"}])
+    assert len(store.option_evidence(index)) == 3, "a bad one changes nothing"
+    store.replace_option_evidence(index, [])
+    assert store.option_evidence(index) == []
+
+
+def test_the_report_says_what_the_trades_say(market):
+    _, run = market
+    text = report(run)
+    taken = [x for x in run["lines"] if x["result"] != "REJECTED"]
+    assert f"the selector's in {len(taken)} of {len(taken)} trades" in text and "WAIT had a trade in 0 cases" in text and "not available" in text

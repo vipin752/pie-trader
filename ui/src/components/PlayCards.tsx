@@ -135,11 +135,11 @@ const Card: React.FC<{ c: PlayCard; filled: boolean; symbol?: string }> = ({ c, 
                 <div>No room to this target today.</div>
               ) : p ? (
                 <div>
-                  Reached in <strong>{Math.round(p.probability * 100)}%</strong> of {past.history} {past.basis}
+                  Reached in <strong>{Math.round(p.probability * 100)}%</strong> of {p.trades ?? past.history} {past.basis}
                   <span className="block text-xs">Likely range {Math.round(p.low * 100)}–{Math.round(p.high * 100)}% · average {p.average_r > 0 ? '+' : ''}{p.average_r}R</span>
                 </div>
               ) : (
-                <div>Not enough history ({past.history} of 30 setups).</div>
+                <div>Not enough history yet: 30 finished option trades with room for it are needed.</div>
               )}
               {result && offered && <div className="text-xs">Result on the index chart: {result.hit ? 'target reached' : 'ended early'}, {result.r > 0 ? '+' : ''}{result.r}R</div>}
             </div>

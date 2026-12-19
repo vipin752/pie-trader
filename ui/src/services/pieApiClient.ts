@@ -90,10 +90,15 @@ export interface SessionInfo {
 
 /** One piece of evidence, from Setup.items in pie_trader/live/finder.py. */
 export interface EvidenceItem { name: string; state: 'AVAILABLE' | 'MISSING' | 'STALE' | 'CONFLICTING' | 'NOT APPLICABLE' | 'INVALID'; for: boolean | null; source: string; timeframe: string; at: string | null }
+/** Earlier trades that reached the last target in the minutes that are left, from pie_trader/live/evidence.py. */
+export interface PlanTime { state: 'READY' | 'NOT_ENOUGH_DATA'; trades: number; minutes_left?: number; in_time?: number; stop_first?: number }
 /** Which exit plan fits, from pie_trader/live/selector.py. It recommends; the Risk Engine decides. */
 export interface Selector {
   plan: 3 | 6 | 10 | 'WAIT'; why: string; minutes_left: number;
-  plans: Record<string, { fits: boolean; for: string[]; against: string[] }>;
+  plans: Record<string, { fits: boolean; for: string[]; against: string[]; time?: PlanTime; eligibility?: { lots: number; cost: number | null; needs: number } }>;
+  /** Missing on cards stored before 19 December 2026. */
+  evidence?: { trades: number; from: string | null; to: string | null; left_out: Record<string, number> };
+  contract?: { underlying: string; opt: 'CE' | 'PE'; strike: number; expiry: string; lot: number; entry: number; stop: number } | null;
   supports: string[]; missing: string[]; stale: string[]; conflicting: string[]; invalid_if: string[];
 }
 /** A card in lots and rupees with the Risk Engine's answer, from CardService in Java. */
@@ -110,6 +115,8 @@ export interface PastDecision {
 }
 export interface TradeHistory {
   state: 'WORKING' | 'READY' | 'FAILED'; from?: string; days_with_setups?: number; days_with_prices?: number; trades?: PastDecision[];
+  /** What the Risk Engine's limits would have left, for three approved amounts. */
+  limits?: { approved: number; taken: number; refused: Record<string, number>; net: number; fall: number; wins: number; lots: number }[];
   sum?: { taken: number; rejected: number; wins: number; losses: number; even: number; average_r: number | null; range_r: number | null; net: number; fall_r: number };
 }
 export interface Replay {
@@ -145,7 +152,7 @@ export interface PlayCard {
     probability: {
       history: number;
       basis: string;
-      plays: Record<string, { probability: number; low: number; high: number; average_r: number } | null>;
+      plays: Record<string, { probability: number; low: number; high: number; average_r: number; trades?: number } | null>;
     };
   };
   outcome: Record<string, { r: number; hit: boolean }> | null;

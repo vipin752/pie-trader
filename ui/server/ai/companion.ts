@@ -69,7 +69,7 @@ type Topic = { words: RegExp; say: (f: any) => string };
 const TOPICS: Topic[] = [
   { words: /which plan|why.*(1:3|1:6|1:10)|1:(3|6|10)\b|selector|\bplan\b/i, say: (f) => {
     const c = f.plays?.cards?.[0]?.card?.selector;
-    if (!c) return 'There is no setup today, so no plan was chosen. On a normal day it is 1:3; a bigger plan needs proof from at least 30 finished setups that it earns more. On an expiry day only 1:10 is allowed.';
+    if (!c) return 'There is no setup today, so no plan was chosen. On a normal day it is 1:3; a bigger plan needs proof from finished option trades, at least 30, that it earns more. On an expiry day only 1:10 is allowed.';
     const against = Object.entries(c.plans as Record<string, { fits: boolean; against: string[] }>).filter(([, p]) => !p.fits && p.against.length).map(([n, p]) => `1:${n}: ${p.against.at(-1)}`);
     return `The choice for the newest setup is ${c.plan === 'WAIT' ? 'to wait' : `1:${c.plan}`}. ${c.why} ${against.join(' ')} This is a recommendation; the Risk Engine decides whether it may be traded.`;
   } },

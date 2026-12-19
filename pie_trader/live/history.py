@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import datetime as dt
 
+from ..auto.options import OptionContract
 from .context import Vix
 from .finder import Bars, Finder
 from .limits import with_limits
 from .liquidity import read_map
+from .options import implied_volatility
 from .pastday import MINUTE, WARM_UP, decide, option_charts
 from .pat import Pat
 from .option_outcomes import excursion, record, word
@@ -57,6 +59,12 @@ def _line(setup, card: dict, book: list) -> dict:
                   "net": trade["result"], "exits": trade["orders"] - 1, **excursion(bought, dict(book)[bought.expiry][bought.strike, bought.opt])}
 
 
+def _iv(setup, p) -> float | None:
+    """Volatility in the price that was paid, in percent."""
+    iv = implied_volatility(setup.entry, OptionContract(p.underlying, p.expiry, p.strike, p.opt), p.at, p.entry)
+    return iv and round(iv * 100, 1)
+
+
 def run(store, symbol: str) -> dict:
     """Every stored day once, oldest first. Each decision sees only the option trades that had finished before it."""
     lines, records, days = [], [], []
@@ -68,7 +76,7 @@ def run(store, symbol: str) -> dict:
             bought = card["purchase"]
             if "trade" in card:
                 records.append(record(bought, dict(book)[bought.expiry][bought.strike, bought.opt], broken[s.side], s.plays,
-                                      expiry_day=card["decision"].expiry_day, session=s.context["session"], quiet=s.quiet, mood=s.context["mood"], vix=s.context["vix"],
+                                      expiry_day=card["decision"].expiry_day, session=s.context["session"], quiet=s.quiet, mood=s.context["mood"], vix=s.context["vix"], iv=_iv(s, bought),
                                       chosen=card["decision"].selected_plan))
     return {"lines": lines, "records": records, "days": days}
 

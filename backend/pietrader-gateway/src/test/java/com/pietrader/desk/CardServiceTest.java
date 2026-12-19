@@ -69,6 +69,17 @@ class CardServiceTest {
     }
 
     @Test
+    void the_card_names_the_plan_that_money_and_style_allow() {
+        price(200, 199.5, 200.5);
+        when(risk.size(10, false)).thenReturn(new RiskEngineClient.Size(6, 6, null));
+        var c = cards.read("NIFTY", "25900 CE", END, 200, 184, 10);
+        assertThat(c.play()).as("ten lots need more money, so it is traded as 1:6").isEqualTo(6);
+        assertThat(c.lots()).isEqualTo(6);
+        assertThat(c.target()).isEqualTo(296);
+        assertThat(c.reward()).isEqualTo(65 * 16.0 * (3 * 3 + 2 * 5 + 6));
+    }
+
+    @Test
     void every_refusal_is_on_the_card() {
         when(risk.preview(any())).thenReturn(new RiskEngineClient.Decision(false, List.of("This session already had its NIFTY trade.")));
         assertThat(cards.read("NIFTY", "25900 CE", END, 200, 184, 3).reasons()).containsExactly("This session already had its NIFTY trade.");
