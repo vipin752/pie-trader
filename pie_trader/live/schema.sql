@@ -111,3 +111,12 @@ CREATE TABLE IF NOT EXISTS option_outcomes (
     data       JSONB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS option_outcomes_symbol ON option_outcomes (symbol, bought_at);
+
+-- zones.py: every zone of the larger charts with its life, as last seen. Nothing trades on it.
+CREATE TABLE IF NOT EXISTS zones (
+    symbol TEXT NOT NULL, frame TEXT NOT NULL, kind TEXT NOT NULL, up BOOLEAN NOT NULL, created TIMESTAMP NOT NULL,
+    top DOUBLE PRECISION NOT NULL, bottom DOUBLE PRECISION NOT NULL, known TIMESTAMP NOT NULL,
+    state TEXT NOT NULL, touches INTEGER NOT NULL, first_touch TIMESTAMP, ended TIMESTAMP,
+    version INTEGER NOT NULL, data JSONB NOT NULL, seen TIMESTAMP NOT NULL,
+    PRIMARY KEY (symbol, frame, kind, up, created)
+);

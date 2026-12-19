@@ -39,6 +39,7 @@ from contextlib import asynccontextmanager
 from threading import Thread
 from datetime import date, datetime
 from typing import Any, Dict, Literal, Optional
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -246,6 +247,7 @@ def start_background_services():
     # The chart engine creates the database tables, so it starts before anything that saves.
     chart.start()
     chart.start_news()
+    chart.start_zones()
     Thread(target=start_history_consumer, name="HistoryConsumer", daemon=True).start()
 
     # 1. Position feedback from Java (must start before analytics loop)
@@ -332,6 +334,33 @@ def plays(symbol: str):
 def chain_read(chain: dict):
     """Volatility, delta and where option writers sit, for a chain the gateway fetched."""
     return chart.read_chain(chain)
+
+
+@app.get("/cards")
+def cards(first: date, last: date):
+    """Every trade card of these days, bought or not."""
+    result = chart.cards(first, last)
+    if result is None:
+        raise HTTPException(status_code=503, detail="The chart engine is not ready")
+    return result
+
+
+@app.get("/structure/{symbol}")
+def structure(symbol: str, frame: Literal["3", "5", "15", "30", "60", "day"] = "15"):
+    """One chart with its zones, their lives, its parent chart and the liquidity of the longer past."""
+    result = chart.structure(symbol, frame)
+    if result is None:
+        raise HTTPException(status_code=503, detail="The chart engine is not ready")
+    return result
+
+
+@app.get("/card-plan/{card_id}")
+def card_plan(card_id: UUID):
+    """Research for one card: three targets with their net result, and the strikes side by side. Trades nothing."""
+    result = chart.card_plan(str(card_id))
+    if result is None:
+        raise HTTPException(status_code=404, detail="No such card")
+    return result
 
 
 @app.get("/watched")

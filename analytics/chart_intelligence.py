@@ -20,9 +20,9 @@ from pie_trader.live.chain import read_chain
 from pie_trader.live.options import OptionCandle
 from pie_trader.live.delayed import delayed_day
 from pie_trader.live.news import load_flows, load_news, overview
-from pie_trader.live.liquidity import two_charts
+from pie_trader.live.liquidity import read_map, two_charts
 from pie_trader.live.outlook import outlook
-from pie_trader.live import history, performance
+from pie_trader.live import history, performance, tiers, zones
 from pie_trader.live.pastday import missed, review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
@@ -40,6 +40,10 @@ class ChartIntelligence:
         self._missed: dict[str, tuple[float, dict]] = {}
         self._missed_lock = threading.Lock()
         self._delayed: dict[str, tuple[float, dict]] = {}
+        self._reader: Store | None = None            # its own line to the database: long reads must not hold up the live prices
+        self._views: dict[tuple, tuple[float, dict | None]] = {}
+        self._plans: dict[str, dict] = {}
+        self._views_lock = threading.Lock()
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="ChartIntelligence", daemon=True).start()
@@ -173,6 +177,72 @@ class ChartIntelligence:
         engine = self._engines.get(symbol.upper())
         return engine.cards() if engine else None
 
+    def _reading(self) -> Store:
+        if self._reader is None:
+            self._reader = Store(self._url)
+        return self._reader
+
+    def structure(self, symbol: str, frame: str) -> dict | None:
+        """One chart with its zones and their lives, its parent, and the longer liquidity; and the facts in words. Kept for a minute."""
+        engine = self._engines.get(symbol.upper())
+        if engine is None:
+            return None
+        with self._views_lock:
+            at, seen = self._views.get((engine.symbol, frame), (0.0, None))
+            if seen is None or time.time() - at > 55:
+                minutes = self._reading().candles(engine.symbol)
+                seen = zones.view(engine.symbol, minutes, frame)
+                if seen:
+                    far = minutes[-1].ts - dt.timedelta(days=65)
+                    known = read_map(engine.symbol, [c for c in minutes if c.ts >= far], minutes[-1].ts.date(), self._reading().official_closes(engine.symbol))
+                    side = engine.finder.plan.view()
+                    names = lambda s: sorted({(x["price"], x["name"]) for x in known["levels"] if x["side"] == s and x["state"] == "OPEN"}
+                                             | {(x["price"], "equal highs or lows" if x["equal"] else "15-minute swing") for x in known["pools"] if x["side"] == s}, key=lambda x: abs(x[0] - known["price"]))
+                    ahead = {s: [{"price": p, "name": n} for p, n in names(s) if (p > known["price"]) == (s == "BSL")][:3] for s in ("BSL", "SSL")}
+                    seen |= {"side": side["side"], "bias": side["bias"], "range": known["range"], "sequence": known["structure"],
+                             "story": zones.story(side["side"], side["bias"], known["price"], ahead["BSL"], ahead["SSL"], known["structure"]["15"], seen["inducement"], known["events"])}
+                self._views[engine.symbol, frame] = time.time(), seen
+            return seen or {"error": "Not enough prices are stored for this chart yet."}
+
+    def card_plan(self, card_id: str) -> dict | None:
+        """Research for one card: three targets and the strikes side by side, from what was known at its minute."""
+        if card_id in self._plans:
+            return self._plans[card_id]
+        store = self._reading()
+        card = store.card(card_id)
+        if card is None:
+            return None
+        at = dt.datetime.fromisoformat(card["found_at"])
+        minutes = [c for c in store.candles(card["symbol"]) if c.ts < at]
+        out = tiers.plan(card["symbol"], card, minutes, {d: c for d, c in store.official_closes(card["symbol"]).items() if d < at.date()})
+        first = next((r["price"] for r in out.get("rows", []) if r.get("price")), None)
+        out["strikes"] = tiers.strikes(card["symbol"], card, store.option_day(card["symbol"], at.date()), first)
+        if len(self._plans) > 200:
+            self._plans.clear()
+        self._plans[card_id] = out
+        return out
+
+    def start_zones(self) -> None:
+        """Keeps the lives of NIFTY's zones in the database, every quarter of an hour. A failure is tried again and stops nothing else."""
+        def work():
+            while True:
+                time.sleep(60 if not self._engines else 5)
+                try:
+                    if self._engines:
+                        store = self._reading()
+                        for symbol in sorted(TRADED):
+                            minutes = store.candles(symbol)
+                            if minutes:
+                                days = zones.day_candles(minutes)
+                                for frame in ("15", "30", "60", "day"):
+                                    bars, step = zones.chart_bars(minutes, frame, days)
+                                    store.save_zones(symbol, frame, zones.Chart(bars, step).zones, zones.VERSION, now_india())
+                        time.sleep(900)
+                except Exception:
+                    logger.exception("❌ The zones were not stored")
+                    time.sleep(300)
+        threading.Thread(target=work, name="Zones", daemon=True).start()
+
     def charts(self, symbol: str, option: str | None, expiry: dt.date | None, until: dt.datetime | None) -> dict | None:
         """Both charts of a trade, and the liquidity map. "25650 CE" with its expiry, or none of them."""
         engine = self._engines.get(symbol.upper())
@@ -214,6 +284,13 @@ class ChartIntelligence:
     def outlook(self, symbol: str) -> dict | None:
         engine = self._engines.get(symbol.upper())
         return engine and (outlook(engine.symbol, engine.store.candles(engine.symbol, now_india() - dt.timedelta(days=12)), engine.store.official_closes(engine.symbol)) or {"error": "No prices are stored yet. Connect Angel One once."})
+
+    def cards(self, first: dt.date, last: dt.date) -> dict | None:
+        """Every card of these days, of every index, whether it was bought or not."""
+        if not self._engines:
+            return None
+        oldest, cards = next(iter(self._engines.values())).store.cards_between(first, last)
+        return {"oldest": oldest and oldest.isoformat(), "cards": cards}
 
     def watched(self) -> list[dict] | None:
         """The indices that are only looked at: today's side and setups."""

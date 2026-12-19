@@ -27,12 +27,18 @@ def _box(candles: list[Candle]) -> tuple[float, float] | None:
 
 
 def _what_happened(price: float, top: bool, later: list[Candle]) -> dict:
-    """OPEN until price trades through it. A close back inside is a sweep; only closes beyond it mean it is broken."""
+    """OPEN until price trades through it. A close back inside is a sweep; only closes beyond it mean it is broken. A swept level
+    that later stays behind the price for as long is broken too, and says so: BROKEN with `swept_at`."""
     for i, c in enumerate(later):
         if not (c.high > price if top else c.low < price):
             continue
         for k, after in enumerate(later[i:i + RETEST]):
             if after.close < price if top else after.close > price:
+                beyond = 0
+                for x in later[i + k + 1:]:
+                    beyond = beyond + 1 if (x.close > price if top else x.close < price) else 0
+                    if beyond == RETEST:
+                        return {"state": "BROKEN", "at": later[later.index(x) - RETEST + 1].ts.isoformat(), "swept_at": c.ts.isoformat()}
                 return {"state": "SWEPT", "at": c.ts.isoformat(), "back_at": after.ts.isoformat(), "candles": k}
         return {"state": "BROKEN" if len(later) - i >= RETEST else "TESTING", "at": c.ts.isoformat()}
     return {"state": "OPEN"}
@@ -89,11 +95,24 @@ def _pools(chart: Structure) -> list[dict]:
     return out
 
 
+def _over(z, chart: Structure) -> bool:
+    """A zone that was turned round by a close through it, and then closed through again the other way, counts for nothing."""
+    turned = False
+    for c in chart.candles[z.created_idx + 1:]:
+        if not turned:
+            turned = c.close < z.bottom if z.direction == "up" else c.close > z.top
+        elif c.close > z.top if z.direction == "up" else c.close < z.bottom:
+            return True
+    return False
+
+
 def _zones(smc: SMC, chart: Structure) -> list[dict]:
     """Order blocks and fair value gaps. A close through the far side turns them round (breaker block, inverse gap);
     an order block that price came back into and that held is a mitigation block."""
     out = []
     for z in smc.obs + smc.fvgs:
+        if z.invalidated and _over(z, chart):
+            continue
         gap, side = z.kind == "FVG", "CE" if z.direction == "up" else "PE"
         if z.invalidated:
             kind, side, state = "Inverse fair value gap" if gap else "Breaker block", "PE" if side == "CE" else "CE", "TURNED"
@@ -127,7 +146,7 @@ def _range(smc: SMC, price: float) -> dict | None:
         return None
     low, high = r
     part = lambda a: round(low + a * (high - low), 2)
-    return {"low": part(0), "high": part(1), "middle": part(0.5), "where": "DISCOUNT" if price <= (low + high) / 2 else "PREMIUM",
+    return {"low": part(0), "high": part(1), "middle": part(0.5), "where": "ABOVE" if price > high else "BELOW" if price < low else "DISCOUNT" if price <= (low + high) / 2 else "PREMIUM",
             "ote_calls": [part(0.21), part(0.38)], "ote_puts": [part(0.62), part(0.79)]}
 
 

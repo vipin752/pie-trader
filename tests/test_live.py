@@ -775,3 +775,22 @@ def test_only_the_side_of_the_charts_is_traded_and_never_in_the_first_five_minut
                 assert s.strike_level == f.plan.strike_level(s.side)
                 assert s.entry > s.strike_level if s.side == "CE" else s.entry < s.strike_level     # cleared
                 assert [x for x in s.plays if x > 3] == [] or abs(s.far_level[1] - s.entry) >= 6 * s.risk
+
+
+def test_cards_are_kept_by_day_and_a_broken_one_is_known(store):
+    name = f"T{uuid.uuid4().hex[:8]}"
+    a, b = setup(entry=26010.0, stop=25990.0), setup(entry=26010.0, stop=25990.0)
+    a.symbol = b.symbol = name
+    b.found_at = a.found_at + dt.timedelta(days=1)
+    for s in (a, b):
+        store.save_setup("live", s, card={"traded": True, "valid_until": (s.found_at + dt.timedelta(minutes=5)).isoformat()})
+    store.save_setup("history", a, outcome={"3": {"r": -1, "hit": False}})
+    store.save_candles(name, [Candle(a.found_at + dt.timedelta(minutes=m), 26010, 26012, low, 26005) for m, low in ((0, 26000), (2, 25989), (3, 25980))]
+                       + [Candle(b.found_at + dt.timedelta(minutes=6), 26010, 26012, 25900, 26005)])
+    store.replace_history(name, [])
+    day = a.found_at.date()
+    mine = lambda first, last: [c for c in store.cards_between(first, last)[1] if c["symbol"] == name]
+    assert [c["id"] for c in mine(day, day)] == [a.id]
+    assert mine(day, day)[0]["broken_at"] == (a.found_at + dt.timedelta(minutes=2)).isoformat()
+    assert [(c["id"], c["broken_at"] is None) for c in mine(day, day + dt.timedelta(days=1))] == [(b.id, True), (a.id, False)]
+    assert store.cards_between(day, day)[0] <= day

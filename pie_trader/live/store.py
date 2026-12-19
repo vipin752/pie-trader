@@ -186,6 +186,42 @@ class Store:
             return [{**dict(zip(names, r)), "found_at": r[2].isoformat()} for r in cur.fetchall()]
         return self._run(work)
 
+    def cards_between(self, first: dt.date, last: dt.date) -> tuple[dt.date | None, list[dict]]:
+        """The day of the oldest live card there is, and every live card of these days, newest first. Cards are never deleted.
+        `broken_at`: the index went through the setup's stop before the card's time was over."""
+        def work(cur):
+            cur.execute("SELECT min(found_at)::date FROM setups WHERE source = 'live'")
+            oldest = cur.fetchone()[0]
+            cur.execute("""SELECT id::text, symbol, side, found_at, score, detail, card, outcome,
+                             (SELECT min(c.ts) FROM candles c WHERE c.symbol = s.symbol AND c.ts >= s.found_at AND c.ts < left(s.card->>'valid_until', 19)::timestamp
+                              AND CASE WHEN s.side = 'CE' THEN c.low <= (s.detail->>'stop')::float ELSE c.high >= (s.detail->>'stop')::float END)
+                           FROM setups s WHERE source = 'live' AND found_at >= %s AND found_at < %s ORDER BY found_at DESC""", (first, last + dt.timedelta(days=1)))
+            names = ("id", "symbol", "side", "found_at", "score", "detail", "card", "outcome", "broken_at")
+            return oldest, [{**dict(zip(names, r)), "found_at": r[3].isoformat(), "broken_at": r[8] and r[8].isoformat()} for r in cur.fetchall()]
+        return self._run(work)
+
+    def card(self, card_id: str) -> dict | None:
+        def work(cur):
+            cur.execute("SELECT id::text, symbol, side, found_at, score, detail, card, outcome FROM setups WHERE id = %s ORDER BY source DESC LIMIT 1", (card_id,))
+            r = cur.fetchone()
+            return r and {**dict(zip(("id", "symbol", "side", "found_at", "score", "detail", "card", "outcome"), r)), "found_at": r[3].isoformat()}
+        return self._run(work)
+
+    def save_zones(self, symbol: str, frame: str, zones: list, version: int, seen: dt.datetime) -> None:
+        """As they stand now. A zone that is over keeps its last state."""
+        rows = {(z.kind, z.up, z.created): (symbol, frame, z.kind, z.up, z.created, z.top, z.bottom, z.known, z.state, z.touches, z.first_touch, z.ended, version, json.dumps(z.shown(frame)), seen) for z in zones}
+        if rows:
+            self._run(lambda cur: execute_values(cur, """INSERT INTO zones VALUES %s ON CONFLICT (symbol, frame, kind, up, created) DO UPDATE SET top = EXCLUDED.top, bottom = EXCLUDED.bottom,
+                state = EXCLUDED.state, touches = EXCLUDED.touches, first_touch = EXCLUDED.first_touch, ended = EXCLUDED.ended, version = EXCLUDED.version, data = EXCLUDED.data, seen = EXCLUDED.seen""", list(rows.values())))
+
+    def zone_counts(self, symbol: str) -> list[dict]:
+        """What became of the stored zones, by chart and kind."""
+        def work(cur):
+            cur.execute("""SELECT frame, kind, count(*), count(*) FILTER (WHERE first_touch IS NOT NULL OR state IN ('TURNED','RECLAIMED','ENDED')),
+                           count(*) FILTER (WHERE state IN ('TURNED','RECLAIMED','ENDED')) FROM zones WHERE symbol = %s GROUP BY 1, 2 ORDER BY 1, 2""", (symbol,))
+            return [dict(zip(("frame", "kind", "zones", "reached", "broken"), r)) for r in cur.fetchall()]
+        return self._run(work)
+
     def last_setups(self, symbol: str, limit: int = 6) -> list[dict]:
         """The newest setups found in the past candles, with how each play ended."""
         def work(cur):
