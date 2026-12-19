@@ -68,6 +68,7 @@ More lots than the plan: never by the system; by hand only after the owner's app
 **Who sees what**
 - Anyone registers with an emailed code. The owner decides on the Admin page who joins, their role, and who may connect a broker while we test.
 - The owner's live prices, money and positions are for the owner.
+- Everybody sees their own broker history and nobody else's. PIE Trader's results are public only when the owner opens them; first ask a SEBI lawyer.
 - Others see a real market day at least 30 days old, and live index prices after connecting their own broker.
 
 ## The team's list
@@ -88,6 +89,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 | New look, market state on every page, honest decision words | Working in the browser test; not yet seen on the owner's PC |
 | Both charts, liquidity map, opening outlook, sectors, gamma exposure, journal, capital curve, weekly limit, other indices (watch), PIE Intelligence | Built on 19 December, tested against the stand-in; not yet on the owner's PC or a live day |
 | Past trades on both charts with replay, plan selector on option prices (phases 1 to 5 of the correction), evidence states, card in rupees with the Risk Engine's answer | Built on 19 December, tested against the stand-in and real past prices; not yet on the owner's PC or a live day |
+| Performance: own broker history, PIE Trader's results (public page closed) | Built on 19 December, tested with the stand-in and two real statements; not yet with Angel One's real answers |
 | Trade cards, missed cards, past day | Built; not yet seen on a live market day |
 | Paper trading from setup to exit | Built; not yet seen on a live market day |
 | Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |

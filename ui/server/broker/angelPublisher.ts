@@ -1,7 +1,7 @@
 /**
  * Angel One's own login page ("publisher login"). The trader signs in at Angel
- * One; PIE Trader never sees their PIN or TOTP. Read calls only: this file has
- * no order endpoint on purpose.
+ * One; PIE Trader never sees their PIN or TOTP. Read calls only: this file can
+ * look at trades, orders and positions, and has no call that places or changes one.
  */
 import type { IndexSymbol } from '../../src/types/pie';
 
@@ -25,7 +25,7 @@ export const angelLoginUrl = (state: string) => `${loginUrl()}?${new URLSearchPa
 /** The broker ended the session, so the user has to connect again. */
 export class BrokerSessionEnded extends Error {}
 
-async function call(path: string, token: string, body?: unknown): Promise<Record<string, unknown>> {
+async function call(path: string, token: string, body?: unknown, mayBeEmpty = false): Promise<Record<string, unknown>> {
   const resp = await fetch(`${apiUrl()}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: {
@@ -47,6 +47,7 @@ async function call(path: string, token: string, body?: unknown): Promise<Record
   if (resp.status === 401 || resp.status === 403 || /^(AG800[12]|AB1010)$/.test(json.errorcode ?? '')) {
     throw new BrokerSessionEnded('Angel One ended this session.');
   }
+  if (resp.ok && json.status === true && mayBeEmpty && !json.data) return {};
   if (!resp.ok || json.status !== true || typeof json.data !== 'object' || !json.data) {
     throw new Error(`Angel One answered HTTP ${resp.status}${json.errorcode ? ` (${json.errorcode})` : ''}`);
   }
@@ -70,6 +71,15 @@ export async function angelPrices(token: string): Promise<Map<IndexSymbol, numbe
     if (match && typeof row.ltp === 'number' && row.ltp > 0) prices.set(match.index, row.ltp);
   }
   return prices;
+}
+
+/** Today's trades, orders and positions, as Angel One sends them; Java reads them. An empty day is an answer, a failure is not. */
+export async function angelBooks(token: string): Promise<{ trades: unknown; orders: unknown; positions: unknown }> {
+  const book = async (name: string) => {
+    const data = await call(`/rest/secure/angelbroking/order/v1/${name}`, token, undefined, true);
+    return Array.isArray(data) ? data : [];
+  };
+  return { trades: await book('getTradeBook'), orders: await book('getOrderBook'), positions: await book('getPosition') };
 }
 
 export async function angelLogout(token: string, accountId: string): Promise<void> {

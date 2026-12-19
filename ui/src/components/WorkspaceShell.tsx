@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
+import { BarChart3, BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
 import type { PrimaryWorkspaceTab, UserSession } from '../types/pie';
 
 interface WorkspaceShellProps {
@@ -26,6 +26,7 @@ const NAV: { id: PrimaryWorkspaceTab; label: string; mobileLabel: string; ownerO
   { id: 'capital', label: 'Capital & Risk', mobileLabel: 'Risk', ownerOnly: true, icon: ShieldAlert },
   { id: 'research', label: 'Research & Replay', mobileLabel: 'Research', ownerOnly: true, icon: History },
   { id: 'brokers', label: 'Brokers', mobileLabel: 'Brokers', icon: Link2 },
+  { id: 'performance', label: 'Performance', mobileLabel: 'Results', icon: BarChart3 },
   { id: 'admin', label: 'Admin', mobileLabel: 'Admin', ownerOnly: true, icon: Users },
 ];
 

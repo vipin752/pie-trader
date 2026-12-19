@@ -233,11 +233,20 @@ class AuthoritativeDb {
   }
 
   // ---------- Broker connections ----------
-  public async listBrokerConnections(email: string): Promise<BrokerConnectionRecord[]> {
+  public listBrokerConnections(email: string): Promise<BrokerConnectionRecord[]> {
+    return this.brokerConnections('email = $1', [email]);
+  }
+
+  /** Everybody's that can still be read. For reading each person's own trades after the market; never for a screen. */
+  public openBrokerConnections(): Promise<BrokerConnectionRecord[]> {
+    return this.brokerConnections("expires_at > now() AND health <> 'ended'", []);
+  }
+
+  private async brokerConnections(where: string, values: unknown[]): Promise<BrokerConnectionRecord[]> {
     const found = await rows<{
       id: string; email: string; provider: 'angel'; account_id: string; exchanges: string[]; sealed_token: string;
       connected_at: Date; expires_at: Date; health: BrokerConnectionRecord['health'];
-    }>('SELECT * FROM broker_connection WHERE email = $1 ORDER BY connected_at, id', [email]);
+    }>(`SELECT * FROM broker_connection WHERE ${where} ORDER BY connected_at, id`, values);
     return found.map((row) => ({
       id: row.id,
       email: row.email,

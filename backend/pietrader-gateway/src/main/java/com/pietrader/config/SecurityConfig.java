@@ -121,6 +121,15 @@ public class SecurityConfig {
                 .requestMatchers("/api/admin/**").hasAuthority("PERM_trader.admin")
                 .requestMatchers(HttpMethod.GET, "/api/access/*").hasAuthority("PERM_access.check")
 
+                // ── Broker history: each person's own, and the results of PIE Trader ─
+                .requestMatchers(HttpMethod.GET, "/api/history/mine").hasAuthority("PERM_trader.read")
+                .requestMatchers(HttpMethod.POST, "/api/history/mine/consent").hasAuthority("PERM_trader.read")
+                .requestMatchers(HttpMethod.DELETE, "/api/history/mine/{account}").hasAuthority("PERM_trader.read")
+                .requestMatchers(HttpMethod.POST, "/api/history/intake/today", "/api/history/intake/statement").hasAuthority("PERM_access.check")
+                .requestMatchers(HttpMethod.GET, "/api/history/public").hasAuthority("PERM_access.check")
+                .requestMatchers(HttpMethod.GET, "/api/history/preview", "/api/history/study").hasAuthority("PERM_trader.admin")
+                .requestMatchers(HttpMethod.POST, "/api/history/open", "/api/history/read").hasAuthority("PERM_trader.admin")
+
                 // ── Read-only ──────────────────────────────────────────────
                 .requestMatchers(HttpMethod.GET,
                     "/api/dashboard", "/api/trade-card", "/api/positions", "/api/risk",

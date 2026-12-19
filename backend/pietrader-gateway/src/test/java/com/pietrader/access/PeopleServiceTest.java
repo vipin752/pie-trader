@@ -41,7 +41,7 @@ class PeopleServiceTest {
     private final PeopleService people = new PeopleService(new MemberRepository(db), users);
 
     private Flyway flyway() {
-        return Flyway.configure().dataSource(database).schemas("access").cleanDisabled(false).load();
+        return Flyway.configure().dataSource(database).schemas("access", "history").cleanDisabled(false).load();
     }
 
     @BeforeEach

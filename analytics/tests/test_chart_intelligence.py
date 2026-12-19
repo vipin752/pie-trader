@@ -67,3 +67,11 @@ def test_a_past_day_is_checked_only_when_it_is_past(monkeypatch):
     assert s.past_day("nifty", yesterday, 26000, "CE") == {"asked": ("store", "NIFTY", yesterday, 26000, "CE")}
     assert "error" in s.past_day("NIFTY", NOW.date(), None, None)
     assert s.past_day("SENSEX", yesterday, None, None) is None
+
+
+def test_past_results_wait_until_they_are_read(monkeypatch):
+    s, e = service(monkeypatch)
+    e.past, e.symbol = None, "NIFTY"
+    assert s.performance("NIFTY") is None and s.performance("OTHER") is None
+    e.past = {"lines": [], "days": []}
+    assert s.performance("nifty")["trades"] == []

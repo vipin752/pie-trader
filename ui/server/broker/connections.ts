@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { IndexSymbol } from '../../src/types/pie';
 import { authoritativeDb, type BrokerConnectionRecord } from '../store/authoritativeDb';
 import { angelLoginUrl, angelLogout, angelPrices, angelProfile, BrokerSessionEnded, isAngelConfigured } from './angelPublisher';
+import { mask } from './savedLogin';
 import { isVaultReady, open, seal } from './vault';
 
 const PENDING_MS = 10 * 60 * 1000;
@@ -19,7 +20,7 @@ export const PROVIDERS = [
     id: 'angel',
     name: 'Angel One',
     apiFee: 'No API or data fee',
-    can: ['Live index prices', 'Read your client ID and exchanges'],
+    can: ['Live index prices', 'Read your trades, orders and positions of the day, for your own results page only', 'Read your client ID and exchanges'],
     signIn:
       "On Angel One's page, choose mobile number (OTP), client ID or authenticator app (TOTP), then enter your PIN. Nothing is typed here. Angel One ends the connection daily, so you sign in again each trading day.",
   },
@@ -128,7 +129,7 @@ export async function describeConnections(email: string) {
     connections: (await authoritativeDb.listBrokerConnections(email)).map((c) => ({
       id: c.id,
       provider: c.provider,
-      accountId: c.accountId,
+      accountId: mask(c.accountId),
       exchanges: c.exchanges,
       connectedAt: c.connectedAt,
       expiresAt: c.expiresAt,
@@ -173,7 +174,7 @@ export async function livePricesFor(email: string) {
       return {
         index,
         price,
-        source: connection ? `${connection.provider}:${connection.accountId}` : null,
+        source: connection ? `${connection.provider}:${mask(connection.accountId)}` : null,
         fetchedAt: price === null ? null : snapshot!.fetchedAt,
       };
     })

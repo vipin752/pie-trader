@@ -43,12 +43,13 @@ const idp = {
   issued: 0,
   brokerLogins: [] as Record<string, string>[],
   orders: [] as Partial<Record<string, string>>[],
-  angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 },
+  angel: { up: true, ended: false, account: 'A100200', ltp: 24650.4, calls: 0, logouts: 0 },
 };
 /** Stands in for com.pietrader.access in the Java gateway. Its rules are tested there. */
 const java = { openRegistration: true, brokerForEveryone: false, brokerAllowed: new Set<string>(), removed: new Set<string>(), seen: [] as string[], down: false, stuck: false };
+const javaHistory = { open: false, calls: [] as { what: string; body: any; who: string }[] };
 function resetIdp() {
-  Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, signsInAs: { email: 'user@example.com', sub: 'kc-user-1' }, down: false, roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100', ltp: 24650.4, calls: 0, logouts: 0 } });
+  Object.assign(idp, { permissions: ['trader.read'], emailVerified: true, expiresIn: 300, refreshStatus: 200, refreshCalls: 0, logoutCalls: 0, signsInAs: { email: 'user@example.com', sub: 'kc-user-1' }, down: false, roleChanges: [], gatewayAuth: [], angel: { up: true, ended: false, account: 'A100200', ltp: 24650.4, calls: 0, logouts: 0 } });
 }
 
 const jwt = () => {
@@ -83,10 +84,25 @@ before(async () => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
+      const url0 = req.url ?? '';
       const send = (status: number, json: unknown) => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(json));
       };
+      if (url0 === '/statement/read') {
+        if (body !== 'a statement') return send(422, { detail: 'This is not a readable Excel file (.xlsx).' });
+        const row = { day: '2026-12-14', time: null, exchange: 'NSE', side: 'BUY', contract: 'X', qty: 1, price: 1, tradeId: '1', orderId: null, charges: null };
+        return send(200, { provider: 'angel', client: 'V1234567', from: '2026-12-01', to: '2026-12-14', periodFromFile: true, rows: Array.from({ length: 2_500 }, (_, i) => ({ ...row, tradeId: String(i) })), withoutId: 2, unplaced: 0 });
+      }
+      if (url0.startsWith('/api/history/')) {
+        const who = String(req.headers.authorization);
+        javaHistory.calls.push({ what: `${req.method} ${url0}`, body: body ? JSON.parse(body) : null, who });
+        if (url0 === '/api/history/public') return javaHistory.open ? send(200, { open: true, sections: [] }) : void res.writeHead(204).end();
+        if (url0 === '/api/history/open') javaHistory.open = JSON.parse(body).open;
+        if (url0.startsWith('/api/history/intake/')) return send(200, { added: JSON.parse(body).page?.rows.length ?? 1, known: 0, changed: 0, skipped: 0 });
+        if (url0 === '/api/history/mine/foreign') return send(404, { error: 'That account is not yours or has no history.' });
+        return send(200, { open: javaHistory.open });
+      }
       if (req.url === '/delayed/NIFTY') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"day":"2026-11-18"}');
       if (req.url?.startsWith('/past-day/NIFTY?')) {
         const q = new URL(req.url, 'http://x').searchParams;
@@ -104,11 +120,14 @@ before(async () => {
         angel.calls += 1;
         assert.equal(req.headers['x-privatekey'], 'angel-key');
         assert.equal(req.headers.authorization, 'Bearer angel-token');
-        assert.doesNotMatch(url, /order/i, 'no order endpoint may ever be called');
+        if (/order/i.test(url)) assert.match(`${req.method} ${url}`, /^GET .*\/order\/v1\/(getTradeBook|getOrderBook|getPosition)$/, 'only the three reading calls; none that places or changes an order');
         if (!angel.up) return send(500, {});
         if (angel.ended) return send(200, { status: false, errorcode: 'AG8002', data: null });
         if (url.endsWith('/getProfile')) return send(200, { status: true, data: { clientcode: angel.account, exchanges: ['NSE'] } });
         if (url.endsWith('/logout')) angel.logouts += 1;
+        if (url.endsWith('/getTradeBook')) return send(200, { status: true, data: [{ orderid: 'O1', fillid: '7' }] });
+        if (url.endsWith('/getOrderBook')) return send(200, { status: true, data: null });
+        if (url.endsWith('/getPosition')) return send(200, { status: true, data: null });
         return send(200, { status: true, data: { fetched: [{ symbolToken: '99926000', ltp: angel.ltp }, { symbolToken: '99926009', ltp: 0 }] } });
       }
       if (url.startsWith('/admin/')) {
@@ -888,7 +907,8 @@ test('CONNECT-1: a trader connects through the broker; the token never reaches t
   assert.equal(result, '/?broker=connected');
   assert.equal(back.headers.get('referrer-policy'), 'no-referrer');
   const text = await (await call('/api/brokers', session)).text();
-  assert.match(text, /A100/);
+  assert.match(text, /A1\*\*\*\*00/);
+  assert.doesNotMatch(text, /A100200/, 'the client code stays on the server');
   assert.doesNotMatch(text, /angel-token|sealed/i);
   const { rows: stored } = await db.query('SELECT * FROM broker_connection');
   assert.equal(stored.length, 1);
@@ -896,7 +916,7 @@ test('CONNECT-1: a trader connects through the broker; the token never reaches t
 
   const { prices } = (await (await call('/api/market/prices', session)).json()) as { prices: { price: number | null; source: string }[] };
   assert.deepEqual(prices.map((p) => p.price), [24650.4, null, null, null, null], 'a missing price is never invented');
-  assert.equal(prices[0].source, 'angel:A100');
+  assert.equal(prices[0].source, 'angel:A1****00');
 });
 
 test('CONNECT-2: a broker reply without a matching start is refused', async () => {
@@ -920,7 +940,7 @@ test('CONNECT-3: an outage is shown as a price problem; an ended broker session 
   await connectAngel(session);
   const status = async () => {
     await call('/api/market/prices', session);
-    return (await overview(session)).connections.find((c) => c.accountId === 'A100')?.status;
+    return (await overview(session)).connections.find((c) => c.accountId === 'A1****00')?.status;
   };
   idp.angel.up = false;
   assert.equal(await status(), 'feed-problem');
@@ -940,9 +960,9 @@ test('CONNECT-4: several accounts, a chosen source per index, and disconnecting'
   allowBroker('user@example.com', true);
   const session = await login();
   await connectAngel(session);
-  idp.angel.account = 'B200';
+  idp.angel.account = 'B200300';
   await connectAngel(session);
-  const second = (await overview(session)).connections.find((c) => c.accountId === 'B200')!;
+  const second = (await overview(session)).connections.find((c) => c.accountId === 'B2****00')!;
   const choose = (body: object) => call('/api/brokers/source', session, 'POST', body);
   assert.equal((await choose({ index: 'BANKNIFTY', id: second.id })).status, 200);
   assert.equal((await choose({ index: 'BANKNIFTY', id: 'not-mine' })).status, 400);
@@ -1074,4 +1094,88 @@ test('DELAY-1: anyone with a plan sees the delayed day without a broker, and can
   assert.equal((await call('/api/market/prices', trader)).status, 403);
   // The stand-in answers only to the bare address, so a day from the browser is never passed on.
   assert.equal((await json(await call('/api/market/delayed?day=2026-12-18', trader))).day, '2026-11-18');
+});
+
+// ---------- Broker history and results ----------
+
+const historyCalls = (what: string) => javaHistory.calls.filter((c) => c.what === what);
+
+test('HISTORY-1: today\u2019s trades are read for the signed-in person only, and the broker token stays here', async () => {
+  resetIdp();
+  javaHistory.calls.length = 0;
+  allowBroker('user@example.com', true);
+  await db.query('DELETE FROM app.broker_connection');
+  const session = await login();
+  assert.equal((await call('/api/history/read', '', 'POST')).status, 401);
+  assert.equal((await call('/api/history/read', session, 'POST')).status, 409, 'nothing is connected yet');
+  await connectAngel(session);
+  const done = await call('/api/history/read', session, 'POST', { email: 'boss@example.com' });
+  assert.equal(done.status, 200);
+  const [sent] = historyCalls('POST /api/history/intake/today');
+  assert.equal(sent.body.email, 'user@example.com', 'the email comes from the login, never from the request');
+  assert.equal(sent.body.clientCode, 'A100200');
+  assert.deepEqual([sent.body.trades.length, sent.body.orders, sent.body.positions], [1, [], []]);
+  assert.doesNotMatch(JSON.stringify(sent.body), /angel-token/);
+  idp.angel.ended = true;
+  const ended = await call('/api/history/read', session, 'POST');
+  assert.equal(ended.status, 409);
+  assert.match(((await ended.json()) as { error: string }).error, /Connect again/);
+  const angelCalls = idp.angel.calls;
+  assert.equal((await call('/api/history/read', session, 'POST')).status, 409);
+  assert.equal(idp.angel.calls, angelCalls, 'an ended connection is not asked again');
+  assert.equal(historyCalls('POST /api/history/intake/today').length, 1);
+  await call('/api/brokers/disconnect', session, 'POST', { id: ((await db.query('SELECT id FROM app.broker_connection')).rows[0] as { id: string }).id });
+  assert.equal((await call('/api/history/read', session, 'POST')).status, 409, 'a removed connection cannot be read');
+  allowBroker('user@example.com', false);
+  assert.equal((await call('/api/history/read', session, 'POST')).status, 403);
+});
+
+test('HISTORY-2: a long statement goes on in parts under one number, and other files are refused in words', async () => {
+  resetIdp();
+  javaHistory.calls.length = 0;
+  allowBroker('user@example.com', true);
+  const session = await login();
+  const add = (body: string | Uint8Array<ArrayBuffer>, type = 'application/octet-stream') => fetch(`${BASE}/api/history/statement`, { method: 'POST', body, headers: { cookie: session, 'Content-Type': type } });
+  const done = (await (await add('a statement')).json()) as { added: number; withoutId: number };
+  assert.deepEqual([done.added, done.withoutId], [2_500, 2]);
+  const parts = historyCalls('POST /api/history/intake/statement').map((c) => c.body);
+  assert.deepEqual(parts.map((p) => [p.email, p.page.rows.length, p.page.last, p.page.skipped]), [['user@example.com', 1_000, false, 0], ['user@example.com', 1_000, false, 0], ['user@example.com', 500, true, 2]]);
+  assert.equal(new Set(parts.map((p) => p.page.importId)).size, 1);
+  const bad = await add('something else');
+  assert.equal(bad.status, 400);
+  assert.match(((await bad.json()) as { error: string }).error, /not a readable Excel/);
+  assert.equal((await add(new Uint8Array(5 * 1024 * 1024 + 1))).status, 413);
+  assert.equal((await fetch(`${BASE}/api/history/statement`, { method: 'POST', body: 'a statement', headers: { cookie: session, origin: 'https://evil.example' } })).status, 403);
+  allowBroker('user@example.com', false);
+});
+
+test('HISTORY-3: results are asked with the person\u2019s own login, and only known questions are passed on', async () => {
+  resetIdp();
+  javaHistory.calls.length = 0;
+  const session = await login();
+  assert.equal((await call('/api/history/mine?by=EXTERNAL&page=2&email=boss@example.com', session)).status, 200);
+  assert.equal(javaHistory.calls[0].what, 'GET /api/history/mine?by=EXTERNAL&page=2');
+  assert.match(javaHistory.calls[0].who, /^Bearer /);
+  assert.equal((await call('/api/history/mine/foreign', session, 'DELETE')).status, 404);
+  await call('/api/history/consent', session, 'POST', { given: 'yes' });
+  assert.equal(historyCalls('POST /api/history/mine/consent')[0].body.given, false, 'only a clear yes is a yes');
+  for (const [path, method] of [['preview', 'GET'], ['study', 'GET'], ['open', 'POST']]) assert.equal((await call(`/api/history/${path}`, session, method)).status, 403, path);
+  assert.equal((await call('/api/history/mine', '')).status, 401);
+});
+
+test('HISTORY-4: the public results need no login, stay closed until the owner opens them, and close at once', async () => {
+  resetIdp();
+  javaHistory.open = false;
+  const look = async () => (await (await fetch(`${BASE}/api/public/performance`)).json()) as object;
+  assert.deepEqual(await look(), { open: false });
+  Object.assign(idp, OWNER_LOGIN);
+  const owner = await login();
+  assert.equal((await call('/api/history/open', owner, 'POST', { open: true })).status, 200);
+  assert.deepEqual(await look(), { open: true, sections: [] });
+  const before = historyCalls('GET /api/history/public').length;
+  await look();
+  assert.equal(historyCalls('GET /api/history/public').length, before, 'many visitors do not become many questions');
+  await call('/api/history/open', owner, 'POST', { open: 'true' });
+  assert.deepEqual(await look(), { open: false }, 'only a clear yes opens it');
+  assert.equal((await fetch(`${BASE}/performance`)).status, 200);
 });

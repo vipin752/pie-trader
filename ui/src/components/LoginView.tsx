@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { pieApi, type VerificationState } from '../services/pieApiClient';
 import type { SignedOut } from '../services/sessionWatch';
+import { ResultsLink } from './Performance';
 import { RegisterForm } from './RegisterForm';
 import { Dialog } from './Dialog';
 import { VerifyEmail } from './VerifyEmail';
@@ -138,6 +139,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ isDark, onToggleTheme, sig
               </li>
             ))}
           </ol>
+          <ResultsLink />
         </section>
 
         <section className="lg:col-span-5 order-1 lg:order-2">

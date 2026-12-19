@@ -25,6 +25,7 @@ export type PrimaryWorkspaceTab =
   | 'capital'
   | 'research'
   | 'brokers'
+  | 'performance'
   | 'admin';
 
 export type DashboardInsideTab = 'ranked' | 'index-focus' | 'sectors' | 'regime';

@@ -58,6 +58,7 @@ import {
   finishConnection,
   livePricesFor,
 } from './server/broker/connections';
+import { addStatement, consent, deleteHistory, myResults, openResults, previewResults, publicResults, readAfterTheMarket, readNow, readOwner, study } from './server/history/brokerHistory';
 import { describeLogin, forgetLogin, saveLogin } from './server/broker/savedLogin';
 import { approve, cancel, history, order, quoteOrder } from './server/broker/manualOrders';
 import { newFormKey, sealedOnly } from './server/auth/sealedForm';
@@ -467,6 +468,7 @@ app.use(
     '/api/profile',
     '/api/brokers',
     '/api/market',
+    '/api/history',
   ],
   requireAuthMiddleware,
   requirePlan
@@ -704,6 +706,30 @@ app.get(
     else res.status(503).json({ error: 'The market data is not ready. Please try again in a minute.' });
   })
 );
+
+// ---------- Broker history and results: com.pietrader.history in Java ----------
+const myToken = (req: Request) => (req as AuthenticatedRequest).access!.token!;
+const historyReads = new RateLimiter(12, 60 * 60 * 1000);
+async function mayRead(req: Request): Promise<string> {
+  const { authSession, access } = req as AuthenticatedRequest;
+  if (!(await brokerAllowed(authSession!, access!))) throw new GatewayError(403, BROKER_LATER);
+  const { userId } = getAuthenticatedUserId(req);
+  if (!historyReads.allow(userId)) throw new GatewayError(429, 'That is often enough for now. Try again in an hour.');
+  return userId;
+}
+app.get('/api/history/mine', handle(async (req, res) => void res.json(await myResults(myToken(req), req.query))));
+app.delete('/api/history/mine/:account', handle(async (req, res) => void res.json(await deleteHistory(myToken(req), String(req.params.account)))));
+app.post('/api/history/consent', handle(async (req, res) => void res.json(await consent(myToken(req), req.body?.given))));
+app.post('/api/history/read', handle(async (req, res) => {
+  const userId = await mayRead(req);
+  res.json(isOwner((req as AuthenticatedRequest).access!.permissions) ? await readOwner(myToken(req)) : await readNow(userId));
+}));
+app.post('/api/history/statement', express.raw({ type: () => true, limit: '5mb' }), handle(async (req, res) => void res.json(await addStatement(await mayRead(req), req.body))));
+app.get('/api/history/preview', requireOwner, handle(async (req, res) => void res.json(await previewResults(myToken(req)))));
+app.get('/api/history/study', requireOwner, handle(async (req, res) => void res.json(await study(myToken(req)))));
+app.post('/api/history/open', requireOwner, handle(async (req, res) => void res.json(await openResults(myToken(req), req.body?.open))));
+/** Without a login. PIE Trader's own results, and only while the owner has opened them. */
+app.get('/api/public/performance', handle(async (_req, res) => void res.json(await publicResults())));
 
 // ---------- The owner decides who may use PIE Trader: com.pietrader.access in Java ----------
 app.use('/api/people', requireAuthMiddleware, requireOwner);
@@ -2267,6 +2293,9 @@ async function startServer() {
     );
   void housekeeping();
   setInterval(() => void housekeeping(), 10 * 60 * 1000).unref();
+  const brokerDay = () => void readAfterTheMarket().catch((err) => console.error('Broker histories not read, will retry:', err instanceof Error ? err.message : err));
+  brokerDay();
+  setInterval(brokerDay, 10 * 60 * 1000).unref();
 
   // On a developer machine, only that machine can connect. Set HOST to change it.
   const host = process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');

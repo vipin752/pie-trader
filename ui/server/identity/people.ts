@@ -8,7 +8,7 @@ import { GatewayError, gatewayUrl } from '../broker/angelOne';
 import { isMailConfigured, sendMail } from '../mail/mailer';
 import { serviceToken } from './keycloakAdmin';
 
-async function ask<T>(path: string, token: string, method = 'GET', body?: unknown): Promise<T> {
+export async function ask<T>(path: string, token: string, method = 'GET', body?: unknown): Promise<T> {
   let resp: Response;
   try {
     resp = await fetch(`${gatewayUrl()}${path}`, {

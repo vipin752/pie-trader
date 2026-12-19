@@ -81,6 +81,10 @@ class SecurityConfigTest {
         @PostMapping("/api/broker/mirae/login") ResponseEntity<String> miraeLogin() { return ResponseEntity.ok("ok"); }
         @PostMapping("/api/broker/test/order") ResponseEntity<String> brokerTestOrder() { return ResponseEntity.ok("ok"); }
 
+        @GetMapping({"/api/history/mine", "/api/history/public", "/api/history/preview", "/api/history/study"}) ResponseEntity<String> historyRead() { return ResponseEntity.ok("ok"); }
+        @PostMapping({"/api/history/mine/consent", "/api/history/intake/today", "/api/history/intake/statement", "/api/history/open", "/api/history/read"}) ResponseEntity<String> historyWrite() { return ResponseEntity.ok("ok"); }
+        @org.springframework.web.bind.annotation.DeleteMapping("/api/history/mine/{account}") ResponseEntity<String> historyDelete(@PathVariable String account) { return ResponseEntity.ok("ok"); }
+
         @GetMapping("/api/dashboard") ResponseEntity<String> dashboard() { return ResponseEntity.ok("ok"); }
         @GetMapping("/api/trade-card") ResponseEntity<String> tradeCard() { return ResponseEntity.ok("ok"); }
         @GetMapping("/api/positions") ResponseEntity<String> positions() { return ResponseEntity.ok("ok"); }
@@ -139,6 +143,18 @@ class SecurityConfigTest {
             Arguments.of(HttpMethod.GET, "/api/signals/live/NIFTY", "PERM_trader.read"),
             Arguments.of(HttpMethod.GET, "/api/signals/cached/NIFTY", "PERM_trader.read"),
             Arguments.of(HttpMethod.GET, "/api/signals/summary/NIFTY", "PERM_trader.read"),
+
+            // broker history: a person's own, the website's intake, and the owner's
+            Arguments.of(HttpMethod.GET, "/api/history/mine", "PERM_trader.read"),
+            Arguments.of(HttpMethod.POST, "/api/history/mine/consent", "PERM_trader.read"),
+            Arguments.of(HttpMethod.DELETE, "/api/history/mine/abc", "PERM_trader.read"),
+            Arguments.of(HttpMethod.POST, "/api/history/intake/today", "PERM_access.check"),
+            Arguments.of(HttpMethod.POST, "/api/history/intake/statement", "PERM_access.check"),
+            Arguments.of(HttpMethod.GET, "/api/history/public", "PERM_access.check"),
+            Arguments.of(HttpMethod.GET, "/api/history/preview", "PERM_trader.admin"),
+            Arguments.of(HttpMethod.GET, "/api/history/study", "PERM_trader.admin"),
+            Arguments.of(HttpMethod.POST, "/api/history/open", "PERM_trader.admin"),
+            Arguments.of(HttpMethod.POST, "/api/history/read", "PERM_trader.admin"),
 
             // execute
             Arguments.of(HttpMethod.POST, "/api/options/trigger", "PERM_trader.execute"),

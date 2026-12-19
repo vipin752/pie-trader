@@ -230,6 +230,37 @@ export interface Journal {
   curve: { at: number; total: number }[];
   trades: { symbol: string; option: string | null; lots: number | null; play: number | null; byHand: boolean; entry: number | null; stop: number | null; exit: number | null; reason: string | null; openedAt: number; closedAt: number; gross: number; charges: number | null; net: number; r: number | null }[];
 }
+/** One list of closed results; rupees on a person's own page, R on PIE Trader's page. From com.pietrader.history.Figures. */
+export interface Figures {
+  from: string | null; to: string | null; trades: number; won: number; lost: number; even: number; winRate: number | null; gross: number; costs: number; net: number;
+  average: number | null; low: number | null; high: number | null; profitFactor: number | null; largestFall: number;
+}
+export interface ResultPeriod { from: string; trades: number; gross: number; net: number }
+export type TradeBy = 'PIE_TRADER' | 'EXTERNAL';
+export interface BrokerTrade {
+  opened: string; closed: string; contract: string; sold: boolean; qty: number; fills: number; bought: number; soldFor: number; gross: number; charges: number | null;
+  chargesFrom: 'BROKER' | 'ESTIMATE' | 'NOT_KNOWN'; net: number | null; by: TradeBy; r: number | null;
+}
+export interface BrokerResults {
+  accounts: { id: string; provider: string; mask: string; coverage: { from: string | null; to: string | null; missingWeekdays: number; missing: { from: string; to: string; weekdays: number }[]; lastRead: string | null; lastStatement: string | null; unreadableRows: number } }[];
+  consent: boolean; account: string | null; underlyings: string[];
+  parts: { by: TradeBy; figures: Figures; averageR: number | null; tradesWithR: number }[];
+  curve: number[]; curveDays: string[]; daily: ResultPeriod[]; weekly: ResultPeriod[]; monthly: ResultPeriod[]; yearly: ResultPeriod[];
+  open: { positions: { contract: string; product: string; qty: number; average: number; lastPrice: number | null; unrealised: number | null }[]; total: number | null; readAt: string | null };
+  notCounted: { expired: number; expiredPaid: number; stillOpen: number; soldWithoutPurchase: number; notSure: number; notSureGross: number; withoutCharges: number; withoutChargesGross: number };
+  charges: { trades: number; broker: number; estimate: number } | null; partlyFilledOrders: number;
+  liveOrders: { day: string; option: string; state: 'MATCHED' | 'DIFFERENT' | 'NOT_AT_BROKER' | 'DAY_NOT_READ'; why: string | null }[];
+  trades: number; page: number; pages: number; list: BrokerTrade[];
+}
+export interface HistoryTaken { added: number; known: number; changed: number; skipped: number; from?: string; to?: string; withoutId?: number }
+export interface ResultGroup { name: string; trades: number; averageNetR: number | null; profitFactor: number | null; winRate: number | null }
+export interface ResultSection {
+  level: 'BACKTESTED' | 'PAPER_VERIFIED' | 'BROKER_RECONCILED'; state: 'READY' | 'NONE' | 'NOT_AVAILABLE'; execution: string; source: string | null; from: string | null; to: string | null; enough: boolean;
+  figures: Figures | null; monthly: ResultPeriod[]; instruments: ResultGroup[]; strategies: ResultGroup[]; plans: ResultGroup[]; leftOut: number; coverage: { days: number; daysWithPrices: number } | null; notes: string[];
+}
+export interface PublicResults { open: boolean; updatedAt?: string; sections?: ResultSection[] }
+export interface ResultStudy { needed: number; ready: boolean; people: number | null; medianWinRate: number | null; medianProfitFactor: number | null }
+
 export interface AiAnswer { text: string; from: 'MODEL' | 'RULES'; model: string | null; facts: string[]; note: string | null }
 
 export interface TodaysPlays {
@@ -450,6 +481,15 @@ export const pieApi = {
   getWatched: () => apiRequest<TodaysPlays[]>('/api/broker/watched'),
   getWide: () => apiRequest<Wide>('/api/broker/wide'),
   getJournal: () => apiRequest<Journal>('/api/broker/journal'),
+  getMyResults: (asked: Record<string, string>) => apiRequest<BrokerResults>(`/api/history/mine?${new URLSearchParams(asked)}`),
+  readMyTrades: () => apiRequest<HistoryTaken>('/api/history/read', { method: 'POST' }),
+  addStatement: (file: File) => apiRequest<HistoryTaken>('/api/history/statement', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
+  deleteMyHistory: (account: string) => apiRequest<{ deleted: boolean }>(`/api/history/mine/${encodeURIComponent(account)}`, { method: 'DELETE' }),
+  setStudyConsent: (given: boolean) => apiRequest<{ consent: boolean }>('/api/history/consent', { method: 'POST', body: JSON.stringify({ given }) }),
+  getPublicResults: () => apiRequest<PublicResults>('/api/public/performance'),
+  previewPublicResults: () => apiRequest<PublicResults>('/api/history/preview'),
+  openPublicResults: (open: boolean) => apiRequest<PublicResults>('/api/history/open', { method: 'POST', body: JSON.stringify({ open }) }),
+  getResultStudy: () => apiRequest<ResultStudy>('/api/history/study'),
   getAi: () => apiRequest<{ model: string | null }>('/api/broker/ai'),
   askAi: (question: string) => apiRequest<AiAnswer>('/api/broker/ai', { method: 'POST', body: JSON.stringify({ question }) }),
   getTodaysPlays: () => apiRequest<TodaysPlays>('/api/broker/plays'),

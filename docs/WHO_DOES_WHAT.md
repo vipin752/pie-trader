@@ -6,7 +6,7 @@ One rule, one place. A rule is never written twice, and a screen never decides.
 |---|---|---|
 | **Java gateway** `backend/pietrader-gateway` | People, roles and access; broker login; orders, positions, exits, journal | Show screens; find setups |
 | **Java Risk Engine** `java/pie-risk-engine` | Approved amount, lots, daily loss; the last yes or no on every order | Talk to the browser or the broker |
-| **Python** `analytics`, `pie_trader` | Market intelligence: candles, structure, setups, strikes, news, FII and DII, past days | Place orders; know users |
+| **Python** `analytics`, `pie_trader` | Market intelligence: candles, structure, setups, strikes, news, FII and DII, past days; turning a broker's file into rows | Place orders; know users |
 | **Website server** `ui/server.ts` | The login session and cookies; encrypted forms; emails; passing requests on to Java and Python | Trading rules |
 | **Screens** `ui/src` | What the user sees and types | Decide anything; invent numbers |
 | **Keycloak** | Passwords, sign-in, authenticator codes, role claims | Anything about trading |
@@ -17,6 +17,7 @@ One rule, one place. A rule is never written twice, and a screen never decides.
 |---|---|
 | `access` | Java gateway, package `com.pietrader.access`, Flyway |
 | `public` | Java gateway: signals, executions, journal |
+| `history` | Java gateway, package `com.pietrader.history`, Flyway: each person's broker trades |
 | `risk` | Risk Engine, Flyway |
 | `intelligence` | Python |
 | `app` | Website server |
@@ -41,6 +42,8 @@ Done in this order, one page at a time, so that everything keeps working between
 | Register, email code, sign in, plans, trading limits | Real |
 | Admin | Real, from Java |
 | Brokers | Real, once Angel One is connected |
+| Performance, own broker account | Real: broker's API and statements (`docs/BROKER_HISTORY_INTEGRATION.md`) |
+| Performance, PIE Trader's results | Past, paper and live apart. Public address closed (`docs/PUBLIC_PERFORMANCE_TRANSPARENCY.md`) |
 | Owner: Dashboard, Option Chain, Market Intel, Capital & Risk | Real, once Angel One is connected |
 | Everyone else: Dashboard, Option Chain, Market Intel | A real market day, at least 30 days old, with its date. `pie_trader/live/delayed.py` decides the day; nothing can ask for a newer one |
 | Everyone else, after connecting their own broker | Also live index prices from that account. Their own live desk is not built yet |

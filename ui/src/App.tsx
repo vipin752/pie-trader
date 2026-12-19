@@ -11,6 +11,7 @@ import { MemberDashboard, MemberIntel, MemberOptionChain } from './components/Me
 import { OptionChain } from './components/OptionChain';
 import { CapitalAndRisk, MarketIntel, Research } from './components/OwnerPages';
 import { People } from './components/People';
+import { PerformancePage, PublicResultsPage } from './components/Performance';
 import { Page } from './components/Look';
 import { MemberStatus, OwnerStatus } from './components/StatusChips';
 import { TradeManagement, TradingDesk } from './components/TradingDesk';
@@ -29,7 +30,12 @@ function prefersDark(): boolean {
   }
 }
 
+/** The public results have their own address and need no login. */
 export default function App() {
+  return window.location.pathname.replace(/\/$/, '') === '/performance' ? <PublicResultsPage dark={prefersDark()} /> : <Workspace />;
+}
+
+function Workspace() {
   const [isDark, setIsDark] = useState(prefersDark);
   const [session, setSession] = useState<UserSession | null>(null);
   const [access, setAccess] = useState<Omit<SessionInfo, 'session'> | null>(null);
@@ -127,7 +133,7 @@ export default function App() {
       <OnboardingShell
         step={1}
         title="Connect your broker"
-        intro={access.isOwner ? 'Save your Angel One details once. The 6-digit code is asked each time. Paper trading stays on.' : 'You sign in at the broker, not here. PIE Trader reads prices only, and paper trading stays on.'}
+        intro={access.isOwner ? 'Save your Angel One details once. The 6-digit code is asked each time. Paper trading stays on.' : 'You sign in at the broker, not here. PIE Trader reads prices and your own trades of the day, places no orders, and paper trading stays on.'}
         onLogout={handleLogout}
       >
         {access.isOwner ? <AngelOnePanel /> : <BrokerConnections allowed={access.mayConnectBroker} />}
@@ -191,6 +197,7 @@ export default function App() {
             {owner ? <AngelOnePanel onConnected={() => setActiveTab('dashboard')} /> : <BrokerConnections allowed={access.mayConnectBroker} />}
           </Page>
         )}
+        {activeTab === 'performance' && <PerformancePage owner={owner} mayRead={access.mayConnectBroker} />}
         {activeTab === 'admin' && owner && <Page title="Admin"><People ownerEmail={session.email} /></Page>}
       </WorkspaceShell>
     </>

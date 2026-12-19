@@ -22,7 +22,7 @@ from pie_trader.live.delayed import delayed_day
 from pie_trader.live.news import load_flows, load_news, overview
 from pie_trader.live.liquidity import two_charts
 from pie_trader.live.outlook import outlook
-from pie_trader.live import history
+from pie_trader.live import history, performance
 from pie_trader.live.pastday import missed, review
 from pie_trader.live.service import INDIA, VIX, Intelligence, now_india
 from pie_trader.live.store import Store
@@ -188,6 +188,10 @@ class ChartIntelligence:
         if engine.past is None:
             return {"state": "WORKING" if engine.learning and engine.learning.is_alive() else "FAILED"}
         return {"state": "READY", **history.trades(engine.past, engine.symbol, now_india().date() - dt.timedelta(days=days))}
+
+    def performance(self, symbol: str) -> dict | None:
+        engine = self._engines.get(symbol.upper())
+        return None if engine is None or engine.past is None else performance.rows(engine.past, engine.symbol)
 
     def replay(self, symbol: str, at: dt.datetime) -> dict | None:
         engine = self._engines.get(symbol.upper())

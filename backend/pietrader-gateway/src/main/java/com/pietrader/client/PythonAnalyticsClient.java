@@ -60,6 +60,16 @@ public class PythonAnalyticsClient {
         }
     }
 
+    /** The past trades of the rules as rows; null while Python is reading them or when it does not answer. */
+    public JsonNode performance(String symbol) {
+        try {
+            return quick.getForObject(baseUrl + "/performance/" + symbol, JsonNode.class);
+        } catch (Exception e) {
+            log.warn("⚠️ Past results not available: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /**
      * Health check — returns true if Python engine is reachable.
      */

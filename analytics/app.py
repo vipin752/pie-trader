@@ -40,7 +40,8 @@ from threading import Thread
 from datetime import date, datetime
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 # ── Intelligence Engine (DO NOT MODIFY) ──────────────────────────────────────
@@ -55,6 +56,7 @@ from kafka_utils.tick_processor import TickProcessor
 from kafka_utils.position_event_consumer import PositionEventConsumer
 from kafka_utils.topics import MARKET_CANDLES_TOPIC, TICK_TOPIC
 from chart_intelligence import ChartIntelligence
+from pie_trader.parsers.statement import NotAStatement, read_statement
 from market_data.live_option_chain import LiveOptionChain
 from market_data.market_state_consumer import MarketStateConsumer   # GAP-1 FIX
 from market_data.option_chain_snapshot import OptionChainSnapshotService
@@ -397,6 +399,27 @@ def trade_history(symbol: str, days: int = Query(default=180, ge=1, le=2200)):
     if result is None:
         raise HTTPException(status_code=503, detail=f"The chart engine is not ready for {symbol.upper()}")
     return result
+
+
+@app.get("/performance/{symbol}")
+def performance(symbol: str):
+    """The past trades of the rules, as rows. 503 while they are being read."""
+    result = chart.performance(symbol)
+    if result is None:
+        raise HTTPException(status_code=503, detail=f"The past trades of {symbol.upper()} are not read yet")
+    return result
+
+
+@app.post("/statement/read")
+async def statement(request: Request):
+    """A broker's trade statement (xlsx) as rows. Nothing is stored here."""
+    data = await request.body()
+    if len(data) > 5_000_000:
+        raise HTTPException(status_code=413, detail="This file is larger than 5 MB. Choose a shorter period at your broker.")
+    try:
+        return await run_in_threadpool(read_statement, data)
+    except NotAStatement as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 @app.get("/replay/{symbol}")

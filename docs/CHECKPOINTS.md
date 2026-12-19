@@ -87,3 +87,7 @@ backup and alerts (12).
 
 **30-minute chart:** it takes part in every decision. It is built from one-minute prices; its candle from 3:15 is 15 minutes long and closes with the next
 morning. A chart that is more than one candle behind has no say. Test: `test_all_five_charts_take_part_and_one_with_missing_candles_has_no_say`.
+
+**Broker history and public results** (feedback of 19 December, morning): done in one step: own broker history (Angel One's API for today, statements for the
+past), matching by order number, public results page (closed), consent. `docs/BROKER_HISTORY_INTEGRATION.md`, `docs/PUBLIC_PERFORMANCE_TRANSPARENCY.md`. Open: a live day
+with Angel One's real answers, order numbers of PIE Trader's own sales before live orders, holidays in the list of missing days, encryption of the server's disk.
