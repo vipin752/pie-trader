@@ -124,12 +124,12 @@ export const LiquidityMap: React.FC = () => {
             <Stat label="15-minute structure">{c.structure['15']}</Stat><Stat label="5-minute structure">{c.structure['5']}</Stat>
             <Stat label="Open liquidity above" tone="text-down">{c.targets.CE.map(num).join(', ') || 'none known'}</Stat><Stat label="Open liquidity below" tone="text-up">{c.targets.PE.map(num).join(', ') || 'none known'}</Stat>
           </dl>
-          {c.range && <p>The last 15-minute range is {num(c.range.low)} to {num(c.range.high)}, with the middle at {num(c.range.middle)}. Price is in the <strong>{c.range.where === 'DISCOUNT' ? 'discount (lower) half' : 'premium (upper) half'}</strong>. OTE for calls {c.range.ote_calls.map(num).join(' to ')}, for puts {c.range.ote_puts.map(num).join(' to ')}.</p>}
+          {c.range && <p>The last 15-minute range is {num(c.range.low)} to {num(c.range.high)}, with the middle at {num(c.range.middle)}. Price is {{ DISCOUNT: 'in its lower half (discount)', PREMIUM: 'in its upper half (premium)', ABOVE: 'above it', BELOW: 'below it' }[c.range.where]}. OTE for calls {c.range.ote_calls.map(num).join(' to ')}, for puts {c.range.ote_puts.map(num).join(' to ')}.</p>}
           <div className="grid gap-5 xl:grid-cols-2">
             <div>
               <h3 className="mb-1 font-semibold">Levels</h3>
               <table className="w-full text-left tabular-nums"><tbody>
-                {c.levels.map((l) => <tr key={l.name} className="border-t border-line"><td className="py-2 pr-2 !font-sans">{l.name}</td><td className="pr-2 font-semibold">{num(l.price)}</td><td className="text-right !font-sans"><Chip tone={STATE[l.state][1]}>{STATE[l.state][0]}{l.at && l.state !== 'OPEN' ? ` ${time(l.at)}` : ''}</Chip></td></tr>)}
+                {c.levels.map((l) => <tr key={l.name} className="border-t border-line"><td className="py-2 pr-2 !font-sans">{l.name}</td><td className="pr-2 font-semibold">{num(l.price)}</td><td className="text-right !font-sans"><Chip tone={STATE[l.state][1]}>{l.swept_at ? 'Swept, then broken' : STATE[l.state][0]}{l.at && l.state !== 'OPEN' ? ` ${time(l.at)}` : ''}</Chip></td></tr>)}
               </tbody></table>
             </div>
             <div className="space-y-5">

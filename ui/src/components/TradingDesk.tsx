@@ -286,6 +286,9 @@ const Way: React.FC<{ p: Desk['positions'][number] }> = ({ p }) => {
   );
 };
 
+/** A price older than ten seconds is not used for the stop, so it must not look live. */
+const fresh = (at?: number | null) => at === undefined || (at !== null && Date.now() - at < 15_000);
+
 const Positions: React.FC<{ desk: Desk; onClosed: () => Promise<void> }> = ({ desk, onClosed }) => {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -321,7 +324,7 @@ const Positions: React.FC<{ desk: Desk; onClosed: () => Promise<void> }> = ({ de
             </div>
             <Way p={p} />
             <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <Stat label="Stop">{num(p.stop)}</Stat><Stat label="Bought at">{num(p.entry)}</Stat><Stat label="Price now" tone="text-accent">{num(p.price)}</Stat><Stat label="Target">{num(p.target)}</Stat>
+              <Stat label="Stop">{num(p.stop)}</Stat><Stat label="Bought at">{num(p.entry)}</Stat><Stat label={fresh(p.priceAt) ? 'Price now' : 'Last price'} tone={fresh(p.priceAt) ? 'text-accent' : 'text-warn'} note={fresh(p.priceAt) ? undefined : p.priceAt ? `old, from ${new Date(p.priceAt).toLocaleTimeString('en-IN')}. The stop needs a fresh price.` : 'none since buying'}>{num(p.price)}</Stat><Stat label="Target">{num(p.target)}</Stat>
             </dl>
           </article>
         ))}

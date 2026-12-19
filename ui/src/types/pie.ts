@@ -17,6 +17,11 @@ export type MarketRegime =
 export type RiskProfile = 'Conservative' | 'Moderate' | 'Aggressive';
 
 export type PrimaryWorkspaceTab =
+  | 'home'
+  | 'zones'
+  | 'cards'
+  | 'settings'
+  | 'roadmap'
   | 'dashboard'
   | 'options'
   | 'intelligence'

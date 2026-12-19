@@ -4,22 +4,29 @@ import { pieApi, type SessionInfo } from './services/pieApiClient';
 import { checkSessionSoon, useSessionWatch, type SignedOut } from './services/sessionWatch';
 import { AngelOnePanel } from './components/AngelOnePanel';
 import { BrokerConnections } from './components/BrokerConnections';
+import { CardBoard } from './components/CardBoard';
 import { GlobalTooltip } from './components/GlobalTooltip';
+import { Home } from './components/Home';
 import { Intelligence } from './components/Intelligence';
 import { LoginView, rememberAccount } from './components/LoginView';
 import { MemberDashboard, MemberIntel, MemberOptionChain } from './components/MemberPages';
 import { OptionChain } from './components/OptionChain';
 import { CapitalAndRisk, MarketIntel, Research } from './components/OwnerPages';
 import { People } from './components/People';
+import { Roadmap, Settings } from './components/Settings';
 import { SystemHealthPage } from './components/SystemHealth';
 import { PerformancePage, PublicResultsPage } from './components/Performance';
 import { Page } from './components/Look';
 import { MemberStatus, OwnerStatus } from './components/StatusChips';
 import { TradeManagement, TradingDesk } from './components/TradingDesk';
 import { TradingSetupDialog } from './components/TradingSetup';
-import { WorkspaceShell } from './components/WorkspaceShell';
+import { NAV, WorkspaceShell } from './components/WorkspaceShell';
+import { ZoneStructure } from './components/Zones';
 import { OnboardingShell } from './components/views/OnboardingShell';
 import { PlansView } from './components/views/PlansView';
+
+/** The page is in the address (#zones), so that reload, Back and a bookmark lead to it. */
+const tabInAddress = (): PrimaryWorkspaceTab | null => NAV.find((n) => n.id === window.location.hash.slice(1))?.id ?? null;
 
 const UI_PREFS_KEY = 'pie_ui_preferences_v2';
 
@@ -44,10 +51,23 @@ function Workspace() {
   const [signedOut, setSignedOut] = useState<SignedOut | null>(null);
   const [problem, setProblem] = useState('');
   const [restoringSession, setRestoringSession] = useState(true);
-  const [activeTab, setActiveTab] = useState<PrimaryWorkspaceTab>(() =>
-    // Coming back from a broker's login page: show the result where it belongs.
-    new URLSearchParams(window.location.search).has('broker') ? 'brokers' : 'dashboard'
-  );
+  // Coming back from a broker's login page: show the result where it belongs. Empty: the start page of whoever this is.
+  const [chosenTab, setChosenTab] = useState<PrimaryWorkspaceTab | null>(() => (new URLSearchParams(window.location.search).has('broker') ? 'brokers' : tabInAddress()));
+  const mayOpen = (tab: PrimaryWorkspaceTab | null) => tab !== null && NAV.some((n) => n.id === tab && (access?.isOwner || !n.ownerOnly) && (n.id !== 'health' || access?.seesHealth));
+  const activeTab: PrimaryWorkspaceTab = mayOpen(chosenTab) ? chosenTab! : access?.isOwner ? 'home' : 'dashboard';
+  const setActiveTab = useCallback((tab: PrimaryWorkspaceTab) => {
+    setChosenTab(tab);
+    if (tabInAddress() !== tab) window.history.pushState(null, '', `${window.location.pathname}#${tab}`);
+  }, []);
+  useEffect(() => {
+    const moved = () => setChosenTab(tabInAddress());
+    window.addEventListener('popstate', moved);
+    window.addEventListener('hashchange', moved);
+    return () => {
+      window.removeEventListener('popstate', moved);
+      window.removeEventListener('hashchange', moved);
+    };
+  }, []);
 
   /** Who is signed in, and which step of getting started they have reached. */
   const loadAccess = useCallback(async () => {
@@ -99,7 +119,7 @@ function Workspace() {
     }
     setProblem('');
     setSignedOut(null);
-    setActiveTab('dashboard');
+    setActiveTab(access?.isOwner ? 'home' : 'dashboard');
     setSession(null);
     setAccess(null);
   };
@@ -143,7 +163,7 @@ function Workspace() {
           onClick={async () => {
             try {
               await pieApi.finishBrokerStep();
-              setActiveTab('dashboard');
+              setActiveTab(access?.isOwner ? 'home' : 'dashboard');
               await loadAccess();
             } catch (err) {
               setProblem(err instanceof Error ? err.message : 'Please try again.');
@@ -173,7 +193,7 @@ function Workspace() {
         activeTab={activeTab}
         onSelectTab={(tab) => { setActiveTab(tab); checkSessionSoon(); }}
         status={(short) => (owner ? <OwnerStatus short={short} /> : <MemberStatus ownPrices={access.hasFullAccess} short={short} />)}
-        homeTab={owner || access.hasFullAccess ? 'dashboard' : 'brokers'}
+        homeTab={owner ? 'home' : access.hasFullAccess ? 'dashboard' : 'brokers'}
       >
         {problem && <p role="alert" className="mb-4 text-sm text-down">{problem}</p>}
         {!access.hasFullAccess && (
@@ -187,6 +207,11 @@ function Workspace() {
           </div>
         )}
 
+        {activeTab === 'home' && owner && <Home go={setActiveTab} />}
+        {activeTab === 'zones' && owner && <ZoneStructure />}
+        {activeTab === 'cards' && owner && <CardBoard />}
+        {activeTab === 'settings' && <Settings isDark={isDark} onToggleTheme={() => setIsDark((d) => !d)} go={setActiveTab} onSetupSaved={loadAccess} owner={owner} />}
+        {activeTab === 'roadmap' && <Roadmap />}
         {activeTab === 'dashboard' && (owner ? <TradingDesk onSetupSaved={loadAccess} /> : <MemberDashboard live={access.hasFullAccess} />)}
         {activeTab === 'options' && (owner ? <OptionChain /> : <MemberOptionChain />)}
         {activeTab === 'intelligence' && (owner ? <MarketIntel /> : <MemberIntel />)}

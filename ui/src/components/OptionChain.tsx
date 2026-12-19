@@ -26,7 +26,7 @@ export const OptionChain: React.FC = () => {
   const expiries = value?.symbol === symbol ? value.expiries : [];
 
   return (
-    <Page title="Options intelligence" aside={chain?.asOf && `Angel One, prices of ${new Date(chain.asOf).toLocaleTimeString('en-IN')}`}>
+    <Page title="Option intelligence" aside={chain?.asOf && `Angel One, prices of ${new Date(chain.asOf).toLocaleTimeString('en-IN')}`}>
       <div className="flex flex-wrap items-end gap-4">
         <div role="group" aria-label="Index" className="flex flex-wrap gap-2">
           {INDICES.map(([id, name]) => (

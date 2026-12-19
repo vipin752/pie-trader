@@ -49,7 +49,7 @@ public class DeskService {
                         double weekLossLimit, double week, double inUse) {}
 
     public record Position(String symbol, String option, int quantity, int bought, double entry, double price, double stop,
-                           double target, int play, double pnl, long since) {}
+                           double target, int play, double pnl, long since, Long priceAt) {}
 
     public record Closed(String symbol, String option, Double entry, Double exit, Double pnl, String reason, Long at) {}
 
@@ -91,6 +91,6 @@ public class DeskService {
         double entry = s.getEntryPrice() == null ? 0 : s.getEntryPrice(), price = s.getCurrentPrice() > 0 ? s.getCurrentPrice() : entry;
         double pnl = s.getBookedPnl() + (price - entry) * s.getQuantity();
         return new Position(s.getSymbol(), s.getStrike(), s.getQuantity(), s.getInitialQuantity(), entry, price, s.getSl(), s.getTarget(),
-            s.getPlay(), Math.round(pnl * 100) / 100.0, s.getEntryTime());
+            s.getPlay(), Math.round(pnl * 100) / 100.0, s.getEntryTime(), s.getCurrentPrice() > 0 && s.getLastUpdateTime() > 0 ? s.getLastUpdateTime() : null);
     }
 }

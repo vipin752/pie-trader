@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, BarChart3, BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
+import { Activity, BarChart3, ChartCandlestick, House, Map, SlidersHorizontal, WalletCards, BrainCircuit, LayoutDashboard, Layers, Globe2, History, ListChecks, PanelLeftClose, PanelLeftOpen, ShieldAlert, Link2, Users, Sun, Moon, LogOut, Menu, X } from 'lucide-react';
 import type { PrimaryWorkspaceTab, UserSession } from '../types/pie';
 
 interface WorkspaceShellProps {
@@ -18,18 +18,24 @@ interface WorkspaceShellProps {
   children: React.ReactNode;
 }
 
-const NAV: { id: PrimaryWorkspaceTab; label: string; mobileLabel: string; ownerOnly?: boolean; icon: React.ComponentType<{ className?: string }> }[] = [
+/** Owner and members share the list; `ownerOnly` pages are refused by the server as well. */
+export const NAV: { id: PrimaryWorkspaceTab; label: string; mobileLabel: string; ownerOnly?: boolean; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'home', label: 'Home', mobileLabel: 'Home', ownerOnly: true, icon: House },
   { id: 'dashboard', label: 'Trading Desk', mobileLabel: 'Desk', icon: LayoutDashboard },
-  { id: 'intelligence', label: 'Market Intel', mobileLabel: 'Market', icon: Globe2 },
-  { id: 'options', label: 'Options Intel', mobileLabel: 'Options', icon: Layers },
-  { id: 'ai', label: 'PIE Intelligence', mobileLabel: 'PIE AI', ownerOnly: true, icon: BrainCircuit },
+  { id: 'cards', label: 'Trade Cards', mobileLabel: 'Cards', ownerOnly: true, icon: WalletCards },
   { id: 'trades', label: 'Trade Management', mobileLabel: 'Trades', ownerOnly: true, icon: ListChecks },
-  { id: 'capital', label: 'Capital & Risk', mobileLabel: 'Risk', ownerOnly: true, icon: ShieldAlert },
+  { id: 'intelligence', label: 'Market Intelligence', mobileLabel: 'Market', icon: Globe2 },
+  { id: 'zones', label: 'Zone & Structure', mobileLabel: 'Zones', ownerOnly: true, icon: ChartCandlestick },
+  { id: 'options', label: 'Option Intelligence', mobileLabel: 'Options', icon: Layers },
   { id: 'research', label: 'Research & Replay', mobileLabel: 'Research', ownerOnly: true, icon: History },
-  { id: 'brokers', label: 'Brokers', mobileLabel: 'Brokers', icon: Link2 },
   { id: 'performance', label: 'Performance', mobileLabel: 'Results', icon: BarChart3 },
+  { id: 'capital', label: 'Risk & Capital', mobileLabel: 'Risk', ownerOnly: true, icon: ShieldAlert },
+  { id: 'ai', label: 'PIE Intelligence', mobileLabel: 'PIE AI', ownerOnly: true, icon: BrainCircuit },
+  { id: 'brokers', label: 'Brokers', mobileLabel: 'Brokers', icon: Link2 },
+  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: SlidersHorizontal },
   { id: 'health', label: 'System health', mobileLabel: 'Health', icon: Activity },
   { id: 'admin', label: 'Admin', mobileLabel: 'Admin', ownerOnly: true, icon: Users },
+  { id: 'roadmap', label: 'Modules', mobileLabel: 'Modules', icon: Map },
 ];
 
 const FOLDED_KEY = 'pie_menu_folded';
@@ -46,7 +52,7 @@ const Mark: React.FC = () => <span className="flex h-8 w-8 shrink-0 items-center
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogout, isDark, onToggleTheme, activeTab, onSelectTab, isOwner, seesHealth, homeTab, status, children }) => {
   const nav = NAV.filter((item) => (isOwner || !item.ownerOnly) && (item.id !== 'health' || seesHealth));
   // Four places in the phone's bar; the rest is under More.
-  const bar = nav.filter((item) => item.id !== 'ai').slice(0, 4);
+  const bar = nav.slice(0, 4);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [folded, setFolded] = useState(wasFolded);
   useEffect(() => {
@@ -81,7 +87,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ session, onLogou
               aria-current={activeTab === id ? 'page' : undefined}
               aria-label={label}
               title={folded ? label : undefined}
-              className={`flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-sm cursor-pointer ${folded ? 'justify-center' : ''} ${
+              className={`flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-sm cursor-pointer ${folded ? 'justify-center' : ''} ${
                 activeTab === id ? 'bg-raised font-semibold text-accent shadow-[inset_3px_0_0_var(--pie-accent)]' : 'text-soft hover:bg-raised hover:text-ink'
               }`}
             >

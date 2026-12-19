@@ -72,11 +72,11 @@ export const MemberDashboard: React.FC<{ live: boolean }> = ({ live }) => {
 };
 
 export const MemberOptionChain: React.FC = () => (
-  <Delayed title="Options intelligence">
+  <Delayed title="Option intelligence">
     {(d) => d.chain
       ? <><Writers chain={d.chain} /><Table chain={d.chain} /></>
       : <p className={CARD}>No option chain is stored for this day. PIE Trader stores one every trading day, so this page fills 30 days after the first one.</p>}
   </Delayed>
 );
 
-export const MemberIntel: React.FC = () => <Delayed title="Market intel">{(d) => <MarketNews given={d.news} />}</Delayed>;
+export const MemberIntel: React.FC = () => <Delayed title="Market intelligence">{(d) => <MarketNews given={d.news} />}</Delayed>;

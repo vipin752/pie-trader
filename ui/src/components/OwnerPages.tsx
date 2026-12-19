@@ -18,7 +18,7 @@ export const MarketIntel: React.FC = () => {
   const desk = usePolling(pieApi.getDesk, true);
   const plays = usePolling(pieApi.getTodaysPlays, true);
   return (
-    <Page title="Market intel">
+    <Page title="Market intelligence">
       {plays.error && <p role="alert" className="text-sm text-down">{plays.error}</p>}
       <Side today={plays.value} waiting={noCandles(desk.value)} />
       <OpeningOutlook />
@@ -35,7 +35,7 @@ export const CapitalAndRisk: React.FC<{ onSetupSaved: () => Promise<void> | void
   const funds = usePolling(pieApi.getFunds, desk.value?.brokerConnected === true, 30_000);
   const [setup, setSetup] = useState(false);
   return (
-    <Page title="Capital and risk">
+    <Page title="Risk and capital">
       {desk.error && <p role="alert" className="text-sm text-down">{desk.error}</p>}
       {!desk.value && !desk.error && <p className="text-sm">Loading…</p>}
       <div className="grid items-start gap-5 lg:grid-cols-2">
