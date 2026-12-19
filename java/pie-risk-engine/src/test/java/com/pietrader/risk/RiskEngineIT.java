@@ -230,7 +230,7 @@ class RiskEngineIT {
         String id = client(1_000_000);
         var first = good(id, TEN);
         assertThat(engine.approve(first).allowed()).isTrue();
-        engine.close(first.tradeId(), inr(500), TEN.plusMinutes(5));
+        engine.close(first.tradeId(), inr(500), BigDecimal.ZERO, TEN.plusMinutes(5));
         refused(good(id, TEN.plusMinutes(10)), "This session already had its NIFTY trade");
         assertThat(engine.approve(on("BANKNIFTY", id, TEN.plusMinutes(10))).allowed()).isTrue();
         assertThat(engine.approve(good(id, TEN.plusHours(2))).allowed()).as("the next session").isTrue();
@@ -261,7 +261,7 @@ class RiskEngineIT {
         assertThat(engine.approve(on("FINNIFTY", id, TEN)).allowed()).isTrue();
         refused(on("SENSEX", id, TEN), "only ₹100 of today's ₹4000");
 
-        engine.close(first.tradeId(), inr(-4_100), TEN.plusMinutes(5)); // slipped past its stop
+        engine.close(first.tradeId(), inr(-4_100), BigDecimal.ZERO, TEN.plusMinutes(5)); // slipped past its stop
         var other = new TradeCandidate(UUID.randomUUID().toString(), id, "BANKNIFTY", "55000 PE", 6 * 30, 30,
             inr(50), inr(49), inr(53), LocalDate.of(2026, 12, 29), TEN.plusHours(1));
         refused(other, "Daily loss limit of ₹4000 reached");
@@ -274,16 +274,48 @@ class RiskEngineIT {
         for (int day = 0; day < 2; day++) { // Wednesday and Thursday
             var c = good(id, TEN.plusDays(day));
             assertThat(engine.approve(c).allowed()).isTrue();
-            engine.close(c.tradeId(), inr(day == 0 ? -6_000 : -3_000), TEN.plusDays(day).plusMinutes(10));
+            engine.close(c.tradeId(), inr(day == 0 ? -6_000 : -3_000), BigDecimal.ZERO, TEN.plusDays(day).plusMinutes(10));
         }
         var friday = TEN.plusDays(2);
         refused(good(id, friday), "only ₹1000 of this week's ₹10000");
         assertThat(engine.today(id, friday).orElseThrow().realisedInWeekInr()).isEqualByComparingTo("-9000");
         var small = trade(id, 6, 2, 6, friday); // loses ₹780
         assertThat(engine.approve(small).allowed()).isTrue();
-        engine.close(small.tradeId(), inr(-1_100), friday.plusMinutes(10));
+        engine.close(small.tradeId(), inr(-1_100), BigDecimal.ZERO, friday.plusMinutes(10));
         refused(good(id, friday.plusHours(2)), "Weekly loss limit of ₹10000 reached. No more trades until Monday");
         assertThat(engine.approve(good(id, TEN.plusDays(5))).allowed()).as("Monday").isTrue();
+    }
+
+    @Test
+    void the_loss_limits_count_charges() {
+        String day = client(40_000); // 4,000 a day
+        var lost = good(day, TEN);
+        assertThat(engine.approve(lost).allowed()).isTrue();
+        engine.close(lost.tradeId(), inr(-3_850), inr(150), TEN.plusMinutes(5));
+        refused(good(day, TEN.plusHours(2)), "Daily loss limit of ₹4000 reached");
+        assertThat(engine.today(day, TEN.plusHours(2)).orElseThrow().realisedInr()).isEqualByComparingTo("-4000");
+
+        String week = client(200_000); // 10,000 a week
+        for (int d = 0; d < 2; d++) {
+            var c = good(week, TEN.plusDays(d));
+            assertThat(engine.approve(c).allowed()).isTrue();
+            engine.close(c.tradeId(), inr(-4_900), inr(100), TEN.plusDays(d).plusMinutes(10));
+        }
+        refused(good(week, TEN.plusDays(2)), "Weekly loss limit of ₹10000 reached");
+    }
+
+    @Test
+    void a_trade_stopped_at_its_buying_price_costs_charges_but_is_not_a_loss_in_a_row() {
+        String id = client(1_000_000);
+        for (int i = 0; i < 2; i++) {
+            var c = good(id, TEN.plusHours(2 * i));
+            assertThat(engine.approve(c).allowed()).isTrue();
+            engine.close(c.tradeId(), BigDecimal.ZERO, inr(150), TEN.plusHours(2 * i).plusMinutes(10));
+        }
+        var today = engine.today(id, TEN.plusMinutes(135)).orElseThrow();
+        assertThat(today.realisedInr()).isEqualByComparingTo("-300");
+        assertThat(today.coolingDownMinutes()).isEmpty();
+        assertThat(engine.approve(good(id, TEN.plusHours(4))).allowed()).isTrue();
     }
 
     @Test
@@ -291,7 +323,7 @@ class RiskEngineIT {
         String id = client(40_000);
         var win = good(id, TEN);
         engine.approve(win);
-        engine.close(win.tradeId(), inr(9_000), TEN.plusMinutes(5));
+        engine.close(win.tradeId(), inr(9_000), BigDecimal.ZERO, TEN.plusMinutes(5));
         refused(trade(id, 6, 11, 33, TEN.plusHours(1)), "only ₹4000 of today's ₹4000"); // would lose 4,290
     }
 
@@ -301,12 +333,12 @@ class RiskEngineIT {
         for (int i = 0; i < 2; i++) {
             var c = good(id, TEN.plusHours(2 * i));
             assertThat(engine.approve(c).allowed()).isTrue();
-            engine.close(c.tradeId(), inr(-500), TEN.plusHours(2 * i).plusMinutes(10));
+            engine.close(c.tradeId(), inr(-500), BigDecimal.ZERO, TEN.plusHours(2 * i).plusMinutes(10));
             if (i == 0) refused(good(id, TEN.plusMinutes(20)), "5 min left");
         }
         var unfilled = good(client(200_000), TEN);
         engine.approve(unfilled);
-        engine.close(unfilled.tradeId(), BigDecimal.ZERO, TEN);
+        engine.close(unfilled.tradeId(), BigDecimal.ZERO, BigDecimal.ZERO, TEN);
         refused(good(id, TEN.plusHours(4)), "2 losses in a row");
         var today = engine.today(id, TEN.plusMinutes(135)).orElseThrow();
         assertThat(today.realisedInr()).isEqualByComparingTo("-1000");
@@ -316,7 +348,7 @@ class RiskEngineIT {
         for (int i = 0; i < 3; i++) {
             var c = good(id, tomorrow.plusHours(2 * i));
             assertThat(engine.approve(c).allowed()).isTrue();
-            engine.close(c.tradeId(), inr(100), tomorrow.plusHours(2 * i).plusMinutes(10));
+            engine.close(c.tradeId(), inr(100), BigDecimal.ZERO, tomorrow.plusHours(2 * i).plusMinutes(10));
         }
         refused(good(id, tomorrow.plusHours(4)), "3 trades already");
     }
@@ -326,9 +358,9 @@ class RiskEngineIT {
         String id = client(200_000);
         var c = good(id, TEN);
         engine.approve(c);
-        assertThat(engine.close(c.tradeId(), inr(-4_000), TEN.plusMinutes(1))).isEqualTo(RiskEngineService.CloseOutcome.APPLIED);
-        assertThat(engine.close(c.tradeId(), inr(-4_000), TEN.plusDays(1))).isEqualTo(RiskEngineService.CloseOutcome.ALREADY_CLOSED);
-        assertThat(engine.close("missing", inr(1), TEN)).isEqualTo(RiskEngineService.CloseOutcome.UNKNOWN_TRADE);
+        assertThat(engine.close(c.tradeId(), inr(-4_000), BigDecimal.ZERO, TEN.plusMinutes(1))).isEqualTo(RiskEngineService.CloseOutcome.APPLIED);
+        assertThat(engine.close(c.tradeId(), inr(-4_000), BigDecimal.ZERO, TEN.plusDays(1))).isEqualTo(RiskEngineService.CloseOutcome.ALREADY_CLOSED);
+        assertThat(engine.close("missing", inr(1), BigDecimal.ZERO, TEN)).isEqualTo(RiskEngineService.CloseOutcome.UNKNOWN_TRADE);
         assertThat(engine.approve(good(id, TEN.plusDays(1))).allowed()).isTrue();
     }
 
@@ -361,7 +393,9 @@ class RiskEngineIT {
         assertThat(send("POST", "/api/risk/decision", order.formatted(tradeId, id, "65"), KEY).body())
             .isEqualTo("{\"allowed\":true,\"reasons\":[]}");
         String close = "{\"pnlInr\":-100,\"closedAt\":\"2026-12-16T10:05:00\"}";
-        assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close, KEY).body()).contains("APPLIED");
+        assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close, KEY).body()).as("a report without charges, kept from before the update").contains("APPLIED");
+        assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close.replace("}", ",\"chargesInr\":-5}"), KEY).statusCode()).isEqualTo(400);
+        assertThat(send("POST", "/api/risk/trades/" + tradeId + "/close", close.replace("}", ",\"chargesInr\":5}"), KEY).body()).contains("ALREADY_CLOSED");
         assertThat(send("POST", "/api/risk/trades/none/close", close, KEY).statusCode()).isEqualTo(404);
         String approval = path.replace("/approval", "/order-approvals"), yes = "{\"approvalId\":\"" + tradeId + "\",\"underlying\":\"NIFTY\",\"symbol\":\"26000 CE\",\"lots\":%d,\"maxCostInr\":60000}";
         assertThat(send("POST", approval, yes.formatted(17), null).statusCode()).isEqualTo(401);

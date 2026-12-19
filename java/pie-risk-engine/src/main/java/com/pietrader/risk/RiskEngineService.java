@@ -134,7 +134,7 @@ public class RiskEngineService {
         }
 
         BigDecimal limit = rules.dailyLossLimit(approved);
-        BigDecimal realised = sum(closedToday, RiskTradeEntity::getPnlInr);
+        BigDecimal realised = sum(closedToday, RiskTradeEntity::getNetInr);
         if (realised.compareTo(limit.negate()) <= 0) {
             why.add("Daily loss limit of ₹%.0f reached. No more trades today.".formatted(limit));
         } else {
@@ -160,6 +160,7 @@ public class RiskEngineService {
         if (trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.clientId(), dayStart, dayEnd) >= client.maxTrades(rules.maxTradesPerDay())) {
             why.add("%d trades already taken today.".formatted(client.maxTrades(rules.maxTradesPerDay())));
         }
+        // Before charges: a trade stopped at its buying price is not a loss, here and for the pause.
         long lossesInARow = closedToday.stream().filter(t -> t.getPnlInr().signum() != 0).takeWhile(t -> t.getPnlInr().signum() < 0).count();
         if (lossesInARow >= rules.maxConsecutiveLosses()) {
             why.add("%d losses in a row. No more trades today.".formatted(lossesInARow));
@@ -170,7 +171,7 @@ public class RiskEngineService {
 
     private BigDecimal realisedInWeek(String clientId, LocalDateTime now) {
         LocalDateTime monday = now.toLocalDate().with(java.time.DayOfWeek.MONDAY).atStartOfDay();
-        return sum(trades.findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(clientId, monday, monday.plusDays(7)), RiskTradeEntity::getPnlInr);
+        return sum(trades.findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(clientId, monday, monday.plusDays(7)), RiskTradeEntity::getNetInr);
     }
 
     /** Minutes left per index after a loss on it. */
@@ -194,7 +195,7 @@ public class RiskEngineService {
             LocalDateTime start = now.toLocalDate().atStartOfDay();
             var closed = trades.findByClientIdAndClosedAtGreaterThanEqualAndClosedAtLessThanOrderByClosedAtDesc(
                 clientId, start, start.plusDays(1));
-            return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getPnlInr),
+            return new Today(a.getApprovedInr(), rules.dailyLossLimit(a.getApprovedInr()), sum(closed, RiskTradeEntity::getNetInr),
                 sum(trades.findByClientIdAndClosedAtIsNull(clientId), RiskTradeEntity::getRiskInr),
                 trades.countByClientIdAndOpenedAtGreaterThanEqualAndOpenedAtLessThan(clientId, start, start.plusDays(1)),
                 a.maxTrades(rules.maxTradesPerDay()), rules.lotsFor(a.getApprovedInr()), rules.tenLotsFrom(), rules.tenLotsFromOnExpiry(), coolingDown(closed, now),
@@ -220,12 +221,12 @@ public class RiskEngineService {
 
     /** {@code closedAt} is when it really closed: a late report belongs to that day, once. */
     @Transactional
-    public CloseOutcome close(String tradeId, BigDecimal pnl, LocalDateTime closedAt) {
+    public CloseOutcome close(String tradeId, BigDecimal pnl, BigDecimal charges, LocalDateTime closedAt) {
         RiskTradeEntity trade = trades.findById(tradeId).orElse(null);
         if (trade == null) return CloseOutcome.UNKNOWN_TRADE;
         approvals.lock(trade.getClientId());
         if (trade.getClosedAt() != null) return CloseOutcome.ALREADY_CLOSED;
-        trade.close(pnl, closedAt);
+        trade.close(pnl, charges, closedAt);
         return CloseOutcome.APPLIED;
     }
 

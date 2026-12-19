@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -41,11 +42,12 @@ public class RiskController {
         return engine.preview(candidate);
     }
 
-    public record Close(@NotNull BigDecimal pnlInr, @NotNull LocalDateTime closedAt) {}
+    /** {@code pnlInr} before charges. No {@code chargesInr}: a report from before charges were counted. */
+    public record Close(@NotNull BigDecimal pnlInr, @PositiveOrZero BigDecimal chargesInr, @NotNull LocalDateTime closedAt) {}
 
     @PostMapping("/api/risk/trades/{tradeId}/close")
     public ResponseEntity<Map<String, Object>> close(@PathVariable String tradeId, @Valid @RequestBody Close body) {
-        var outcome = engine.close(tradeId, body.pnlInr(), body.closedAt());
+        var outcome = engine.close(tradeId, body.pnlInr(), body.chargesInr() == null ? BigDecimal.ZERO : body.chargesInr(), body.closedAt());
         var status = outcome == RiskEngineService.CloseOutcome.UNKNOWN_TRADE ? HttpStatus.NOT_FOUND : HttpStatus.OK;
         return ResponseEntity.status(status).body(Map.of("outcome", outcome));
     }

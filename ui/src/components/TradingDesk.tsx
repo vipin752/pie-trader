@@ -236,7 +236,7 @@ export const Money: React.FC<{ desk: Desk; onSetup: () => void; title?: string }
   const total = m ? m.booked + m.open : 0;
   const rows: [string, React.ReactNode][] = m ? [
     ['Approved amount', rupees(m.approved)],
-    ['Closed trades', <span className={tone(m.booked)}>{signed(m.booked)}</span>],
+    ['Closed trades, after charges', <span className={tone(m.booked)}>{signed(m.booked)}</span>],
     ['Open trades', <span className={tone(m.open)}>{signed(m.open)}</span>],
     ['Daily loss limit', rupees(m.lossLimit)],
     ['Can still lose', rupees(m.canStillLose)],

@@ -47,6 +47,8 @@ users. `docs/WHO_DOES_WHAT.md` has the split.
 | ₹1 lakh to below ₹2 lakh | 3 | 5% |
 | From ₹2 lakh | 6, and 10 for a 1:10 play | 5% |
 
+Weekly, Monday to Friday: 5%. Both loss limits count charges (owner, 19 December 2026). Two losses in a row and the 15-minute pause go by the result before charges.
+
 **Which plan.** 1:3, and 1:10 on an expiry day. A bigger plan on a normal day only when finished setups prove that it earns more on the option's own prices; none has so far (`docs/OPTION_PLAN_SELECTOR_VALIDATION.md`).
 
 **When to sell.** At 1:1 the stop moves to the buying price and stays there.

@@ -179,7 +179,7 @@ Spread is not in the stored prices, so it is not in any figure above. The last c
 |---|---|---|---|---|---|
 | 100,000 | 3 | 143 | 58 | 37,348 | 42,352 |
 | 200,000 | 6 | 155 | 46 | 160,127 | 91,921 |
-| 300,000 | 6 | 190 | 11 | 208,248 | 95,808 |
+| 300,000 | 6 | 187 | 14 | 161,920 | 117,945 |
 
 With ₹1 lakh the deepest fall was ₹42,352, so 42% of the money, although every limit was kept.
 
@@ -190,7 +190,7 @@ With ₹1 lakh the deepest fall was ₹42,352, so 42% of the money, although eve
 | Python intelligence | 223 passed | 263 passed, 3 skipped |
 | Python analytics | 96 passed | 96 passed |
 | Java gateway | 376 run, 0 failed, 3 skipped | 377 run, 0 failed, 3 skipped |
-| Java Risk Engine | 27 passed | 27 passed |
+| Java Risk Engine | 27 passed | 27 passed (29 with the two tests for charges) |
 | Website | 81 passed | 81 passed, types clean |
 
 | Required group | Where |
@@ -214,7 +214,7 @@ Changed: `selector.py`, `pastday.py`, `history.py`, `service.py`, `finder.py`, `
 
 ## Rules unchanged
 
-From `142decc` to `3df547c` no line changed in the Risk Engine, the gateway's own code, `rules.toml` or the settings; only a test was added in Java.
+In the five phases (`142decc` to `3df547c`) no line changed in the Risk Engine, the gateway's own code, `rules.toml` or the settings; only a test was added in Java.
 Schedules, lots, buying price at 1:1, 3-minute exit, money limits and sessions are as they were. Live orders stay off.
 
 ## What cannot be said
@@ -224,7 +224,8 @@ Schedules, lots, buying price at 1:1, 3-minute exit, money limits and sessions a
 - On expiry days live may also buy next week's option. The stored years hold only the nearest one.
 - Partial fills are not modelled.
 - 28 trades in 2024 are too few for a verdict of their own.
-- The Risk Engine counts a loss before charges. "With the Risk Engine's limits" does the same.
+- The loss limits count charges of finished trades since 19 December 2026 (the owner's decision), in the Risk Engine and in "With the Risk Engine's limits". The
+  charges of a trade that is still open are not in its risk, so the last trade can pass the limit by its own charges, about ₹60 to ₹200.
 
 ## Make it again
 

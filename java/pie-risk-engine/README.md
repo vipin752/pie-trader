@@ -3,12 +3,13 @@
 Decides on every order, paper or live. Nothing else in PIE Trader holds a loss limit.
 
 - **Approved amount.** A client approves an amount in the UI. No approval, no trade.
-- **Daily loss limit.** 10% of the approved amount below ₹1 lakh, 2% from ₹1 lakh.
+- **Daily loss limit.** 10% of the approved amount below ₹1 lakh, 5% from ₹1 lakh. **Weekly:** 5%, never below one day's limit.
+  Finished trades count after charges.
   Open trades count with their full stop-loss, across all indices.
-- **Per trade.** At least 1:3 risk to reward, a stop at most 10% below the entry, 6 to 10 lots,
-  new trades Monday to Friday 09:15 to 15:00, no entry on expiry day,
+- **Per trade.** At least 1:3 risk to reward, a stop at most 10% below the entry, 3, 6 or 10 lots,
+  one trade per index in each session, only 1:10 on expiry day,
   and the cost must fit in what is left of the approved amount.
-- **Per day.** 3 trades, 2 losses in a row, 15 minutes' pause on an index after a loss.
+- **Per day.** 3 trades, 2 losses in a row, 15 minutes' pause on an index after a loss. Here a loss is the result before charges.
 
 The numbers are in `src/main/resources/application.yml`. Every decision is kept
 in `risk.risk_decision_log`. Callers need the `X-Risk-Key` header.

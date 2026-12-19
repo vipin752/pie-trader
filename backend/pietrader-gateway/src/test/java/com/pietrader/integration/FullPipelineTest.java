@@ -189,7 +189,7 @@ class FullPipelineTest {
 
     private void closedWith(String reason, double pnl) {
         assertThat(positions.hasActivePosition("NIFTY")).isFalse();
-        assertThat(calls.getLast()).contains("/trades/" + planId + "/close").contains("\"pnlInr\":" + String.format("%.2f", pnl));
+        assertThat(calls.getLast()).contains("/trades/" + planId + "/close").contains("\"pnlInr\":" + String.format("%.2f", pnl)).containsPattern("\"chargesInr\":[1-9]");
         verify(journal).recordExit(eq("NIFTY"), anyDouble(), eq(reason), eq(pnl));
         assertThat(waiting).isEmpty();
         verifyNoInteractions(broker);
@@ -209,6 +209,10 @@ class FullPipelineTest {
         planId = first;
         at(44);
         closedWith("STOP_LOSS", -2340);
+        // Bought 19,500, sold 17,160, two orders: the number the journal keeps.
+        double charges = com.pietrader.execution.Charges.estimate(19_500, 17_160, 2);
+        assertThat(calls.getLast()).contains("\"chargesInr\":" + String.format("%.2f", charges));
+        verify(journal).recordCosts(any(), eq(charges));
     }
 
     @Test
@@ -660,7 +664,8 @@ class FullPipelineTest {
             price("near", 50);
             assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "BUY", 17, null).getErrorMessage()).contains("needs your approval");
             assertThat(send.apply("/order-approvals", "{\"approvalId\":\"" + client + "\",\"underlying\":\"NIFTY\",\"symbol\":\"23000 PE\",\"lots\":17,\"maxCostInr\":56000}")).isEqualTo(200);
-            assertThat(orchestrator.forceExecute("NIFTY", "23000 PE", "BUY", 17, client).getStatus()).isEqualTo("PAPER");
+            var order = orchestrator.forceExecute("NIFTY", "23000 PE", "BUY", 17, client);
+            assertThat(order.getStatus()).as(String.valueOf(order.getErrorMessage())).isEqualTo("PAPER");
         }
     }
 
@@ -685,7 +690,7 @@ class FullPipelineTest {
         assertThat(risk.today().openRiskInr()).as("three lots on 30,000").isEqualTo(975);
         price("near", 34); // falls through the 45 stop: 3,120 lost, past the 3,000 limit
         exits.runExitChecks();
-        assertThat(risk.today().realisedInr()).isEqualTo(-3120);
+        assertThat(risk.today().realisedInr()).as("3,120 and its charges").isEqualTo(-3120 - com.pietrader.execution.Charges.estimate(9_750, 6_630, 2));
         price("near", 50);
         assertThat(force()).contains("Daily loss limit of ₹3000 reached");
     }
@@ -725,23 +730,23 @@ class FullPipelineTest {
 
         approved(500_000);
         for (int n = 0; n < 2; n++) {
-            clock(day.atTime(10 + n, 0));
+            clock(day.atTime(10 + 2 * n, 0)); // a new session each time
             price("near", 50);
             assertThat(force()).isEqualTo("PAPER");
             at(44);
         }
-        clock(day.atTime(13, 0));
+        clock(day.atTime(14, 0));
         price("near", 50);
         assertThat(force()).contains("2 losses in a row");
 
         approved(500_000);
         for (int n = 0; n < 3; n++) {
-            clock(day.atTime(10 + n, 0));
+            clock(day.atTime(10 + 2 * n, 0)); // a new session each time
             price("near", 50);
             assertThat(force()).isEqualTo("PAPER");
             at(65);
         }
-        clock(day.atTime(14, 0));
+        clock(day.atTime(14, 30));
         price("near", 50);
         assertThat(force()).contains("3 trades already");
     }

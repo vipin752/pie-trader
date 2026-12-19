@@ -103,7 +103,7 @@ public class PositionManager {
 
     // ── closePosition — STATE MACHINE HOOK ADDED ─────────────────────────────
 
-    public void closePosition(String symbol, double exitPrice, String exitReason, double pnl) {
+    public void closePosition(String symbol, double exitPrice, String exitReason, double pnl, double charges) {
         // Mark position closed in Redis
         TradeState state = stateManager.getPosition(symbol);
         if (state != null) {
@@ -112,7 +112,7 @@ public class PositionManager {
             state.setLastUpdateTime(System.currentTimeMillis());
             stateManager.savePosition(symbol, state);
         }
-        if (state != null && state.getTradeId() != null) riskEngine.reportClose(state.getTradeId(), pnl);
+        if (state != null && state.getTradeId() != null) riskEngine.reportClose(state.getTradeId(), pnl, charges);
         stateManager.clearPosition(symbol);
         stateManager.unlock(symbol);
         stateManager.updateDailyPnl(symbol, pnl);

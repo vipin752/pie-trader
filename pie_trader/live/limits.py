@@ -41,8 +41,8 @@ def with_limits(lines: list[dict], approved: float) -> dict:
             continue
         gross, bought = t["gross"] * size, cost
         net = round(gross - charges(bought, bought + gross, t["exits"] + 1))
-        # As the Risk Engine does today: its limits see the result before charges.
-        count, today, this_week = count + 1, today + gross, this_week + gross
+        # As the Risk Engine: the limits count charges; a loss in a row and the pause after one go by the result before charges.
+        count, today, this_week = count + 1, today + net, this_week + net
         row = row + 1 if gross < 0 else 0 if gross > 0 else row
         if gross < 0:
             quiet_until = dt.datetime.fromisoformat(t["ended"]) + MINUTE * COOLDOWN

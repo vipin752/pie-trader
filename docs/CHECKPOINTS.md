@@ -68,7 +68,8 @@ No row is different from zero beyond chance. With the built rule 29% of the trad
 With 3 lots on 2 lakh and the daily and weekly limits: worst month -17,562 rupees, deepest fall over several months -64,375 rupees.
 
 The weekly loss limit is 5% of the approved amount, as `rules.toml` had it, and never below one day's limit. With ₹2 lakh one full
-losing day ends the week. The owner confirmed it on 19 December 2026. To change it: `weekly-loss-pct` in the Risk Engine's `application.yml`.
+losing day ends the week. The owner confirmed it on 19 December 2026. To change it: `weekly-loss-pct` in the Risk Engine's `application.yml`. Both loss limits count
+charges since that day. A loss in a row and the pause after a loss go by the result before charges, so a trade stopped at its buying price is no loss there.
 
 **Next opening after an up or a down close,** 1,368 NIFTY days from June 2021 to December 2026: after an up close the next day opened
 higher 66% of the time, after a down close 56%. From its opening it rose 47% and 50% of the time. It is shown and never used for a trade.

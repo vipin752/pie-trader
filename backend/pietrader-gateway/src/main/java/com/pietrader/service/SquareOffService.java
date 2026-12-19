@@ -1,6 +1,7 @@
 package com.pietrader.service;
 
 import com.pietrader.broker.model.OrderResponse;
+import com.pietrader.execution.Charges;
 import com.pietrader.execution.PlayBook;
 import com.pietrader.execution.PositionManager;
 import com.pietrader.execution.PositionSizingEngine;
@@ -39,10 +40,10 @@ public class SquareOffService {
         if (sold(resp)) {
             double exit = priceOf(resp, p);
             double pnl  = p.getBookedPnl() + (exit - p.getEntryPrice()) * p.getQuantity();
-            positionManager.closePosition(symbol, exit, reason, pnl);
+            double charges = chargesOf(p, pnl);
+            positionManager.closePosition(symbol, exit, reason, pnl, charges);
             journal.recordExit(symbol, exit, reason, pnl);
-            int booked = (int) stepsOf(p).stream().limit(p.getStepsDone()).filter(s -> s.lots() > 0).count();
-            journal.recordCosts(p, pnl, booked + 1);
+            journal.recordCosts(p, charges);
             alertProducer.warn("SQUAREOFF", symbol + " closed → " + reason + " pnl=₹" + String.format("%.2f", pnl));
         } else {
             alertProducer.critical("SQUAREOFF_FAILED", symbol + " exit FAILED: " + resp.getErrorMessage());
@@ -55,6 +56,18 @@ public class SquareOffService {
         if (!positionManager.hasActivePosition(symbol)) return false;
         positionManager.updatePnl(symbol, price);
         return true;
+    }
+
+    /** Never throws: the position is already sold, and must be closed whatever happens here. */
+    private double chargesOf(TradeState p, double pnl) {
+        long booked = p.getStepsDone();
+        try {
+            booked = stepsOf(p).stream().limit(booked).filter(s -> s.lots() > 0).count();
+        } catch (RuntimeException e) {
+            log.warn("⚠️ Sales of {} not known, counting every step: {}", p.getSymbol(), e.getMessage());
+        }
+        double bought = p.getEntryPrice() * p.getInitialQuantity();
+        return Charges.estimate(bought, bought + pnl, (int) booked + 2);
     }
 
     /** Every step of this position's play, worked out from the lots it opened with. */

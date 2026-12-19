@@ -77,7 +77,7 @@ public class RiskEngineClient {
         } catch (Exception e) {
             log.error("❌ Risk Engine did not answer: {}", e.getMessage());
             // It may have approved before the answer was lost. No order follows, so free what it reserved.
-            reportClose(o.tradeId(), 0);
+            reportClose(o.tradeId(), 0, 0);
             return "The Risk Engine could not be reached, so no trade.";
         }
     }
@@ -105,10 +105,10 @@ public class RiskEngineClient {
     }
 
     /** Never throws: the position is already closed, and the result is retried until the engine has it. */
-    public void reportClose(String tradeId, double pnl) {
+    public void reportClose(String tradeId, double pnl, double charges) {
         try {
             redis.opsForHash().put(WAITING, tradeId, json.writeValueAsString(Map.of(
-                "pnlInr", BigDecimal.valueOf(Math.round(pnl * 100), 2), "closedAt", LocalDateTime.now(clock).toString())));
+                "pnlInr", BigDecimal.valueOf(Math.round(pnl * 100), 2), "chargesInr", BigDecimal.valueOf(Math.round(charges * 100), 2), "closedAt", LocalDateTime.now(clock).toString())));
             sendWaitingCloses();
         } catch (Exception e) {
             log.error("❌ Could not store the result of trade {} (₹{}): {}", tradeId, pnl, e.getMessage());

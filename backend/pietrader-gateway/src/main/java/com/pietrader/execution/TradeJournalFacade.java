@@ -76,9 +76,8 @@ public class TradeJournalFacade {
     }
 
     /** After {@link #recordExit}: the size, the first stop and the estimated charges of the whole trade. */
-    public void recordCosts(TradeState p, double pnl, int sales) {
+    public void recordCosts(TradeState p, double charges) {
         try {
-            double charges = Charges.estimate(p.getEntryPrice() * p.getInitialQuantity(), p.getEntryPrice() * p.getInitialQuantity() + pnl, 1 + sales);
             journalService.addCosts(p.getOrderId(), p.getInitialQuantity(), p.getEntryPrice() - p.getRiskPerUnit(), p.getPlay(), charges);
         } catch (Exception e) {
             log.error("❌ Charges of {} not recorded: {}", p.getSymbol(), e.getMessage());

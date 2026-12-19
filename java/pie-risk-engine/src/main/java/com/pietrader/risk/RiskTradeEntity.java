@@ -32,6 +32,8 @@ public class RiskTradeEntity {
     private LocalDateTime closedAt;
     @Column(name = "pnl_inr")
     private BigDecimal pnlInr;
+    @Column(name = "charges_inr", nullable = false)
+    private BigDecimal chargesInr = BigDecimal.ZERO;
 
     protected RiskTradeEntity() {}
 
@@ -44,8 +46,9 @@ public class RiskTradeEntity {
         this.openedAt = c.now();
     }
 
-    public void close(BigDecimal pnl, LocalDateTime at) {
+    public void close(BigDecimal pnl, BigDecimal charges, LocalDateTime at) {
         this.pnlInr = pnl;
+        this.chargesInr = charges;
         this.closedAt = at;
     }
 
@@ -54,5 +57,8 @@ public class RiskTradeEntity {
     public BigDecimal getCostInr() { return costInr; }
     public BigDecimal getRiskInr() { return riskInr; }
     public LocalDateTime getClosedAt() { return closedAt; }
+    /** Before charges: says whether the trade itself was a loss. */
     public BigDecimal getPnlInr() { return pnlInr; }
+    /** After charges: what the loss limits count. */
+    public BigDecimal getNetInr() { return pnlInr.subtract(chargesInr); }
 }

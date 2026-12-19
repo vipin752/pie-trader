@@ -48,4 +48,8 @@ def test_the_limits_leave_out_what_the_risk_engine_would():
     assert with_limits(same_hour, 200_000)["refused"] == {"waiting after a loss": 1}
     assert with_limits([line(7, 10, 0, plan=10, expiry_day=True, entry=60, stop=55)], 100_000)["refused"] == {"more money needed for this plan": 1}
     assert with_limits([line(7, 10, 0, plan=10, expiry_day=True, entry=60, stop=55)], 200_000)["taken"] == 1
+    edge = [line(6, 10, -2400, stop=189), line(6, 12, -2400, stop=187)]         # the second may lose 2,535 of the 2,600 left, but charges took about 170
+    assert with_limits(edge, 100_000)["refused"] == {"daily loss limit": 1}
+    flat = [line(6, 10, 0, stop=198), line(6, 12, 0, stop=198), line(6, 14, 0, stop=198)]
+    assert with_limits(flat, 200_000)["taken"] == 3, "only charges lost: no loss in a row"
     assert with_limits([], 200_000)["net"] == 0
