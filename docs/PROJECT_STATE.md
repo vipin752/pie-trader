@@ -3,12 +3,12 @@
 Read this first, in every new chat and before every change. If another document
 or an old chat says something else, this file wins.
 
-Updated: 19 December 2026. Branch: `feature/local-setup-genai-login`.
+Updated: 20 December 2026. Branch: `feature/local-setup-genai-login`.
 
 ## How we work
 
 1. One item at a time, from the list below. Finished, tested and shown before the next one starts.
-2. No new feature or design change until the team's list is done. New ideas go under **Later**.
+2. The order of work is the owner's development plan of 20 December 2026, below. New ideas go under **Later**.
 3. Nothing that works is changed unless the item needs it, and the owner is told first.
 4. A trading rule changes only if the owner says so, or a test on past days shows the new one is better.
 5. Ask before a design decision, with one recommendation. No shortcuts, no settings files for what belongs in the database.
@@ -72,6 +72,24 @@ More lots than the plan: never by the system; by hand only after the owner's app
 - Developer and QA: a member's pages and System health, never the owner's money, positions or live prices.
 - Others see a real market day at least 30 days old, and live index prices after connecting their own broker.
 
+## The development plan (owner, 20 December 2026)
+
+The trading rules above stay as they are. The tag `baseline-paper-2026-12-19` is the version before this work.
+
+| Sprint | What | State |
+|---|---|---|
+| 0 | Tag, parked work kept outside the branch | Done |
+| 1 | Safety: an ended broker login is noticed, Python answers only with its key, live refused while locked, Paper and Live shown | Done |
+| 2 | Trade card board of the week, its statuses and steps | Done. Open: Approve button, closing or part-selling one position by hand |
+| 3 | Zones with a life, structure, the market in words, targets in three tiers, strikes side by side | Done as research. Open: past test of each tier |
+| 4 | Long liquidity: week, month, quarter, half-year, year | Levels done. Open: comparison of expiries for far targets |
+| 5 | Pages and names, an address for each page, Home, Settings, Modules | Done |
+| Next | Last entry 2:45, 3:00 or 3:15: test on past days, after charges | Open. Until then 2:45 stays; everything is sold at 3:10 |
+| Next | Three market days on paper, then the report | Open |
+| Later | Two ways of entry (1 and 5 minutes), only to watch; phases 2 to 6 | Parked or planned |
+
+Nothing goes to `development` before the three paper days and the owner's yes.
+
 ## The team's list
 
 In `docs/CHECKPOINTS.md`: the steps, their order, and where we are. `docs/PAPER_TEST.md`: the two weeks of paper trading. `docs/READINESS.md`: security, operation, release. `docs/TRADE_PLAN_AUDIT.md` has the audit of the exit plans.
@@ -92,6 +110,7 @@ Checked with tests and in a browser against a stand-in for Angel One, unless it 
 | Past trades on both charts with replay, plan selector on option prices (phases 1 to 5 of the correction), evidence states, card in rupees with the Risk Engine's answer | Built on 19 December, tested against the stand-in and real past prices; not yet on the owner's PC or a live day |
 | Performance: own broker history, PIE Trader's results (public page closed) | Built on 19 December, tested with the stand-in and two real statements; not yet with Angel One's real answers |
 | Official close, options until 3:45, feed watch, emailed alerts, record of every decision, paper test, System health, backup and restore | Built on 19 December, tested with stand-ins; not yet on a live day |
+| Home, Trade Cards board, Zone & Structure, targets and strikes, Settings, Modules | Built on 20 December, tested in the browser with real past prices; not yet on the owner's PC or a live day |
 | Trade cards, missed cards, past day | Built; not yet seen on a live market day |
 | Paper trading from setup to exit | Built; not yet seen on a live market day |
 | Approved amount, lots, daily loss, style | Working, in the Java Risk Engine |

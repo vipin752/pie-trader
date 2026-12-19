@@ -47,8 +47,11 @@ Done in this order, one page at a time, so that everything keeps working between
 | Performance, Paper test | The owner only: real records of the paper trades (`docs/PAPER_TEST.md`) |
 | System health | Owner, Developer, QA: which parts work. No money, no prices |
 | Performance, PIE Trader's results | Past, paper and live apart. Public address closed (`docs/PUBLIC_PERFORMANCE_TRANSPARENCY.md`) |
-| Owner: Dashboard, Option Chain, Market Intel, Capital & Risk | Real, once Angel One is connected |
-| Everyone else: Dashboard, Option Chain, Market Intel | A real market day, at least 30 days old, with its date. `pie_trader/live/delayed.py` decides the day; nothing can ask for a newer one |
+| Owner: Home, Trading Desk, Option Intelligence, Market Intelligence, Risk & Capital | Real, once Angel One is connected |
+| Owner: Trade Cards | Cards from Python (`intelligence.setups`), what became of them from the record (`audit.event`); joined in Java (`desk/CardBoard.java`) |
+| Owner: Zone & Structure, targets and strikes on a card | Python, from stored candles (`live/zones.py`, `live/tiers.py`). Research: no trade reads them |
+| Settings, Modules | Links, colours, the fixed rules in words, and what is planned |
+| Everyone else: Trading Desk, Option Intelligence, Market Intelligence | A real market day, at least 30 days old, with its date. `pie_trader/live/delayed.py` decides the day; nothing can ask for a newer one |
 | Everyone else, after connecting their own broker | Also live index prices from that account. Their own live desk is not built yet |
 
 No page shows made-up numbers. The old sample desk still exists behind `/api/desk/*` in

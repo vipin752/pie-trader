@@ -9,6 +9,12 @@ Built and tested is not the same as seen on a live market day. Where only a live
 Tests named here are in `tests` (Python), `backend/pietrader-gateway/src/test` (gateway), `java/pie-risk-engine/src/test` (Risk Engine)
 and `ui/tests` (website). The numbers of the last full run are in `READINESS.md`.
 
+## 20 December 2026: after the audit
+
+Built: the P0 safety package, the trade card board, zones and structure, three targets and strikes on a card, Home, Settings, Modules, page addresses.
+Checked: all test suites, and a walk in the browser as owner and as member on three screen sizes. Not checked: a live market day.
+The demo: `docs/DEMO_WALKTHROUGH.md`. The order of work: `docs/PROJECT_STATE.md`.
+
 ## P0
 
 | Task | Status | What is built, and where | Test evidence | Accepted when | Needs | Open |
