@@ -211,3 +211,4 @@ deploy/server/backups/
 # PRIVATE DATA
 ############################################
 /backups/
+docs/audit/screens/
