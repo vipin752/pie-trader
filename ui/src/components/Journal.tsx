@@ -38,7 +38,7 @@ export const Performance: React.FC = () => {
           </div>
         </>
       )}
-      <p className="text-xs text-soft">{ESTIMATE} Paper trades always fill in full at the last price, which real orders do not.</p>
+      <p className="text-xs text-soft">{ESTIMATE} Paper trades buy at the asking price and sell at the bid, always in full. Real orders may fill worse, or in parts.</p>
     </Card>
   );
 };

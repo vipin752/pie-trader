@@ -146,6 +146,7 @@ services:
     environment:
       POSTGRES_URL: postgresql://pietrader:${POSTGRES_PASSWORD:-}@postgres:5432/pietrader
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      PIE_ANALYTICS_KEY: ${PIE_ANALYTICS_KEY:-}
       TZ: Asia/Kolkata
     depends_on: { postgres: { condition: service_healthy } }
 

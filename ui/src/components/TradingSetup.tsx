@@ -120,7 +120,7 @@ export const TradingSetup: React.FC<{ onSaved: () => Promise<void> | void }> = (
 
 export const TradingSetupDialog: React.FC<{ onSaved: () => Promise<void> | void; onClose: () => void }> = ({ onSaved, onClose }) => (
   <Dialog title="Set your trading limits" onClose={onClose}>
-    <p className="mb-4 text-sm text-soft">Your broker is connected. PIE Trader takes no trade until you choose these.</p>
+    <p className="mb-4 text-sm text-soft">PIE Trader takes no trade without these limits. A change counts from the next trade.</p>
     <TradingSetup onSaved={onSaved} />
   </Dialog>
 );

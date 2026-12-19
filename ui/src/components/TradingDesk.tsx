@@ -118,7 +118,7 @@ export const TradeManagement: React.FC = () => {
         {tab === 'open' && (desk.value ? <Positions desk={desk.value} onClosed={desk.again} /> : !desk.error && <p className="text-sm">Loading…</p>)}
         {tab === 'journal' && <TradeJournal />}
         {tab === 'missed' && (plays.value?.last_candle ? <MissedTrades ready /> : <p className="card p-4 sm:p-5 text-sm">{plays.error || noCandles(desk.value)}</p>)}
-        {tab === 'hand' && <ManualOrder closed={desk.value?.market && desk.value.market.state !== 'LIVE' ? desk.value.market.note ?? 'Prices are not live.' : ''} />}
+        {tab === 'hand' && <ManualOrder usual={desk.value?.money?.lots} closed={desk.value?.market && desk.value.market.state !== 'LIVE' ? desk.value.market.note ?? 'Prices are not live.' : ''} />}
       </Tabs>
     </Page>
   );

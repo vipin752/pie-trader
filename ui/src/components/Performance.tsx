@@ -288,7 +288,7 @@ const Section: React.FC<{ s: ResultSection }> = ({ s }) => {
   const l = LEVEL[s.level], f = s.figures;
   const verdict = !f || !s.enough ? null : f.low !== null && f.low > 0 ? null : f.high !== null && f.high < 0 ? 'The rules lost money here, by more than chance explains.' : 'No proven profit: the likely range of the average includes a loss.';
   return (
-    <Card id={`level-${s.level}`} title={l.title} aside={<Chip tone={l.tone}>{s.level.replace('_', ' ')}</Chip>}>
+    <Card id={`level-${s.level}`} title={l.title} aside={<Chip tone={f && s.state === 'READY' ? l.tone : 'soft'}>{s.level.replace('_', ' ')}</Chip>}>
       <p>{l.means}</p>
       {f && s.state === 'READY' ? (
         <>

@@ -25,6 +25,7 @@ const SECRET = 'test-session-secret-0123456789abcdef';
 const serverFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server.ts');
 
 const RISK_KEY = 'risk-key-for-tests-0123456789abcdef';
+const ANALYTICS_KEY = 'e'.repeat(64);
 const risk = { status: 200, approvals: [] as { path: string; key: unknown; body: string }[] };
 const idp = {
   permissions: ['trader.read'] as string[],
@@ -109,6 +110,7 @@ before(async () => {
         if (q.get('day') === '2020-01-01') return send(404, { detail: 'No NIFTY prices are stored for 01 Jan 2020.' });
         return send(200, { day: q.get('day'), asked: [q.get('strike'), q.get('type')] });
       }
+      if (req.url === '/plays/NIFTY' && req.headers['x-pie-key'] !== ANALYTICS_KEY) return send(401, {});
       if (req.url === '/plays/NIFTY') return send(200, { symbol: 'NIFTY', history: 0, last_candle: null, cards: [{ id: 'p1' }, { id: 'p2' }] });
       if (req.url?.startsWith('/api/risk/')) {
         risk.approvals.push({ path: req.url, key: req.headers['x-risk-key'], body });
@@ -267,6 +269,7 @@ before(async () => {
       PIE_RISK_ENGINE_URL: standIn,
       PIE_ANALYTICS_URL: standIn,
       PIE_RISK_KEY: RISK_KEY,
+      PIE_ANALYTICS_KEY: ANALYTICS_KEY,
       PIE_PAYMENTS_ENABLED: '',
       CUSTOM_OIDC_CLIENT_ID: 'pie-trader-web',
       CUSTOM_OIDC_CLIENT_SECRET: 's',
@@ -650,7 +653,7 @@ test('BROKER-1: only the owner reaches the broker; a missing price is not invent
 
   idp.permissions = ['trader.read', 'trader.ops', 'trader.admin'];
   const owner = await login();
-  assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: '****' });
+  assert.deepEqual(await (await call('/api/broker/status', owner)).json(), { connected: true, clientId: '****', endedAt: null });
   assert.equal(((await (await call('/api/broker/plays', owner)).json()) as { symbol: string }).symbol, 'NIFTY');
   const past = (query: string) => call(`/api/broker/past-day?${query}`, owner);
   assert.deepEqual(await (await past('day=2026-07-24&strike=23950&type=PE')).json(), { day: '2026-07-24', asked: ['23950', 'PE'] });

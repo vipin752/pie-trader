@@ -136,7 +136,7 @@ class FullPipelineTest {
         strikes = new LiveStrikes(tokens, feed, prices, indices);
 
         var sizing = new PositionSizingEngine(new MockEnvironment().withProperty("trading.lot-size.NIFTY", "65"));
-        mode = new ModeManager("PAPER");
+        mode = new ModeManager("PAPER", false);
         var states = new TradeStateManager(redis, mapper);
         var stateMachine = mock(TradeStateMachine.class);
         risk = new RiskEngineClient(url, key, client, redis, mapper);
@@ -459,8 +459,10 @@ class FullPipelineTest {
         assertThat(orchestrator.forceExecute("NIFTY", "junk", "BUY").getErrorMessage()).contains("not a listed option");
         assertThat(orchestrator.forceExecute("DAX", "23000 PE", "BUY").getErrorMessage()).contains("not one of the followed");
         assertThat(prices.liveOption("NIFTY", "23000PE", null)).isEqualTo(prices.liveOption("NIFTY", "23000 PE", null)).isPresent();
+        // The mode cannot be set while live is locked; here it is, and the order must be refused all the same.
+        org.springframework.test.util.ReflectionTestUtils.setField(mode, "liveEnabled", true);
         for (String live : List.of("MANUAL", "SEMI_AUTO", "AUTO")) {
-            mode.setMode(live);
+            mode.setMode(com.pietrader.execution.model.TradeMode.valueOf(live));
             consumer.consume(plan(3));
             assertThat(force()).contains("locked");
         }

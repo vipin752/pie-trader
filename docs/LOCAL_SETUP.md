@@ -317,7 +317,7 @@ It creates its own tables in the `intelligence` schema.
    (calls) or above the last lower high (puts) closes the rest, through
    `pie.trade.structure`.
 
-`curl localhost:8000/plays/NIFTY` shows today's setups, why others were left
+`curl -H "X-PIE-Key: $(sed -n 's/^PIE_ANALYTICS_KEY=//p' infrastructure/.env)" localhost:8000/plays/NIFTY` shows today's setups, why others were left
 out, and how past ones ended. The owner sees the same on the dashboard. A
 percentage appears only after 30 finished setups.
 

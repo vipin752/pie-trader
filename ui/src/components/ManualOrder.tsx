@@ -10,8 +10,8 @@ const STATUS: Record<OrderRecord['status'], string> = {
 
 /** A trade chosen by hand. More lots than usual need a code sent by email. */
 /** `closed`: why no order is possible now. The gateway and the Risk Engine refuse it as well. */
-export const ManualOrder: React.FC<{ closed: string }> = ({ closed }) => {
-  const [form, setForm] = useState({ symbol: 'NIFTY', strike: '', type: 'CE' as 'CE' | 'PE', lots: '3' });
+export const ManualOrder: React.FC<{ closed: string; usual?: number }> = ({ closed, usual }) => {
+  const [form, setForm] = useState({ symbol: 'NIFTY', strike: '', type: 'CE' as 'CE' | 'PE', lots: null as string | null });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [approval, setApproval] = useState<OrderAnswer['approval'] | null>(null);
@@ -29,7 +29,7 @@ export const ManualOrder: React.FC<{ closed: string }> = ({ closed }) => {
     setBusy(true);
     setNotice(null);
     try {
-      const answer = await pieApi.placeOrder({ ...form, lots: Number(form.lots) });
+      const answer = await pieApi.placeOrder({ ...form, lots: Number(form.lots ?? usual ?? 3) });
       if (answer.approval) setApproval(answer.approval);
       else show(answer);
     } catch (err) {
@@ -61,7 +61,7 @@ export const ManualOrder: React.FC<{ closed: string }> = ({ closed }) => {
           <select value={form.type} onChange={(e) => set({ type: e.target.value as 'CE' | 'PE' })} className={FIELD}><option value="CE">Call (CE)</option><option value="PE">Put (PE)</option></select>
         </label>
         <label className="text-sm">Lots
-          <input required type="number" min={1} max={100} value={form.lots} onChange={(e) => set({ lots: e.target.value })} className={`${FIELD} w-20`} />
+          <input required type="number" min={1} max={100} value={form.lots ?? String(usual ?? 3)} onChange={(e) => set({ lots: e.target.value })} className={`${FIELD} w-20`} />
         </label>
         <button type="submit" disabled={busy || Boolean(closed)} className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white cursor-pointer disabled:opacity-60">{busy ? 'Checking…' : 'Buy on paper'}</button>
       </form>

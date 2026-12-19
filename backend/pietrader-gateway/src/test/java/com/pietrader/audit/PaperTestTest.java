@@ -197,7 +197,7 @@ class PaperTestTest {
         assertThat(view.parts().get("postgres").up()).isTrue();
         assertThat(view.parts().get("redis")).isEqualTo(new TeamHealth.Part(false, "Does not answer"));
         assertThat(view.parts().get("kafka").up()).isFalse();
-        assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(view)).doesNotContain("25,70").doesNotContain("200").doesNotContain("10.0.0.1");
+        assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(view)).doesNotContain("25,70").doesNotContain("200000").doesNotContain("Sold").doesNotContain("10.0.0.1");
     }
 
     @Test

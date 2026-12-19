@@ -21,6 +21,7 @@ public class DeskController {
     private final DeskService desk;
     private final JournalService journal;
     private final CardService cards;
+    private final LiveGate gate;
 
     @GetMapping("/api/desk")
     @Operation(summary = "The trading day on one screen: broker, money, open positions, closed trades")
@@ -37,6 +38,12 @@ public class DeskController {
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    @GetMapping("/api/desk/modes")
+    @Operation(summary = "Paper or live, and what live trading still needs. Changes nothing")
+    public LiveGate.Modes modes() {
+        return gate.read();
     }
 
     @GetMapping("/api/desk/journal")

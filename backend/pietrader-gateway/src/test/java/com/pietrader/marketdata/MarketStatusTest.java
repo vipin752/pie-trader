@@ -57,5 +57,7 @@ class MarketStatusTest {
         assertThat(state("2026-12-18T10:00:00", null)).isEqualTo(State.STALE);
         when(broker.getJwtToken()).thenReturn(null);
         assertThat(market.now().state()).isEqualTo(State.DISCONNECTED);
+        when(broker.getEndedAt()).thenReturn(1L);
+        assertThat(market.now().note()).contains("ended your login");
     }
 }

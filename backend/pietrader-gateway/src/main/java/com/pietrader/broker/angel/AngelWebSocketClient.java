@@ -75,6 +75,7 @@ public class AngelWebSocketClient {
 
     private synchronized void open() {
         WebSocketClient old = client;
+        if (sessionManager.getJwtToken() == null) return; // the login has ended; the next one opens it again
         try {
             WebSocketClient next = new WebSocketClient(new URI(WS_URL), Map.of(
                 "Authorization", "Bearer " + sessionManager.getJwtToken(),

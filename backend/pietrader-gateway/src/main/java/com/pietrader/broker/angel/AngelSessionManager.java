@@ -11,6 +11,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.web.util.UriUtils;
@@ -45,6 +46,7 @@ public class AngelSessionManager {
 
     public String getTotpSecret() { return totpSecret; }
     private long    lastLoginTime = 0;
+    private Long    endedAt;
     private boolean maintaining;
 
     @Value("${angel.base.url}") private String baseUrl;
@@ -84,6 +86,7 @@ public class AngelSessionManager {
             refreshToken = data.path("refreshToken").asText();
             feedToken    = data.path("feedToken").asText();
             lastLoginTime = System.currentTimeMillis();
+            endedAt      = null;
             clientId     = clientCode;
 
             log.info("✅ Angel login success. feedToken acquired.");
@@ -116,6 +119,7 @@ public class AngelSessionManager {
             refreshToken  = decoded(sent.get("refresh_token"));
             clientId      = code;
             lastLoginTime = System.currentTimeMillis();
+            endedAt       = null;
             log.info("✅ Angel login page accepted → clientId={}", code);
         } catch (Exception e) {
             throw new RuntimeException("Angel One did not accept this login: " + e.getMessage(), e);
@@ -132,8 +136,32 @@ public class AngelSessionManager {
         return value == null ? "" : UriUtils.decode(value, StandardCharsets.UTF_8).trim();
     }
 
+    // ── THE END OF A LOGIN ───────────────────────────────────────────────────
+    /** Angel One's words for a login that is over: invalid, expired or missing token, and an ended session. */
+    private static final Set<String> OVER = Set.of("AG8001", "AG8002", "AG8003", "AB1010", "AB1011", "AB8050", "AB8051");
+
+    static boolean saysOver(JsonNode answer) {
+        return answer != null && (OVER.contains(answer.path("errorcode").asText()) || OVER.contains(answer.path("errorCode").asText()));
+    }
+
+    /**
+     * Angel One ends every login at night. From then on nothing here may say "connected".
+     * @param token the one that was refused: an answer to an older one must not end a new login
+     */
+    public synchronized void ended(String token) {
+        if (jwtToken == null || !jwtToken.equals(token)) return;
+        jwtToken = refreshToken = feedToken = null;
+        endedAt  = System.currentTimeMillis();
+        log.warn("🔒 Angel One has ended this login. Connect again with a new code.");
+    }
+
+    /** When the last login ended; null while it is valid and before the first one. */
+    public synchronized Long getEndedAt() { return endedAt; }
+
     // ── REFRESH JWT ───────────────────────────────────────────────────────────
     public void refreshJwt() {
+        String token = jwtToken;
+        if (token == null || refreshToken == null || refreshToken.isBlank()) return;
         log.info("🔄 Refreshing JWT...");
         try {
             String response = postWithAuth(
@@ -149,6 +177,7 @@ public class AngelSessionManager {
                 log.info("✅ JWT refreshed");
             } else {
                 log.warn("JWT refresh failed — re-login required");
+                if (saysOver(root)) ended(token);
             }
         } catch (Exception e) {
             log.error("❌ JWT refresh error: {}", e.getMessage());

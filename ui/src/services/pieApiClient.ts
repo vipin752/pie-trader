@@ -210,6 +210,12 @@ export interface MarketView {
 }
 /** From MarketStatus in Java: are the prices of this moment? */
 export interface Market { state: 'LIVE' | 'STALE' | 'OPTIONS_ONLY' | 'CLOSED' | 'DISCONNECTED'; lastPriceAt: number | null; note: string | null }
+export interface BrokerStatus { connected: boolean; clientId: string; endedAt: number | null }
+/** Paper or live, and what live still needs, from com.pietrader.desk.LiveGate. Nothing on a screen can open the lock. */
+export interface Modes {
+  active: string; liveLocked: boolean; broker: 'CONNECTED' | 'ENDED' | 'NOT_CONNECTED'; riskEngine: boolean;
+  needs: { name: string; state: 'YES' | 'NO' | 'NOT_VERIFIED'; note: string }[];
+}
 /** The owner's trading day, from com.pietrader.desk in Java. */
 export interface Desk {
   /** Both missing while an older gateway runs. */
@@ -484,7 +490,7 @@ export const pieApi = {
     post<{ orderId: string; amountPaise: number; planName: string; keyId: string }>('/api/subscription/checkout', { planId }),
   confirmCheckout: (body: { orderId: string; paymentId: string; signature: string }) =>
     post<{ ok: true }>('/api/subscription/confirm', body),
-  getBrokerStatus: () => apiRequest<{ connected: boolean; clientId: string }>('/api/broker/status'),
+  getBrokerStatus: () => apiRequest<BrokerStatus>('/api/broker/status'),
   connectBroker: (totp: string) => postSealed<{ ok: true }>('/api/broker/login', { totp }),
   getSavedLogin: () => apiRequest<SavedBrokerLogin>('/api/broker/saved-login'),
   saveBrokerLogin: (body: { clientCode: string; pin: string; apiKey: string }) => postSealed<SavedBrokerLogin>('/api/broker/saved-login', body),
@@ -493,6 +499,7 @@ export const pieApi = {
   approveOrder: (id: string, code: string) => postSealed<OrderAnswer>(`/api/broker/orders/${id}/approve`, { code }),
   cancelOrder: (id: string) => post<{ ok: true }>(`/api/broker/orders/${id}/cancel`),
   getOrders: () => apiRequest<OrderRecord[]>('/api/broker/orders'),
+  getModes: () => apiRequest<Modes>('/api/broker/modes'),
   getDesk: () => apiRequest<Desk>('/api/broker/desk'),
   closeAllPositions: () => post<object>('/api/broker/close-all'),
   getPeople: () => apiRequest<PeopleList>('/api/people'),

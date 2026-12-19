@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
@@ -29,8 +30,18 @@ public class PythonAnalyticsClient {
     @Value("${PYTHON_ANALYTICS_URL:http://localhost:8000}")
     private String baseUrl;
 
-    private final RestTemplate restTemplate = new RestTemplate();
-    private final RestTemplate quick = new RestTemplateBuilder().connectTimeout(Duration.ofSeconds(2)).readTimeout(Duration.ofSeconds(4)).build();
+    private final RestTemplate restTemplate;
+    private final RestTemplate quick;
+
+    /** Python answers only with this key; scripts/setup-keycloak.sh writes it to .env. */
+    public PythonAnalyticsClient(@Value("${PIE_ANALYTICS_KEY:}") String key) {
+        ClientHttpRequestInterceptor withKey = (request, body, next) -> {
+            request.getHeaders().set("X-PIE-Key", key);
+            return next.execute(request, body);
+        };
+        restTemplate = new RestTemplateBuilder().additionalInterceptors(withKey).build();
+        quick = new RestTemplateBuilder().additionalInterceptors(withKey).connectTimeout(Duration.ofSeconds(2)).readTimeout(Duration.ofSeconds(4)).build();
+    }
 
     /**
      * Fetch full OptionAnalyticsDTO JSON from Python engine.

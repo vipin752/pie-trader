@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { pieApi, type LivePrices, type SavedBrokerLogin } from '../services/pieApiClient';
+import { pieApi, type BrokerStatus, type LivePrices, type SavedBrokerLogin } from '../services/pieApiClient';
 import { OtpDialog } from './OtpDialog';
 import { inputClass } from './RegisterForm';
 
@@ -7,7 +7,7 @@ const REFRESH_MS = 5_000;
 
 /** The owner's own Angel One connection. Prices only, no orders. */
 export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void }> = ({ onConnected }) => {
-  const [status, setStatus] = useState<{ connected: boolean; clientId: string } | null>(null);
+  const [status, setStatus] = useState<BrokerStatus | null>(null);
   const [live, setLive] = useState<LivePrices | null>(null);
   const [login, setLogin] = useState<SavedBrokerLogin | null>(null);
   const [editing, setEditing] = useState(false);
@@ -23,7 +23,12 @@ export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void 
       setError(err instanceof Error ? err.message : 'The broker status is not available.');
     }
   }, []);
-  useEffect(() => void loadStatus(), [loadStatus]);
+  // Asked again, because Angel One can end the login at any time.
+  useEffect(() => {
+    void loadStatus();
+    const timer = window.setInterval(() => void loadStatus(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [loadStatus]);
   useEffect(() => void pieApi.getSavedLogin().then(setLogin).catch(() => undefined), []);
 
   const connected = status?.connected === true;
@@ -90,9 +95,12 @@ export const AngelOnePanel: React.FC<{ onConnected?: () => Promise<void> | void 
           <button type="button" onClick={() => void pieApi.forgetBrokerLogin().then(setLogin).catch((err: Error) => setError(err.message))} className="min-h-[44px] px-2 underline cursor-pointer">Delete</button>
         </p>
       )}
-      {status && !connected && (
-        <button type="button" onClick={() => setAskCode(true)} className="min-h-[44px] px-5 rounded-lg bg-brand hover:bg-brand-strong text-white text-sm font-semibold cursor-pointer">
-          Connect Angel One
+      {status && !connected && status.endedAt !== null && (
+        <p role="alert" className="text-sm text-warn">Angel One ended your login at {new Date(status.endedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Connect again with a new code.</p>
+      )}
+      {status && (
+        <button type="button" onClick={() => setAskCode(true)} className={`min-h-[44px] px-5 rounded-lg text-sm font-semibold cursor-pointer ${connected ? 'border border-edge hover:bg-raised' : 'bg-brand hover:bg-brand-strong text-white'}`}>
+          {connected ? 'Connect again' : 'Connect Angel One'}
         </button>
       )}
       {askCode && (

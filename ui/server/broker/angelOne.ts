@@ -45,10 +45,10 @@ export async function gateway(path: string, token: string, init: RequestInit = {
   return body;
 }
 
-export async function brokerStatus(token: string): Promise<{ connected: boolean; clientId: string }> {
+export async function brokerStatus(token: string): Promise<{ connected: boolean; clientId: string; endedAt: number | null }> {
   const body = await gateway('/api/broker/status', token);
   const clientId = typeof body.clientId === 'string' && body.clientId !== 'NA' ? mask(body.clientId) : '';
-  return { connected: body.connected === true, clientId };
+  return { connected: body.connected === true, clientId, endedAt: typeof body.endedAt === 'number' ? body.endedAt : null };
 }
 
 export async function brokerLogin(token: string, email: string, totp: unknown): Promise<void> {

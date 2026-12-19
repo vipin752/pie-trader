@@ -326,6 +326,12 @@ RISK_KEY="$(tr -d '\r' <"$UI_ENV" | sed -nE 's/^PIE_RISK_KEY=.?([0-9a-f]{64}).?$
 set_env "$UI_ENV" PIE_RISK_KEY "$RISK_KEY"
 set_env "$GATEWAY_ENV" PIE_RISK_KEY "$RISK_KEY" ''
 set_env "$INFRA_ENV" PIE_RISK_KEY "$RISK_KEY" ''
+# One shared key for the Python engine and those who may ask it.
+ANALYTICS_KEY="$(tr -d '\r' <"$UI_ENV" | sed -nE 's/^PIE_ANALYTICS_KEY=.?([0-9a-f]{64}).?$/\1/p')"
+[ -n "$ANALYTICS_KEY" ] || ANALYTICS_KEY="$(openssl rand -hex 32)"
+set_env "$UI_ENV" PIE_ANALYTICS_KEY "$ANALYTICS_KEY"
+set_env "$GATEWAY_ENV" PIE_ANALYTICS_KEY "$ANALYTICS_KEY" ''
+set_env "$INFRA_ENV" PIE_ANALYTICS_KEY "$ANALYTICS_KEY" ''
 if [ -n "${OWNER_ID:-}" ]; then
   OWNER_EMAIL="$(kc get "users/$OWNER_ID" -r "$REALM" --fields email --format csv --noquotes)"
   set_env "$GATEWAY_ENV" PIE_TRADING_CLIENT "$OWNER_EMAIL" ''

@@ -22,7 +22,9 @@ class AngelRestClientTest {
         try {
             var config = mock(AngelApiConfig.class);
             when(config.getBaseUrl()).thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
-            var client = new AngelRestClient(config, mock(AngelSessionManager.class));
+            var session = mock(AngelSessionManager.class);
+            when(session.getJwtToken()).thenReturn("token");
+            var client = new AngelRestClient(config, session);
             assertThat(client.post("/candles", "{}").path("data")).hasSize(9_001);
             assertThat(client.get("/candles").path("data")).hasSize(9_001);
             assertThat(client.post("/refused", "{}")).isNull();

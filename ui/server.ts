@@ -26,6 +26,7 @@ import {
   selectBestAutomatedOpportunity,
   validateAuthorizedAllocationChange,
 } from './src/engine/capitalAllocationEngine';
+import { askAnalytics } from './server/analytics';
 import { authoritativeDb } from './server/store/authoritativeDb';
 import { RateLimiter } from './server/auth/rateLimiter';
 import {
@@ -686,8 +687,7 @@ app.get('/api/market/prices', handle(async (req, res) => void res.json(await liv
 app.get(
   '/api/market/delayed',
   handle(async (_req, res) => {
-    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
-    const answer = await fetch(`${base}/delayed/NIFTY`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    const answer = await askAnalytics('/delayed/NIFTY', 30_000);
     if (answer?.ok) res.json(await answer.json());
     else res.status(503).json({ error: 'The market data is not ready. Please try again in a minute.' });
   })
@@ -749,6 +749,7 @@ app.use('/api/broker', requireAuthMiddleware, requireOwner);
 const brokerLoginLimiter = new RateLimiter(5, 15 * 60 * 1000);
 
 app.get('/api/broker/status', handle(async (req, res) => void res.json(await brokerStatus(ownerToken(req)))));
+app.get('/api/broker/modes', handle(async (req, res) => void res.json(await gateway('/api/desk/modes', ownerToken(req)))));
 app.get('/api/broker/desk', handle(async (req, res) => void res.json(await gateway('/api/desk', ownerToken(req)))));
 app.post(
   '/api/broker/close-all',
@@ -763,8 +764,7 @@ app.post(
 app.get(
   '/api/broker/plays',
   handle(async (req, res) => {
-    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
-    const [answer, answers] = await Promise.all([fetch(`${base}/plays/NIFTY`, { signal: AbortSignal.timeout(4000) }).catch(() => null), planAnswers(ownerToken(req))]);
+    const [answer, answers] = await Promise.all([askAnalytics('/plays/NIFTY', 4000), planAnswers(ownerToken(req))]);
     if (!answer?.ok) {
       res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
       return;
@@ -779,8 +779,7 @@ app.get('/api/broker/events', handle(async (req, res) => void res.json(await rec
 app.get(
   '/api/broker/missed',
   handle(async (_req, res) => {
-    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
-    const answer = await fetch(`${base}/missed/NIFTY`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    const answer = await askAnalytics('/missed/NIFTY', 30_000);
     if (answer?.ok) res.json(await answer.json());
     else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
   })
@@ -793,9 +792,8 @@ app.get(
       res.status(400).json({ error: 'Choose a day, and a strike such as 25900 if you want one.' });
       return;
     }
-    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
     const query = new URLSearchParams({ day: day!, ...(strike && { strike, type: type! }) });
-    const answer = await fetch(`${base}/past-day/NIFTY?${query}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    const answer = await askAnalytics(`/past-day/NIFTY?${query}`, 30_000);
     const body = (await answer?.json().catch(() => null)) as { detail?: unknown } | null;
     if (answer?.ok && body) res.json(body);
     else if (answer?.status === 404 && typeof body?.detail === 'string') res.status(404).json({ error: body.detail });
@@ -805,14 +803,12 @@ app.get(
 app.get(
   '/api/broker/news',
   handle(async (_req, res) => {
-    const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
-    const answer = await fetch(`${base}/news`, { signal: AbortSignal.timeout(6000) }).catch(() => null);
+    const answer = await askAnalytics('/news', 6000);
     if (answer?.ok) res.json(await answer.json());
     else res.status(503).json({ error: 'The intelligence service is not ready. Check that the Python service and the database are running.' });
   })
 );
-const analytics = (path: string, ms = 8000): Promise<globalThis.Response | null> =>
-  fetch(`${process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000'}${path}`, { signal: AbortSignal.timeout(ms) }).catch(() => null);
+const analytics = (path: string, ms = 8000): Promise<globalThis.Response | null> => askAnalytics(path, ms);
 const fromAnalytics = async (res: Response, path: string, ms?: number): Promise<void> => {
   const answer = await analytics(path, ms);
   if (answer?.ok) res.json(await answer.json());

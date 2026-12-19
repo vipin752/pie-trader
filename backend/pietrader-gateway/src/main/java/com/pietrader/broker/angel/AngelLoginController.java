@@ -42,6 +42,7 @@ public class AngelLoginController {
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("connected",  connected);
         res.put("clientId",   sessionManager.getClientId());
+        res.put("endedAt",    sessionManager.getEndedAt());
         res.put("feedToken",  connected ? "acquired" : "not_acquired");
         res.put("wsEnabled",  startupRunner.isPresent());
         res.put("watching",   startupRunner.map(AngelStartupRunner::getWatching).orElse(java.util.List.of()));

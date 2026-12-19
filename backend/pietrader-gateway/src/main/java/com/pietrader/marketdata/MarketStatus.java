@@ -44,7 +44,8 @@ public class MarketStatus {
     public Now now() {
         Long last = prices.lastPriceAt("NIFTY");
         String token = broker.getJwtToken();
-        if (token == null || token.isBlank()) return new Now(State.DISCONNECTED, last, "The broker is not connected.");
+        if (token == null || token.isBlank()) return new Now(State.DISCONNECTED, last,
+            broker.getEndedAt() == null ? "The broker is not connected." : "Angel One has ended your login. Connect again with a new code.");
         var here = clock.instant().atZone(INDIA);
         if (!holidays.isTradingDay(here.toLocalDate())) return new Now(State.CLOSED, last, holidays.isHoliday(here.toLocalDate()) ? "The market is closed: trading holiday." : "The market is closed.");
         LocalTime time = here.toLocalTime();

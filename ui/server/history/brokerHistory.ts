@@ -2,6 +2,7 @@
  * Brings each person's own broker trades to the Java gateway (com.pietrader.history), which keeps and measures them.
  * The broker session stays sealed here; Java gets the trades, never the session. Reading only: no order call exists.
  */
+import { askAnalytics } from '../analytics';
 import { angelBooks, BrokerSessionEnded } from '../broker/angelPublisher';
 import { GatewayError } from '../broker/angelOne';
 import { open } from '../broker/vault';
@@ -73,8 +74,7 @@ interface Statement { provider: string; client: string; from: string; to: string
 
 export async function addStatement(email: string, file: unknown): Promise<Taken & { from: string; to: string; withoutId: number }> {
   if (!Buffer.isBuffer(file) || file.length === 0) throw new GatewayError(400, 'Choose the Excel file (.xlsx) that your broker gave you.');
-  const base = process.env.PIE_ANALYTICS_URL?.trim() || 'http://localhost:8000';
-  const answer = await fetch(`${base}/statement/read`, { method: 'POST', body: new Uint8Array(file), signal: AbortSignal.timeout(60_000) }).catch(() => null);
+  const answer = await askAnalytics('/statement/read', 60_000, { method: 'POST', body: new Uint8Array(file) });
   const body = (await answer?.json().catch(() => null)) as (Statement & { detail?: unknown }) | null;
   if (!answer?.ok || !body) throw new GatewayError(answer && answer.status < 500 ? 400 : 503, typeof body?.detail === 'string' ? body.detail : 'The file reader does not answer. Try again in a minute.');
   const token = await serviceToken(), importId = crypto.randomUUID(), done: Taken[] = [];

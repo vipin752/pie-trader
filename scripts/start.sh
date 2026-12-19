@@ -132,7 +132,7 @@ else
     remember python requirements.txt ../pyproject.toml
   fi
   PASSWORD="$(value "$ROOT/infrastructure/.env" POSTGRES_PASSWORD | node -p 'encodeURIComponent(require("fs").readFileSync(0, "utf8").trim())')"
-  POSTGRES_URL="postgresql://pietrader:$PASSWORD@localhost:5432/pietrader" \
+  PIE_ANALYTICS_KEY="$(value "$ROOT/infrastructure/.env" PIE_ANALYTICS_KEY)" POSTGRES_URL="postgresql://pietrader:$PASSWORD@localhost:5432/pietrader" \
     "$PY" -m uvicorn app:app --host 127.0.0.1 --port 8000 >"$LOGS/python.log" 2>&1 </dev/null &
   PYTHON_PID=$!
   PIDS+=("$PYTHON_PID")

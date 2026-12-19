@@ -42,7 +42,6 @@ from typing import Any, Dict, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.middleware.cors import CORSMiddleware
 
 # ── Intelligence Engine (DO NOT MODIFY) ──────────────────────────────────────
 from option_intelligence.scanner.fno_scanner import FNOMarketScanner
@@ -56,6 +55,7 @@ from kafka_utils.tick_processor import TickProcessor
 from kafka_utils.position_event_consumer import PositionEventConsumer
 from kafka_utils.topics import MARKET_CANDLES_TOPIC, TICK_TOPIC
 from chart_intelligence import ChartIntelligence
+from service_key import ServiceKey
 from pie_trader.parsers.statement import NotAStatement, read_statement
 from market_data.live_option_chain import LiveOptionChain
 from market_data.market_state_consumer import MarketStateConsumer   # GAP-1 FIX
@@ -282,11 +282,7 @@ app = FastAPI(
     version="4.1",
     lifespan=lifespan,
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"], allow_credentials=True,
-    allow_methods=["*"], allow_headers=["*"],
-)
+app.add_middleware(ServiceKey)
 
 
 # ── REST Endpoints ────────────────────────────────────────────────────────────

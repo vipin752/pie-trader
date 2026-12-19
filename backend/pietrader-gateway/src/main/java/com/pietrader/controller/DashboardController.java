@@ -265,6 +265,8 @@ public class DashboardController {
             modeManager.setMode(mode);
             stateManager.setMode(mode);
             return ResponseEntity.ok(Map.of("status", "OK", "mode", modeManager.currentMode().name()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(409).body(Map.of("status", "LOCKED", "mode", modeManager.currentMode().name(), "message", e.getMessage()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest()
                     .body(Map.of("status", "ERROR", "message", "Unknown mode: " + mode));
