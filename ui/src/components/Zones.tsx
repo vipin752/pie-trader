@@ -43,7 +43,7 @@ export const ZoneStructure: React.FC = () => {
               <label className="flex min-h-[44px] items-center gap-2">Zoom<input type="range" min={25} max={v.candles.length} value={Math.min(count, v.candles.length)} onChange={(e) => setCount(Number(e.target.value))} aria-label="How many candles are shown" className="w-36" /></label>
             </div>
             <ZoneChart v={v} shown={shown} count={count} chosen={chosen} />
-            {v.inducement.map((i) => <p key={i.side}><strong>Inducement:</strong> stops rest at {num(i.price)}, before the {i.side === 'CE' ? 'buyers’' : 'sellers’'} block {num(i.block[0])} to {num(i.block[1])}. Price often takes them first.</p>)}
+            {v.inducement.map((i) => <p key={i.side}><strong>Inducement:</strong> stops rest at {num(i.price)}, before the {i.side === 'CE' ? 'buyers’' : 'sellers’'} block {num(i.block[0])} to {num(i.block[1])}. Price may take them first.</p>)}
             <p className="text-xs text-soft">Index prices in points. Only finished candles count. Nothing on this page opens or refuses a trade.</p>
           </Card>
           <Card id="zone-list-title" title="Zones near the price">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { StructureView, ZoneView } from '../services/pieApiClient';
 
 const num = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -11,6 +11,9 @@ export const familyOf = (z: ZoneView): Family => (z.kind.includes('gap') ? 'Gaps
 /** Candles of one timeframe with named zones from the candle that made them, swings and breaks. Everything on it was known at its last candle. */
 export const ZoneChart: React.FC<{ v: StructureView; shown: Set<Family>; count: number; chosen: string | null }> = ({ v, shown, count, chosen }) => {
   const [point, setPoint] = useState(-1);
+  // On a phone the chart is wider than the screen: start at its newest candle.
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (frame.current) frame.current.scrollLeft = frame.current.scrollWidth; }, [v.frame, count]);
   const bars = v.candles.slice(-count);
   if (!bars.length) return <p className="well p-4 text-center text-soft">No prices to draw.</p>;
   const day = v.frame === 'day';
@@ -22,22 +25,25 @@ export const ZoneChart: React.FC<{ v: StructureView; shown: Set<Family>; count: 
   const label = (iso: string) => (day ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : iso.slice(11, 16) === '09:15' || Number(v.frame) >= 30 ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : iso.slice(11, 16));
   const zones = [...(shown.has('Parent chart') ? v.parentZones.filter((z) => shown.has(familyOf(z))).map((z) => ({ ...z, parent: true })) : []), ...v.zones.filter((z) => shown.has(familyOf(z))).map((z) => ({ ...z, parent: false }))]
     .filter((z) => z.top > low && z.bottom < high);
-  // Names of zones that lie close together would cover each other, so each finds its own line at the right edge.
-  const used: number[] = [];
-  const line = (want: number) => { let t = want; while (used.some((u) => Math.abs(u - t) < 13)) t += 13; used.push(t); return t; };
+  // Names that would cover each other: the zone nearest to the price, or the one pointed at in the table, keeps its name. The table names all of them.
+  const keyOf = (z: ZoneView) => `${z.frame}${z.kind}${z.created}${z.top}`;
+  const middle = (z: ZoneView) => Math.min(H - BOTTOM - 4, Math.max(TOP + 10, (y(Math.min(high, z.top)) + y(Math.max(low, z.bottom))) / 2 + 4));
+  const named = new Map<(typeof zones)[number], number>();
+  for (const z of [...zones].sort((a, b) => Number(keyOf(b) === chosen) - Number(keyOf(a) === chosen) || Math.abs(middle(a) - y(v.price)) - Math.abs(middle(b) - y(v.price))))
+    if (![...named.values()].some((t) => Math.abs(t - middle(z)) < 13)) named.set(z, middle(z));
   const read = bars[point >= 0 ? point : bars.length - 1];
   return (
     <>
       <p className="num text-xs text-soft">{new Date(read[0]).toLocaleString('en-IN', day ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · open {num(read[1])} · high {num(read[2])} · low {num(read[3])} · close {num(read[4])}</p>
-      <div className="overflow-x-auto"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`NIFTY, ${day ? 'days' : `${v.frame} minutes`}, with ${zones.length} zones. Last price ${num(v.price)}`} className="num block w-full min-w-[680px]"
+      <div ref={frame} className="overflow-x-auto"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`NIFTY, ${day ? 'days' : `${v.frame} minutes`}, with ${zones.length} zones. Last price ${num(v.price)}`} className="num block w-full min-w-[680px]"
         onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); setPoint(Math.min(bars.length - 1, Math.max(0, Math.floor((((e.clientX - b.left) / b.width) * W) / step)))); }} onPointerLeave={() => setPoint(-1)}>
         {Array.from({ length: 6 }, (_, i) => low + ((high - low) * (i + 0.5)) / 6).map((t) => <g key={t}><line x1={0} x2={W - RIGHT} y1={y(t)} y2={y(t)} stroke="var(--pie-line)" strokeWidth={0.7} /><text x={W - RIGHT + 6} y={y(t) + 4} fontSize={12} fill="var(--pie-soft)">{num(t)}</text></g>)}
         {zones.map((z, i) => {
-          const x = z.created < bars[0][0] ? 0 : at(z.created) * step, top = y(Math.min(high, z.top)), height = Math.max(2, y(Math.max(low, z.bottom)) - top), key = `${z.frame}${z.kind}${z.created}${z.top}`;
+          const x = z.created < bars[0][0] ? 0 : at(z.created) * step, top = y(Math.min(high, z.top)), height = Math.max(2, y(Math.max(low, z.bottom)) - top), key = keyOf(z);
           return (
             <g key={key + i} opacity={chosen && chosen !== key ? 0.3 : 1}>
               <rect x={x} width={W - RIGHT - x} y={top} height={height} fill={color(z.side)} fillOpacity={z.parent ? 0.06 : 0.14} stroke={color(z.side)} strokeOpacity={0.6} strokeWidth={chosen === key ? 2 : 0.8} strokeDasharray={z.parent ? '6 4' : undefined} />
-              <text x={W - RIGHT - 6} y={line(Math.min(H - BOTTOM - 4, Math.max(TOP + 10, top + height / 2 + 4)))} textAnchor="end" fontSize={11.5} fontWeight={600} fill={color(z.side)} stroke="var(--pie-panel)" strokeWidth={3} paintOrder="stroke">{z.parent ? `${z.frame === 'day' ? 'day' : `${z.frame} min`}: ` : ''}{z.kind}{z.touches ? `, ${z.touches}×` : ''}</text>
+              {named.has(z) && <text x={W - RIGHT - 6} y={named.get(z)} textAnchor="end" fontSize={11.5} fontWeight={600} fill={color(z.side)} stroke="var(--pie-panel)" strokeWidth={3} paintOrder="stroke">{z.parent ? `${z.frame === 'day' ? 'day' : z.frame === '60' ? '1 hour' : `${z.frame} min`}: ` : ''}{z.kind}{z.touches ? `, ${z.touches}×` : ''}</text>}
             </g>
           );
         })}

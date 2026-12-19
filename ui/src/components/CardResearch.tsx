@@ -24,9 +24,9 @@ export const CardResearch: React.FC<{ id: string }> = ({ id }) => {
         <div className="flex flex-wrap items-center gap-2"><h4 className="text-base font-bold">Where it could go</h4><Chip tone="warn">Research, not the plan</Chip></div>
         {p.warning && <p className="font-semibold text-warn">{p.warning}</p>}
         <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left tabular-nums">
-          <thead className="text-xs text-soft"><tr>{['Tier', 'Target on NIFTY', 'Away', 'Times the stop', 'Option there, estimated', `Result of ${p.option?.lots ?? ''} lots after charges`, 'After charges', 'Days that moved so far', 'Book, left'].map((h) => <th key={h} className={HEAD}>{h}</th>)}</tr></thead>
+          <thead className="text-xs text-soft"><tr>{['Tier', 'Target on NIFTY', 'Away', 'Times the stop', 'Option there, estimated', `Result of ${p.option?.lots ?? ''} lots after charges`, 'The same in risks', 'Days that moved so far', 'Book, left'].map((h) => <th key={h} className={HEAD}>{h}</th>)}</tr></thead>
           <tbody>{p.rows.map((r) => (
-            <tr key={r.tier} className="border-t border-line align-top">
+            <tr key={r.tier} className="border-t border-line align-top [&>td]:py-2.5">
               <td className="py-2.5 pr-4 font-semibold !font-sans">{r.tier}</td>
               {r.price === undefined ? <td colSpan={8} className="!font-sans text-soft">Not available. {r.reason}</td> : (
                 <>
@@ -41,7 +41,7 @@ export const CardResearch: React.FC<{ id: string }> = ({ id }) => {
           ))}</tbody>
         </table></div>
         {p.in_the_way.length > 0 && <p>Nearer than the stop, so in the way and no target: {p.in_the_way.map((t) => `${price(t.price)} (${t.names[0]})`).join(', ')}.</p>}
-        {p.beyond && <p><strong>1:X potential:</strong> the farthest known level is {price(p.beyond.price)} ({p.beyond.names[0]}), {p.beyond.r} times the stop away. The exit plan does not change for it.</p>}
+        {p.beyond && <p><strong>1:X potential:</strong> the farthest known level that one of the last days reached in this time is {price(p.beyond.price)} ({p.beyond.names[0]}), {p.beyond.r} times the stop away. The exit plan does not change for it.</p>}
         <dl className="grid gap-4 sm:grid-cols-3"><Stat label="Pullback">{p.pullback.kind}</Stat><Stat label="Time until everything is sold">{p.minutes_left} min</Stat><Stat label="VWAP then" note={p.vwap?.source ?? 'the future’s volume is not stored for the whole day'}>{p.vwap ? price(p.vwap.price) : 'Not known'}</Stat></dl>
         <ul className="list-disc pl-5 text-soft">{p.pullback.why.map((w) => <li key={w}>{w}</li>)}</ul>
       </div>
@@ -49,7 +49,7 @@ export const CardResearch: React.FC<{ id: string }> = ({ id }) => {
         <h4 className="text-base font-bold">The strikes side by side{p.strikes.expiry && `, ending ${new Date(`${p.strikes.expiry}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`}</h4>
         {p.strikes.rows.length > 0 && (
           <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left tabular-nums">
-            <thead className="text-xs text-soft"><tr>{['Option', 'Price', 'Stop', 'Risk', 'At the first target', 'Reward for risk', 'Delta', 'Gamma', 'Theta, an hour', 'Vega', 'IV', 'OI, 30 min', 'Why or why not'].map((h) => <th key={h} className={HEAD}>{h}</th>)}</tr></thead>
+            <thead className="text-xs text-soft"><tr>{['Option', 'Price', 'Stop', 'Risk', 'At the first target', 'Reward for risk', 'Delta', 'Gamma', 'Theta, an hour', 'Vega', 'IV', 'OI, last 30 min or since 9:15', 'Why or why not'].map((h) => <th key={h} className={HEAD}>{h}</th>)}</tr></thead>
             <tbody>{p.strikes.rows.map((s) => (
               <tr key={s.option} className={`border-t border-line ${s.chosen ? 'bg-accent/10' : ''}`}>
                 <td className="py-2.5 pr-4"><span className="font-semibold">{s.option}</span><span className="block text-xs !font-sans text-soft">{s.where}{s.chosen && ', chosen'}</span></td>

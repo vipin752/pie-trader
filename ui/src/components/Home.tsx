@@ -7,6 +7,7 @@ import { noCandles, Prices, usePolling } from './TradingDesk';
 import { Story, useStructure, way } from './Zones';
 
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const price = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signed = (n: number) => `${n < 0 ? '−' : n > 0 ? '+' : ''}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
 const NAMES: [CardStatus, string][] = [['AVAILABLE', 'Available'], ['EXECUTED_PAPER', 'Executed on paper'], ['EXECUTED_LIVE', 'Executed live'], ['MISSED', 'Missed'], ['REFUSED', 'Refused by a rule'], ['INVALIDATED', 'Invalidated'], ['SKIPPED', 'Skipped'], ['EXPIRED', 'Expired']];
 const LINK = 'min-h-[44px] rounded-lg border border-edge px-4 text-sm font-semibold cursor-pointer hover:bg-raised';
@@ -48,7 +49,7 @@ export const Home: React.FC<{ go: (tab: PrimaryWorkspaceTab) => void }> = ({ go 
           <button type="button" onClick={() => go('trades')} className={LINK}>Open trade management</button>
         </Card>
         <Card id="home-money" title="Capital and risk" aside={m && <Chip tone={m.canStillLose <= 0 || m.trades >= m.maxTrades ? 'warn' : 'up'}>{m.canStillLose <= 0 ? 'Loss limit reached' : m.trades >= m.maxTrades ? 'All trades taken' : 'Within limits'}</Chip>}>
-          {m ? <dl className="grid grid-cols-2 gap-4"><Stat label="Approved">{rupees(m.approved)}</Stat><Stat label="Today, on paper" tone={m.booked + m.open < 0 ? 'text-down' : 'text-up'}>{signed(m.booked + m.open)}</Stat><Stat label="Can still lose">{rupees(m.canStillLose)}</Stat><Stat label="Trades today">{`${m.trades} of ${m.maxTrades}`}</Stat></dl>
+          {m ? <dl className="grid grid-cols-2 gap-4"><Stat label="Approved">{rupees(m.approved)}</Stat><Stat label="Today, on paper" tone={m.booked + m.open < 0 ? 'text-down' : m.booked + m.open > 0 ? 'text-up' : undefined}>{signed(m.booked + m.open)}</Stat><Stat label="Can still lose">{rupees(m.canStillLose)}</Stat><Stat label="Trades today">{`${m.trades} of ${m.maxTrades}`}</Stat></dl>
             : <p>{desk.value?.moneyState === 'NOT_APPROVED' ? 'You have not set your limits yet, so no trade is possible.' : 'The limits are not known.'}</p>}
           <button type="button" onClick={() => go('capital')} className={LINK}>Open risk and capital</button>
         </Card>
@@ -56,7 +57,7 @@ export const Home: React.FC<{ go: (tab: PrimaryWorkspaceTab) => void }> = ({ go 
       {v ? <Story v={v} old={old} /> : <p className="card p-5 text-sm">{chart.error || chart.value?.error || noCandles(desk.value)}</p>}
       {v && (
         <Card id="home-liquidity" title="Nearest zones, 15 minutes" aside={<span className="text-xs text-soft">larger chart: {way(v.parentTrend)}</span>}>
-          <ul className="grid gap-x-8 sm:grid-cols-2">{v.zones.slice(0, 6).map((z) => <li key={z.kind + z.created + z.top} className="flex justify-between gap-3 border-t border-line py-2"><span>{z.kind}<span className="text-soft">, {z.touches ? `touched ${z.touches} times` : 'fresh'}</span></span><span className={`num ${z.side === 'CE' ? 'text-up' : 'text-down'}`}>{z.bottom.toLocaleString('en-IN')} to {z.top.toLocaleString('en-IN')}</span></li>)}</ul>
+          <ul className="grid gap-x-8 sm:grid-cols-2">{v.zones.slice(0, 6).map((z) => <li key={z.kind + z.created + z.top} className="flex justify-between gap-3 border-t border-line py-2"><span>{z.kind}<span className="text-soft">, {z.touches ? `touched ${z.touches} times` : 'fresh'}</span></span><span className={`num ${z.side === 'CE' ? 'text-up' : 'text-down'}`}>{price(z.bottom)} to {price(z.top)}</span></li>)}</ul>
           <button type="button" onClick={() => go('zones')} className={LINK}>Open zone and structure</button>
         </Card>
       )}

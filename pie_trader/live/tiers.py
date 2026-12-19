@@ -158,7 +158,8 @@ def plan(symbol: str, card: dict, minutes: list[Candle], closes: dict | None = N
             part = remaining if k == len(usable) - 1 else max(1, lots // len(usable)) if remaining > 1 else 0
             remaining -= part
             r |= {"book": part, "left": remaining}
-    far = max((t["price"] for t in ahead), key=lambda p: abs(p - entry), default=None)
+    # Only a level that some day really reached in the time that is left: last month's low is no target of one afternoon.
+    far = max((t["price"] for t in ahead if moved(minutes, at, up, abs(t["price"] - entry))["reached"]), key=lambda p: abs(p - entry), default=None)
     beyond = None if far is None or abs(far - entry) <= 10 * risk else {"price": far, "names": next(t["names"] for t in ahead if t["price"] == far), "r": round(abs(far - entry) / risk, 1)}
     first = rows[0].get("r")
     five = [c for c in resample([c for c in minutes if c.ts.date() == at.date()], 5) if c.ts + 5 * MINUTE <= at]
